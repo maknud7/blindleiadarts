@@ -1,5 +1,5 @@
 const host = document.getElementById("tournaments");
-const MODULE_VERSION = "20261105-journey-attendance-live-02";
+const MODULE_VERSION = "20261130-elo-selection-01";
 let requested = false;
 let loading = null;
 let waitTimer = null;
