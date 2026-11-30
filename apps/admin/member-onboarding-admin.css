@@ -87,7 +87,7 @@
   .member-pending-foot{grid-column:1/-1}
 }
 
-@media(max-width:760px){
+@media(max-width:1050px){
   .member-access-block{margin-top:0}
   .member-account-intro{display:none}
 
@@ -172,4 +172,49 @@
   .member-access-table-wrap td[data-label="Konto og tilgang"]{min-width:0!important}
   .member-access-level{grid-template-columns:1fr!important}
   .member-access-level button{justify-self:start!important}
+}
+/* The member directory owns its width; never let a table or a long email
+   expand the canonical portal shell. */
+#players,#players .member-access-block{min-width:0!important;max-width:100%!important;box-sizing:border-box}
+#players .member-access-block>*{min-width:0;max-width:100%;box-sizing:border-box}
+#players .member-account-intro{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}
+#players .member-account-intro>*{min-width:0;overflow-wrap:anywhere}
+#players .member-toolbar{min-width:0;flex-wrap:wrap}
+#players .member-search{flex:1 1 240px;min-width:0}
+#players .member-search input{min-width:0;max-width:100%;box-sizing:border-box}
+#players .member-filters{min-width:0;max-width:100%;box-sizing:border-box;flex-wrap:wrap}
+#players .member-filters button{min-height:44px!important;white-space:normal!important}
+#players .member-access-summary{grid-template-columns:repeat(4,minmax(0,1fr))}
+#players .member-access-summary button{min-width:0;white-space:normal;overflow-wrap:anywhere;min-height:44px}
+#players .member-access-table-wrap{width:100%;max-width:100%;min-width:0;box-sizing:border-box;overflow-x:auto}
+#players .member-access-table-wrap table{width:100%!important;max-width:100%;min-width:0!important;table-layout:fixed}
+#players .member-access-table-wrap th,#players .member-access-table-wrap td{white-space:normal!important;overflow-wrap:anywhere;min-width:0}
+#players .member-access-table-wrap th:nth-child(1){width:24%}
+#players .member-access-table-wrap th:nth-child(2){width:15%}
+#players .member-access-table-wrap th:nth-child(3){width:14%}
+#players .member-access-table-wrap th:nth-child(4){width:27%}
+#players .member-access-table-wrap th:nth-child(5){width:20%}
+#players .member-access-actions button{max-width:100%;min-width:0!important;min-height:44px!important;white-space:normal!important;overflow-wrap:anywhere}
+#players .member-access-level{flex-wrap:wrap;min-width:0}
+#players .member-access-level label{min-width:0;max-width:100%}
+#players .member-access-level select{min-width:0;max-width:100%}
+#players .member-account-detail{margin:5px 0 0;max-width:100%;min-width:0}
+#players .member-account-detail summary{cursor:pointer;font-size:12px;color:var(--muted);white-space:normal;min-height:32px;display:list-item;align-content:center}
+#players .member-account-detail small{display:block!important;overflow-wrap:anywhere}
+#players .member-pending-card{grid-template-columns:minmax(0,.9fr) minmax(0,1fr) minmax(0,auto)}
+#players .member-pending-card>*{min-width:0;max-width:100%;overflow-wrap:anywhere}
+@media(max-width:1050px){
+  #players .member-account-intro{grid-template-columns:1fr}
+  #players .member-access-summary{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  #players .member-access-table-wrap tr[data-member-id]{grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;grid-template-areas:"person person" "membership payment" "account account" "action action"!important;max-width:100%;box-sizing:border-box}
+  #players .member-access-table-wrap tr[data-member-id]:not(.member-expanded) td[data-label="Konto og tilgang"]{display:block!important;padding:0!important;border:0!important}
+  #players .member-access-table-wrap tr[data-member-id]:not(.member-expanded) .member-account-compact>*:not(.badge){display:none!important}
+  #players .member-access-table-wrap tr[data-member-id]:not(.member-expanded) .member-account-compact::before{display:none}
+  #players .member-access-table-wrap tr[data-member-id].member-expanded .member-account-compact>small{display:block!important}
+  #players .member-access-table-wrap td[data-label="Handling"]{justify-self:stretch!important;width:100%!important}
+  #players .member-access-actions button{width:100%!important}
+  #players .member-account-detail summary{min-height:44px}
+  #players .member-person{padding-right:18px;overflow-wrap:anywhere}
+  #players .member-pending-card{grid-template-columns:minmax(0,1fr)}
+  #players .member-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 }
