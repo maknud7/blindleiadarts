@@ -195,5 +195,6 @@ if (host) {
     settle();
   });
 
+  apply();
   settle();
 }
