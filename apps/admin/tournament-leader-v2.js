@@ -116,7 +116,7 @@ if (host) {
       if (contextCard) contextCard.before(root);
       else main.prepend(root);
 
-      root.querySelector("#tcLeaderRefresh")?.addEventListener("click", () => refresh({ announce: true }));
+      root.querySelector("#tcLeaderRefresh")?.addEventListener("click", () => { document.getElementById("tcRefresh")?.click(); if(context?.view==="live")document.getElementById("opsRefresh")?.click(); if(isFinished())document.getElementById("poRefresh")?.click(); refresh({ announce: true }); });
       root.querySelector("#tcLeaderSteps")?.addEventListener("click", (event) => {
         const button = event.target.closest("[data-leader-step]");
         if (!button || button.disabled) return;
@@ -148,6 +148,8 @@ if (host) {
   }
 
   function selectedBoards() {
+    const inputs=[...host.querySelectorAll("#tcBoardSelection input[data-board-id]")];
+    if(status()==="ready"&&inputs.length) return inputs.filter(input=>input.checked);
     return (snapshot.boards?.boards || []).filter((board) => Boolean(board.selected));
   }
 
@@ -231,6 +233,7 @@ if (host) {
     const progress = snapshot.operations?.progress || {};
     const playoff = snapshot.playoff?.playoff || null;
 
+    if (id && !snapshot.detail) return {eyebrow:"Turneringsstatus",title:"Venter på bekreftet status",text:"Turneringsdata er ikke tilgjengelige ennå. Oppdater ved behov.",action:"refresh",label:"Oppdater",tone:"secondary"};
     if (!id || !snapshot.detail) {
       return {
         eyebrow: "Neste handling",
@@ -246,6 +249,7 @@ if (host) {
       eyebrow:"Avlyst",title:"Turneringen er avlyst",text:"Ingen kampdrift eller publisering fra denne visningen.",action:"refresh",label:"Oppdater",tone:"secondary"
     };
 
+    if (host.dataset.tcReadStale==="1"&&!isFinished()) return {eyebrow:"Status uavklart",title:"Turneringsdata kunne ikke oppdateres",text:"Oppdater før du fortsetter med neste steg.",action:"refresh",label:"Oppdater",tone:"warning"};
     if (status() === "draft") {
       const reg = snapshot.detail?.registration_state;
       const check = snapshot.detail?.checkin_state ?? snapshot.detail?.check_in_state;
@@ -603,7 +607,7 @@ if (host) {
       window.setTimeout(() => { host.querySelector('[data-history-tool="summary"]')?.click(); scrollTo(".tc-summary-admin"); }, 120);
       return;
     }
-    if (action === "refresh") refresh({ announce: true });
+    if (action === "refresh") document.getElementById("tcLeaderRefresh")?.click();
   }
 
   async function performAction(action) {
@@ -682,6 +686,7 @@ if (host) {
       }
       if (String(latest.tournament.status) === "draft") {
         snapshot.detail = latest.tournament;
+        host.dataset.tcReadStale="0";
         rootCheckinFreshness("");
         render();
         announceAttendanceSnapshot(id, latest.tournament);
@@ -726,7 +731,7 @@ if (host) {
       tables: tables || (same && finished ? snapshot.tables : null),
       results: results || (same && finished ? snapshot.results : null),
     };
-    host.dataset.tcReadStale = detailData?.tournament && (!needsLive || operations) && (!finished || (tables && results)) ? "0" : "1";
+    host.dataset.tcReadStale = detailData?.tournament && (!needsLive || (operations && groupData && playoffData)) && (!finished || (tables && results)) ? "0" : "1";
     context = { ...(context || {}), id, status: detail?.status || context?.status || "" };
     render();
     if (String(detail?.status) === "draft") {
@@ -780,7 +785,7 @@ if (host) {
     const previousStatus = String(context?.status || "");
     context = event.detail || context;
     const changed = Number(context?.id || 0) !== previousId;
-    if (changed) { requestId++; snapshot = emptySnapshot(); render(); }
+    if (changed) { requestId++; snapshot = emptySnapshot(); host.dataset.tcReadStale="0"; render(); }
     if(changed || previousStatus !== String(context?.status || "") || !snapshot.detail) scheduleRefresh(changed ? 0 : 120);
   });
   window.addEventListener("bd:tournament-tools-ready", () => {
@@ -794,6 +799,9 @@ if (host) {
     configurePolling();
     if (!document.hidden && ["draft", "in_progress"].includes(status())) scheduleRefresh(0);
   });
+  host.addEventListener("change",event=>{if(event.target.closest("#tcBoardSelection input[data-board-id]"))render();});
+  window.addEventListener("bd:tournament-board-selection-change",()=>render());
+  window.addEventListener("bd:tournament-boards-updated",()=>render());
   host.addEventListener("click", (event) => {
     if (event.target.closest("#tcRefresh,#tcStart,#tcToFormat,#opsReconcile,#poGenerate,#poReconcile,.tc-checkin,.tc-remove")) {
       scheduleRefresh(500);
