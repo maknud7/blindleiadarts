@@ -125,7 +125,7 @@ if (host) {
   function token() { return localStorage.getItem("bd:token") || ""; }
   function clubId() { return Number(document.getElementById("clubSelect")?.value || localStorage.getItem("bd:selectedClubId") || 0); }
   function esc(value) { return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;"); }
-  function statusLabel(status) { return ({draft:"Planlagt",ready:"Klar",in_progress:"Pågår",completed:"Ferdig",registered:"Påmeldt",checked_in:"Sjekket inn",waitlisted:"Venteliste",no_show:"Ikke møtt",withdrawn:"Meldt av",paused:"Pause"})[status] || status || "—"; }
+  function statusLabel(status) { return ({draft:"Planlagt",ready:"Klar",in_progress:"Pågår",completed:"Ferdig",archived:"Arkivert",cancelled:"Avlyst",canceled:"Avlyst",registered:"Påmeldt",checked_in:"Sjekket inn",waitlisted:"Venteliste",no_show:"Ikke møtt",withdrawn:"Meldt av",paused:"Pause"})[status] || status || "—"; }
   function formatDate(value) { if (!value) return "—"; const d = new Date(String(value).replace(" ", "T")); return Number.isNaN(d.getTime()) ? String(value) : new Intl.DateTimeFormat("nb-NO", { weekday:"short", day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit" }).format(d); }
   function show(message, tone = "info") { el.tcMessage.textContent = message; el.tcMessage.className = `message ${tone}`; }
   function hideMessage() { el.tcMessage.textContent = ""; el.tcMessage.className = "message hidden"; }
@@ -169,7 +169,8 @@ if (host) {
   function recommendedGroups(count) { return Math.max(1, Math.ceil(Math.max(1, count) / 6)); }
   function defaultView(tournament) {
     const status = String(tournament?.status || "");
-    if (["completed","archived"].includes(status)) return "after";
+    if (["completed","archived","cancelled","canceled"].includes(status)) return "after";
+    if (status === "ready") return "format";
     if (status === "in_progress") return "live";
     return "checkin";
   }
@@ -186,7 +187,9 @@ if (host) {
   }
 
   function setView(view, { focus = false } = {}) {
-    state.view = ["checkin","format","live","after"].includes(view) ? view : "checkin";
+    const phase = defaultView(state.tournament);
+    state.view = phase === "after" ? "after" : ["checkin","format","live","after"].includes(view) ? view : phase;
+    if (state.view === "after" && phase !== "after") state.view = phase;
     document.querySelectorAll("[data-stage]").forEach((section) => section.classList.toggle("hidden", section.dataset.stage !== state.view));
     document.querySelectorAll("[data-tc-view]").forEach((button) => button.classList.toggle("active", button.dataset.tcView === state.view));
     publishContext();
@@ -229,6 +232,9 @@ if (host) {
   async function loadSelectedTournament({ preserveContext = false } = {}) {
     const tournamentId = Number(el.tcTournament.value || 0);
     const selectionVersion = ++state.selectionVersion;
+    const sameSelection = Number(state.tournament?.id || 0) === tournamentId;
+    const previousStatus = String(state.tournament?.status || "");
+    const previousView = state.view;
     if (!preserveContext) {
       state.formatTouched = false;
       state.filter = "pending";
@@ -246,7 +252,8 @@ if (host) {
     // Render that immediately so a slow detail/group query can never leave the room
     // stuck in the default check-in state or hold the canonical loader open.
     const summary = state.tournaments.find((item) => Number(item.id) === tournamentId) || null;
-    if (summary) {
+    if (summary && !sameSelection) {
+      hideMessage();
       state.tournament = { ...summary, registrations: [] };
       state.groups = [];
       state.plan = null;
@@ -260,15 +267,17 @@ if (host) {
     try {
       detail = await api(`/tournaments/${tournamentId}`, { timeoutMs: 12000 });
     } catch (error) {
-      if (selectionVersion === state.selectionVersion) show(error.message, "error");
+      if (selectionVersion === state.selectionVersion) {
+        console.warn("Turneringsdetaljer kunne ikke hentes", error);
+        show("Turneringsdetaljene kunne ikke oppdateres. Viser sist tilgjengelige informasjon. Prøv Oppdater igjen.", "error");
+      }
       return;
     }
     if (selectionVersion !== state.selectionVersion) return;
 
     state.tournament = detail.tournament || summary || null;
-    state.groups = [];
-    state.plan = null;
-    state.view = defaultView(state.tournament);
+    if (!sameSelection) { state.groups = []; state.plan = null; }
+    state.view = sameSelection && previousStatus === String(state.tournament?.status || "") ? previousView : defaultView(state.tournament);
     applyFormatDefaults();
     renderPlayerOptions();
     render();
@@ -383,7 +392,8 @@ if (host) {
     const noShows = all.filter((r) => String(r.status) === "no_show");
     const started = String(tournament.status) === "in_progress";
     const completed = ["completed","archived"].includes(String(tournament.status));
-    const locked = started || completed;
+    const cancelled = ["cancelled","canceled"].includes(String(tournament.status));
+    const locked = started || completed || cancelled;
     const settings = state.tournaments.find((t) => Number(t.id) === Number(tournament.id)) || {};
 
     el.tcFlowStatus.innerHTML = tournament.id ? `
@@ -427,9 +437,9 @@ if (host) {
     el.tcNavAfterMeta.textContent = completed ? "Klar" : started ? "Senere" : "Ikke ennå";
 
     [el.tcPlayer, el.tcAddPlayer].forEach((node) => { if (node) node.disabled = locked; });
-    [el.tcGroupCount, el.tcDrawMode, el.tcBestOf, el.tcQualifiers, el.tcPlayoffBestOf].forEach((node) => { if (node) node.disabled = started || state.groups.length > 0 || completed; });
-    document.querySelector('[data-tc-view="live"]')?.toggleAttribute("disabled", !started && !completed);
-    document.querySelector('[data-tc-view="after"]')?.toggleAttribute("disabled", !started && !completed);
+    [el.tcGroupCount, el.tcDrawMode, el.tcBestOf, el.tcQualifiers, el.tcPlayoffBestOf].forEach((node) => { if (node) node.disabled = locked || state.groups.length > 0; });
+    document.querySelector('[data-tc-view="live"]')?.toggleAttribute("disabled", !started);
+    document.querySelector('[data-tc-view="after"]')?.toggleAttribute("disabled", !completed && !cancelled);
 
     document.querySelectorAll(".tc-remove").forEach((button) => button.addEventListener("click", () => removePlayer(button)));
     document.querySelectorAll(".tc-checkin").forEach((button) => button.addEventListener("click", () => adminCheckin(button)));
