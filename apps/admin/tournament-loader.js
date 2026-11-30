@@ -128,7 +128,6 @@ async function loadModules() {
       import(moduleUrl("./tournament-admin-focus.js")),
     ]);
 
-    await import(moduleUrl("./tournament-leader-v2-board-state.js"));
 
     host.dataset.tournamentModules = "ready";
     hideLoading();
