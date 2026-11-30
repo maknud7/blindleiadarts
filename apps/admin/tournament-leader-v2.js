@@ -332,8 +332,8 @@ if (host) {
           eyebrow: "Gruppespill",
           title: total ? `${completed} av ${total} kamper ferdige` : "Gruppespillet pågår",
           text: active ? `${active} kamp${active === 1 ? "" : "er"} er ute på skive eller kalt opp.` : "Fordel neste tilgjengelige kamper til ledige skiver.",
-          action: "reconcile",
-          label: "Fordel ledige skiver",
+          action: "groups",
+          label: "Følg kampdriften",
           tone: "primary",
         };
       }
@@ -599,6 +599,7 @@ if (host) {
       window.setTimeout(() => document.getElementById("tcStart")?.click(), 120);
       return;
     }
+    if(action==="groups"){navigate("groups");return;}
     if (action === "playoff") {
       navigate("playoff");
       return;
