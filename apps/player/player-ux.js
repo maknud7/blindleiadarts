@@ -59,7 +59,7 @@ function ensureNowCard() {
   card.className = "card player-now-card";
   card.innerHTML = `
     <div class="player-now-head">
-      <div><p class="eyebrow">Akkurat nå</p><h2>Din dartkveld</h2><p id="playerNowHint" class="muted player-now-hint">Det viktigste neste steget vises her.</p></div>
+      <div><p class="eyebrow" id="playerNowEyebrow">Hjem</p><h2 id="playerNowTitle">Oversikt</h2><p id="playerNowHint" class="muted player-now-hint">Det viktigste neste steget vises her.</p></div>
       <span id="playerNowStatus" class="player-now-status">Laster</span>
     </div>
     <div id="playerNowBody" class="player-now-main"><p class="muted">Henter det som er viktigst for deg nå …</p></div>`;
@@ -87,8 +87,8 @@ function findTournament(tournaments, id) {
 
 function isTournamentRelevant(tournament, registrationStatus = "") {
   if (!tournament) return false;
-  const status = String(tournament.status || tournament.tournament_status || "").toLowerCase();
-  if (["completed", "cancelled"].includes(status)) return false;
+  const status = String(tournament.tournament_status || tournament.status || "").toLowerCase();
+  if (["completed", "archived", "cancelled", "canceled"].includes(status)) return false;
 
   const liveRegistration = ["checked_in", "paused", "eliminated"].includes(String(registrationStatus).toLowerCase());
   if (liveRegistration && ["ready", "in_progress"].includes(status)) return true;
@@ -109,16 +109,18 @@ function bestRegistration(registrations, tournaments) {
   return [...registrations]
     .filter((item) => {
       const regStatus = String(item.status || "");
-      if ((priority[regStatus] ?? 5) >= 9) return false;
+      if (!(regStatus in priority) || priority[regStatus] >= 9) return false;
       const tournament = findTournament(tournaments, item.tournament_id) || item;
       return isTournamentRelevant(tournament, regStatus);
     })
     .sort((a, b) => {
       const pa = priority[String(a.status)] ?? 5;
       const pb = priority[String(b.status)] ?? 5;
-      if (pa !== pb) return pa - pb;
       const ta = findTournament(tournaments, a.tournament_id) || a;
       const tb = findTournament(tournaments, b.tournament_id) || b;
+      const active = t => ["ready","in_progress"].includes(String(t.tournament_status || t.status));
+      if(active(ta)!==active(tb))return Number(active(tb))-Number(active(ta));
+      if (pa !== pb) return pa - pb;
       return (parseDate(ta?.start_at)?.getTime() ?? Number.MAX_SAFE_INTEGER) - (parseDate(tb?.start_at)?.getTime() ?? Number.MAX_SAFE_INTEGER);
     })[0] || null;
 }
@@ -135,7 +137,7 @@ function bestUpcomingTournament(tournaments) {
     .filter((item) => {
       const status = String(item.status || "").toLowerCase();
       const start = parseDate(item.start_at)?.getTime() ?? null;
-      return !["completed", "cancelled"].includes(status) && start !== null && start >= now;
+      return !["completed", "archived", "cancelled", "canceled"].includes(status) && start !== null && start >= now;
     })
     .sort((a, b) => (parseDate(a.start_at)?.getTime() ?? Number.MAX_SAFE_INTEGER) - (parseDate(b.start_at)?.getTime() ?? Number.MAX_SAFE_INTEGER))[0] || null;
 }
@@ -168,6 +170,12 @@ function matchContext(match) {
 }
 
 function go(hash) { window.location.hash = hash; }
+function goTournament(id, scope = "club") {
+  const tournamentId=Number(id||0);
+  window.__bdHomeTournamentRequest={id:Number.isSafeInteger(tournamentId)&&tournamentId>0?tournamentId:0,clubId:pxClubId(),scope};
+  go("#tournaments");
+  window.dispatchEvent(new CustomEvent("bd:home-tournament-request"));
+}
 function goStats(view = "season") {
   localStorage.setItem("bd:statisticsView", view);
   go("#statistics");
@@ -187,6 +195,13 @@ function setSituation(key, statusText, hint = "") {
   const status = document.getElementById("playerNowStatus");
   const hintNode = document.getElementById("playerNowHint");
   if (card) card.dataset.situation = key;
+  const heading = document.getElementById("playerNowTitle");
+  const eyebrow = document.getElementById("playerNowEyebrow");
+  const labels={logged_out:["Spillerportal","Velkommen"],upcoming:["Klubbkalender","Neste turnering"],idle:["Klubbkalender","Velkommen"],registered:["Mine turneringer","Din neste turnering"],checkin_open:["Akkurat nå","Din dartkveld"],waiting:["Akkurat nå","Klar til kamp"],paused:["Akkurat nå","Spillerpause"],waitlist:["Mine turneringer","Din neste turnering"],open_registration:["Klubbkalender","Påmelding åpen"],live_match:["Akkurat nå","Kamp pågår"],assigned_match:["Akkurat nå","Din neste kamp"],pending_match:["Akkurat nå","Din neste kamp"],eliminated:["Turneringen pågår","Dine kamper er ferdige"],completed:["Resultater","Siste turnering"],payment_due:["Medlemskap","Kontingent"],payment_blocked:["Medlemskap","Påmelding låst"]};
+  const [section,title]=labels[key]||["Hjem","Oversikt"];
+  if(heading)heading.textContent=title;
+  if(eyebrow)eyebrow.textContent=section;
+  if(status)status.hidden=statusText===title||key==="upcoming"||key==="idle";
   if (status) status.textContent = statusText;
   if (hintNode) hintNode.textContent = hint || "Det viktigste neste steget vises her.";
 
@@ -225,7 +240,7 @@ function paymentActions(eligibility) {
   return `<div class="player-now-actions">${actions.join("")}</div>`;
 }
 
-function renderNow({ me, dashboard, tournaments, matchCalls, eligibility }) {
+function renderNow({ me, dashboard, tournaments, matchCalls, eligibility, checkinStatus }) {
   ensureNowCard();
   const body = document.getElementById("playerNowBody");
   if (!body) return;
@@ -234,7 +249,7 @@ function renderNow({ me, dashboard, tournaments, matchCalls, eligibility }) {
     setSituation("logged_out", "Ikke innlogget", "Logg inn for en personlig forside.");
     body.innerHTML = `<div class="player-now-copy"><span class="player-now-kicker">Personlig spillerportal</span><strong>Logg inn, så viser Hjem bare det som gjelder deg</strong><p class="muted">Påmelding, innsjekk, neste skive, motstander, pause og egne tall dukker opp her når de er relevante.</p></div><div class="player-now-actions"><button type="button" data-px-profile>Logg inn</button><button class="ghost" type="button" data-px-tournaments>Se turneringer</button></div>`;
     body.querySelector("[data-px-profile]")?.addEventListener("click", () => go("#profile"));
-    body.querySelector("[data-px-tournaments]")?.addEventListener("click", () => go("#tournaments"));
+    body.querySelector("[data-px-tournaments]")?.addEventListener("click", () => goTournament(0));
     return;
   }
 
@@ -269,7 +284,7 @@ function renderNow({ me, dashboard, tournaments, matchCalls, eligibility }) {
         ${journey("match")}
       </div>
       <div class="player-now-actions"><a class="player-now-primary" href="../live/" target="_blank" rel="noopener">Åpne Live</a><button class="ghost" type="button" data-px-tournament>Turneringen</button></div>`;
-    body.querySelector("[data-px-tournament]")?.addEventListener("click", () => go("#tournaments"));
+    body.querySelector("[data-px-tournament]")?.addEventListener("click", () => goTournament(currentMatch.tournament_id,"mine"));
     return;
   }
 
@@ -290,13 +305,18 @@ function renderNow({ me, dashboard, tournaments, matchCalls, eligibility }) {
     if (regStatus === "checked_in") {
       setSituation("waiting", "Venter på kamp", "Du er klar. Hjem oppdateres når neste kamp eller skive er kjent.");
       body.innerHTML = `<div class="player-now-copy"><span class="player-now-kicker">Innsjekket og klar</span><strong>${pxEsc(tournament.name || registration.tournament_name)}</strong><p class="muted">Du trenger ikke gjøre noe nå. Når du blir kalt opp, vises skive og motstander her automatisk.</p>${primaryFacts([{ label: "Turnering", value: tournament.name || registration.tournament_name }, { label: "Start", value: date }])}${journey("checked_in")}</div><div class="player-now-actions"><a class="player-now-primary" href="../live/" target="_blank" rel="noopener">Følg Live</a><button class="ghost" type="button" data-px-tournament>Turneringen</button></div>`;
-      body.querySelector("[data-px-tournament]")?.addEventListener("click", () => go("#tournaments"));
+      body.querySelector("[data-px-tournament]")?.addEventListener("click", () => goTournament(registration.tournament_id,"mine"));
       return;
     }
 
     if (regStatus === "registered") {
-      setSituation("registered", "Påmeldt", "Neste steg er innsjekk når du kommer til lokalet.");
-      body.innerHTML = `<div class="player-now-copy"><span class="player-now-kicker">Plassen er sikret</span><strong>${pxEsc(tournament.name || registration.tournament_name)}</strong><p class="muted">Du er påmeldt. Innsjekk er det neste naturlige steget før turneringen starter.</p>${primaryFacts([{ label: "Når", value: date }, { label: "Status", value: "Påmeldt" }])}${journey("registered")}</div><div class="player-now-actions"><button type="button" data-px-checkin>Gå til innsjekk</button><button class="ghost" type="button" data-px-tournament>Turneringsdetaljer</button></div>`;
+      const status=checkinStatus?.id===Number(registration.tournament_id)?checkinStatus.data:null;
+      const windowState=String(status?.window_state||"");
+      const canCheckin=windowState==="open";
+      const opens=status?.opens_at||tournament.checkin_opens_at||tournament.check_in_opens_at;
+      const checkinText=canCheckin?"Innsjekken er åpen. Sjekk inn når du er i lokalet.":windowState==="closed"?"Innsjekken er stengt.":opens?"Innsjekk åpner "+fmtDate(opens)+".":"Du er påmeldt. Innsjekk vises her når den åpner.";
+      setSituation(canCheckin?"checkin_open":"registered","Påmeldt",checkinText);
+      body.innerHTML = `<div class="player-now-copy"><strong>${pxEsc(tournament.name || registration.tournament_name)}</strong><p class="muted">${pxEsc(checkinText)}</p>${primaryFacts([{ label:"Når", value:date }])}${canCheckin?journey("registered"):""}</div><div class="player-now-actions">${canCheckin?`<button type="button" data-px-checkin data-checkin-window-tournament="${Number(registration.tournament_id)}">Sjekk inn</button>`:""}<button class="${canCheckin?"ghost":""}" type="button" data-px-tournament>${canCheckin?"Turneringsdetaljer":"Se påmelding"}</button></div>`;
       body.querySelector("[data-px-checkin]")?.addEventListener("click", async () => {
         const tournamentId = Number(registration.tournament_id);
         try {
@@ -305,8 +325,7 @@ function renderNow({ me, dashboard, tournaments, matchCalls, eligibility }) {
           // a potentially hidden/disabled legacy button.
           const checkin = window.BlindleiaCheckinWindow?.open;
           if (typeof checkin !== "function") {
-            triggerExisting("checkin", tournamentId);
-            return;
+            throw new Error("Innsjekkmodulen er ikke klar. Prøv igjen.");
           }
           await checkin(tournamentId);
         } catch (error) {
@@ -314,21 +333,21 @@ function renderNow({ me, dashboard, tournaments, matchCalls, eligibility }) {
           if (hint) hint.textContent = error?.message || "Innsjekken kunne ikke åpnes. Prøv igjen.";
         }
       });
-      body.querySelector("[data-px-tournament]")?.addEventListener("click", () => go("#tournaments"));
+      body.querySelector("[data-px-tournament]")?.addEventListener("click", () => goTournament(registration.tournament_id,"mine"));
       return;
     }
 
     if (regStatus === "waitlisted") {
       setSituation("waitlist", "Venteliste", "Du beholder plassen i køen automatisk.");
       body.innerHTML = `<div class="player-now-copy"><span class="player-now-kicker">Du står i kø</span><strong>${pxEsc(tournament.name || registration.tournament_name)}</strong><p class="muted">Du flyttes inn automatisk dersom det blir ledig plass. Ingen handling er nødvendig nå.</p>${primaryFacts([{ label: "Når", value: date }, { label: "Status", value: "Venteliste" }])}</div><div class="player-now-actions"><button class="ghost" type="button" data-px-tournament>Se turneringen</button></div>`;
-      body.querySelector("[data-px-tournament]")?.addEventListener("click", () => go("#tournaments"));
+      body.querySelector("[data-px-tournament]")?.addEventListener("click", () => goTournament(registration.tournament_id,"mine"));
       return;
     }
 
     if (regStatus === "eliminated") {
       setSituation("eliminated", "Ferdig for kvelden", "Kampene dine er lagret og klare for gjennomgang.");
-      body.innerHTML = `<div class="player-now-copy"><span class="player-now-kicker">Turneringen fortsetter uten deg</span><strong>Dine kamper er ferdige</strong><p class="muted">Se kampsnitt, leg-snitt, kast og ELO-endringer i historikken.</p>${primaryFacts([{ label: "Turnering", value: tournament.name || registration.tournament_name }, { label: "Status", value: "Ute" }])}</div><div class="player-now-actions"><button type="button" data-px-matches>Mine kamper</button><a class="ghost" href="../live/" target="_blank" rel="noopener">Følg resten Live</a></div>`;
-      body.querySelector("[data-px-matches]")?.addEventListener("click", () => goStats("mine"));
+      body.innerHTML = `<div class="player-now-copy"><span class="player-now-kicker">Turneringen fortsetter uten deg</span><strong>Dine kamper er ferdige</strong><p class="muted">Se kampsnitt, leg-snitt, kast og ELO-endringer i historikken.</p>${primaryFacts([{ label: "Turnering", value: tournament.name || registration.tournament_name }, { label: "Status", value: "Ute" }])}</div><div class="player-now-actions"><button type="button" data-px-results>Se turneringsresultater</button><a class="ghost" href="../live/" target="_blank" rel="noopener">Følg resten Live</a></div>`;
+      body.querySelector("[data-px-results]")?.addEventListener("click", () => goTournament(registration.tournament_id,"mine"));
       return;
     }
   }
@@ -382,16 +401,29 @@ function renderNow({ me, dashboard, tournaments, matchCalls, eligibility }) {
         }
       }
     });
-    body.querySelector("[data-px-tournament]")?.addEventListener("click", () => go("#tournaments"));
+    body.querySelector("[data-px-tournament]")?.addEventListener("click", () => goTournament(open.id));
     return;
   }
 
+  const last=registrations.map(reg=>({reg,t:findTournament(tournaments,reg.tournament_id)||reg})).filter(({reg,t})=>{
+    const status=String(t.tournament_status||t.status||"");
+    const date=parseDate(t.end_at||t.start_at)?.getTime();
+    return ["completed","archived"].includes(status)&&["checked_in","eliminated","completed"].includes(String(reg.status))&&date!=null&&Date.now()>=date&&Date.now()-date<48*60*60*1000;
+  }).sort((a,b)=>(parseDate(b.t.end_at||b.t.start_at)?.getTime()||0)-(parseDate(a.t.end_at||a.t.start_at)?.getTime()||0))[0];
+  if(last){
+    setSituation("completed","Ferdig","Se resultatene fra turneringen.");
+    body.innerHTML=`<div class="player-now-copy"><strong>${pxEsc(last.t.name||last.reg.tournament_name)}</strong><p class="muted">Turneringen er ferdig.</p>${primaryFacts([{label:"Når",value:fmtDate(last.t.start_at)}])}</div><div class="player-now-actions"><button type="button" data-px-results>Se turneringsresultater</button></div>`;
+    body.querySelector("[data-px-results]")?.addEventListener("click",()=>goTournament(last.reg.tournament_id,"mine"));
+    return;
+  }
   const upcoming = bestUpcomingTournament(tournaments);
-  const stats = dashboard?.stats || {};
-  setSituation("idle", upcoming ? "Neste turnering" : "Ajour", upcoming ? "Ingen handling kreves ennå." : "Ingen turnering krever noe fra deg nå.");
-  body.innerHTML = `<div class="player-now-copy"><span class="player-now-kicker">${upcoming ? "I kalenderen" : "Rolig akkurat nå"}</span><strong>${upcoming ? pxEsc(upcoming.name) : "Du er ajour"}</strong><p class="muted">${upcoming ? `Neste turnering er ${pxEsc(fmtDate(upcoming.start_at))}. Påmelding vises her når den åpner.` : `Du har ${Number(stats.matches_played || 0)} registrerte kamper og ${Number(stats.matches_won || 0)} seire.`}</p>${upcoming ? primaryFacts([{ label: "Når", value: fmtDate(upcoming.start_at) }, { label: "Påmelding", value: String(upcoming.registration_state) === "not_open" ? "Ikke åpnet" : "Stengt" }]) : ""}</div><div class="player-now-actions"><button type="button" data-px-stats>Se statistikk</button><button class="ghost" type="button" data-px-matches>Mine kamper</button></div>`;
-  body.querySelector("[data-px-stats]")?.addEventListener("click", () => goStats("season"));
-  body.querySelector("[data-px-matches]")?.addEventListener("click", () => goStats("mine"));
+  const state=String(upcoming?.registration_state||"");
+  setSituation(upcoming?"upcoming":"idle",upcoming?"Neste turnering":"Ajour","Ingen handling kreves nå.");
+  body.innerHTML = upcoming
+    ? `<div class="player-now-copy"><strong>${pxEsc(upcoming.name)}</strong><p class="muted">${pxEsc(fmtDate(upcoming.start_at)||"Dato ikke satt")}</p><p class="player-now-registration-state">${pxEsc(state==="not_open"?(upcoming.registration_opens_at?"Påmelding åpner "+fmtDate(upcoming.registration_opens_at):"Påmeldingen har ikke åpnet"):state==="closed"?"Påmelding stengt":"Påmeldingsstatus ikke bekreftet")}</p></div><div class="player-now-actions"><button type="button" data-px-tournament>Se turneringen</button></div>`
+    : `<div class="player-now-copy"><p class="muted">Ingen kommende turneringer i kalenderen akkurat nå.</p></div><div class="player-now-actions"><button type="button" data-px-tournament>Se turneringskalender</button></div>`;
+  body.querySelector("[data-px-tournament]")?.addEventListener("click",()=>goTournament(upcoming?.id));
+
 }
 
 let pxLoading = false;
@@ -427,7 +459,12 @@ async function loadPlayerNow() {
       pxApi("/me/eligibility", true).catch(() => ({ eligibility: null })),
     ]);
 
+    const registration=bestRegistration(snapshot.dashboard?.registrations||[],tournaments);
+    const checkinId=Number(registration?.tournament_id||0);
+    const checkinData=registration?.status==="registered"&&checkinId&&window.BlindleiaCheckinWindow?.getStatus?await window.BlindleiaCheckinWindow.getStatus(checkinId).catch(()=>null):null;
+    if(pxClubId()&&pxClubId()!==clubId)return;
     renderNow({
+      checkinStatus:{id:checkinId,data:checkinData},
       me: snapshot.me || null,
       dashboard: snapshot.dashboard || null,
       tournaments,
