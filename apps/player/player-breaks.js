@@ -66,14 +66,14 @@ function ensureStyles() {
     .break-state{display:grid;gap:.65rem}
     .break-state button{width:100%}
     .pause-managed-note{margin:.5rem 0 0}
-    .hub-player-break-inline{display:flex;align-items:center;justify-content:space-between;gap:.8rem;padding:.75rem .9rem;border:1px solid var(--line);border-radius:14px;background:var(--surface-soft,rgba(255,255,255,.04))}
-    .hub-player-break-inline>div{display:grid;gap:.12rem;min-width:0}
+    #activeTournamentHub .hub-player-break-inline{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.8rem;padding:.75rem .9rem;border:1px solid var(--line);border-radius:14px;background:var(--surface-soft,rgba(255,255,255,.04));min-width:0;max-width:100%;box-sizing:border-box}
+    #activeTournamentHub .hub-player-break-inline>div{display:grid;gap:.2rem;flex:1 1 16rem;min-width:0;overflow-wrap:anywhere}
     .hub-player-break-inline strong{font-size:.94rem}
     .hub-player-break-inline small{color:var(--muted)}
-    .hub-player-break-inline button{flex:0 0 auto;white-space:nowrap}
+    #activeTournamentHub .hub-player-break-inline>button{flex:0 1 auto;width:auto;min-width:0;max-width:100%;min-height:44px;white-space:normal;overflow-wrap:anywhere;box-sizing:border-box;position:static}
     .hub-player-break-inline .hub-break-clock{font-size:1.15rem;font-variant-numeric:tabular-nums}
     .hub-player-break-inline .hub-break-error{color:var(--danger,#b42318)}
-    @media(max-width:620px){.hub-player-break-inline{align-items:stretch;flex-direction:column}.hub-player-break-inline button{width:100%}}
+    @media(max-width:620px){#activeTournamentHub .hub-player-break-inline{align-items:stretch;flex-direction:column}#activeTournamentHub .hub-player-break-inline>div{flex:0 1 auto}#activeTournamentHub .hub-player-break-inline>button{width:100%}}
   `;
   document.head.appendChild(style);
 }
