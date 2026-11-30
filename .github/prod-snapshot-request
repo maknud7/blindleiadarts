@@ -1,3 +1,3 @@
 create_fresh_prod_snapshot=YES
-release_sha=dda7c3262f8c7016121611764715c13c6da6cae4
-purpose=release_20261130_member_and_tournament_ux_retry
+release_sha=d5846acc54ea78691a5bcb17764c5e1f1240358a
+purpose=release_20261130_player_home_context_evening
