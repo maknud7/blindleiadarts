@@ -181,6 +181,8 @@ if (host) {
       status: String(state.tournament?.status || ""),
       view: state.view,
       clubId: clubId(),
+      registrationState: state.tournaments.find(t=>String(t.id)===String(state.tournament?.id))?.registration_state ?? state.tournament?.registration_state,
+      checkinState: state.tournaments.find(t=>String(t.id)===String(state.tournament?.id))?.checkin_state ?? state.tournament?.checkin_state,
     };
     window.__bdTournamentContext = context;
     window.dispatchEvent(new CustomEvent("bd:tournament-context", { detail: context }));
@@ -548,6 +550,10 @@ if (host) {
     if (focusId) list?.querySelector(`.tc-registration[data-player-id="${focusId}"] button:not(:disabled)`)?.focus({ preventScroll: true });
   });
 
+  window.addEventListener("bd:tournament-phase-confirmed",event=>{
+    if(String(event.detail?.id)!==String(state.tournament?.id)||String(event.detail?.status)===String(state.tournament?.status))return;
+    void loadSelectedTournament({preserveContext:true});
+  });
   el.tcRefresh.addEventListener("click", () => loadBase().catch((e) => show(e.message, "error")));
   el.tcTournament.addEventListener("change", () => loadSelectedTournament().catch((e) => show(e.message, "error")));
   el.tcAddPlayer.addEventListener("click", async () => {
