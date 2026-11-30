@@ -1,0 +1,82 @@
+name: One-time production release evidence (read only)
+on:
+  pull_request:
+    branches: [develop]
+    paths: ['.github/workflows/release-evidence-20261130.yml']
+permissions:
+  contents: read
+jobs:
+  evidence:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'diagnostics/prod-release-evidence-20261130'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dda7c3262f8c7016121611764715c13c6da6cae4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mysqli, mbstring
+          coverage: none
+      - name: Read exact TEST and PROD release markers
+        run: |
+          set -Eeuo pipefail
+          expected=dda7c3262f8c7016121611764715c13c6da6cae4
+          for environment in test prod; do
+            if [[ "$environment" == test ]]; then host=test.blindleiadarts.ingenting.org; else host=blindleiadarts.ingenting.org; fi
+            data="$(curl -fsSL --retry 2 --max-time 20 "https://$host/release.json?cb=$RANDOM")"
+            actual="$(jq -er --arg env "$environment" 'select(.environment==$env) | .sha | select(test("^[a-f0-9]{40}$"))' <<<"$data")"
+            echo "${environment^^}_RELEASE_SHA=$actual"
+            if [[ "$environment" == test ]]; then test "$actual" = "$expected" && echo TEST_RELEASE_MATCH=yes || echo TEST_RELEASE_MATCH=no; fi
+          done
+      - name: Read-only production preflight and verify fresh backup manifest
+        if: always()
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_TABLE_PREFIX: bd_prod_
+          HARDWARE_TABLE_PREFIX: bd_prod_
+        run: |
+          set -Eeuo pipefail
+          set +e
+          php infra/sql/prod_preflight.php
+          preflight=$?
+          set -e
+          echo "PREFLIGHT_EXIT=$preflight"
+          php <<'PHP'
+          <?php
+          mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+          $db=new mysqli(getenv('DB_HOST'),getenv('DB_USERNAME'),getenv('DB_PASSWORD'),getenv('DB_NAME'),(int)getenv('DB_PORT'));
+          $db->set_charset('utf8mb4');
+          for($attempt=0;$attempt<10;$attempt++){
+            $db->query('START TRANSACTION READ ONLY');
+            $tables=array_column($db->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE'")->fetch_all(MYSQLI_ASSOC),'TABLE_NAME');
+            $source=array_values(array_filter($tables,fn($t)=>str_starts_with($t,'bd_prod_')));
+            sort($source);
+            $manifests=array_values(array_filter($tables,fn($t)=>preg_match('/^bd_backup_[0-9]{8}_[0-9]{6}_snapshot_manifest$/D',$t)));
+            rsort($manifests);
+            foreach($manifests as $manifest){
+              $prefix=substr($manifest,0,-strlen('snapshot_manifest'));
+              $stamp=DateTimeImmutable::createFromFormat('!Ymd_His',substr($prefix,10,-1),new DateTimeZone('UTC'));
+              if(!$stamp||time()-$stamp->getTimestamp()>1800||$stamp->getTimestamp()>time()+60)continue;
+              $rows=$db->query("SELECT source_table,backup_table,row_count FROM `$manifest` ORDER BY source_table")->fetch_all(MYSQLI_ASSOC);
+              if(!$source||array_column($rows,'source_table')!==$source)continue;
+              $ok=true;
+              foreach($rows as $row){
+                $backup=$prefix.substr($row['source_table'],8);
+                if(!preg_match('/^[a-zA-Z0-9_]+$/D',$backup)||$row['backup_table']!==$backup||!in_array($backup,$tables,true)){$ok=false;break;}
+                $count=(int)$db->query("SELECT COUNT(*) AS c FROM `$backup`")->fetch_assoc()['c'];
+                if($count!==(int)$row['row_count']){$ok=false;break;}
+              }
+              if($ok){echo "VERIFIED_BACKUP_PREFIX=$prefix\nVERIFIED_BACKUP_TABLES=".count($rows)."\nPROD_SNAPSHOT_BACKUP_OK=yes\n";$db->rollback();exit(0);}
+            }
+            $db->rollback();
+            if($attempt<9)sleep(10);
+          }
+          fwrite(STDERR,"No complete verified production backup from the last 30 minutes.\n");exit(1);
+          PHP
+          test "$preflight" -eq 0
