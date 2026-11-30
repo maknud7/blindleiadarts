@@ -5,12 +5,17 @@ const clubSelect=document.getElementById('clubSelect');
 let activeClubId=0;
 let periods=[];
 let currentPeriod=null;
-let loading=false;
+let loadingKey=null;
+let renderedKey=null;
+let readController=null;
+let revision=0;
+let saving=false;
 
 const esc=(value)=>String(value??"").replaceAll("&","&amp;").replaceAll("<","&lt;")
   .replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#039;");
 const token=()=>localStorage.getItem("bd:token")||"";
-const clubId=()=>Number(clubSelect?.value||localStorage.getItem("bd:selectedClubId")||0);
+const clubId=()=>String(clubSelect?.value||localStorage.getItem("bd:selectedClubId")||"");
+const contextKey=()=>JSON.stringify([clubId(),token()]);
 const pretty=(iso)=>iso?new Intl.DateTimeFormat("nb-NO",{day:"numeric",month:"short",year:"numeric"})
   .format(new Date(iso+"T12:00:00")):"Ingen sluttdato";
 const nextDay=(iso)=>iso?new Date(Date.parse(iso+"T12:00:00Z")+86400000).toISOString().slice(0,10):"";
@@ -20,7 +25,7 @@ function api(path,options={}){
   if(token())headers.Authorization="Bearer "+token();
   if(options.body!==undefined)headers["Content-Type"]="application/json";
   return fetch(API_ROOT+path,{method:options.method||"GET",headers,
-    body:options.body===undefined?undefined:JSON.stringify(options.body),cache:"no-store"})
+    body:options.body===undefined?undefined:JSON.stringify(options.body),cache:"no-store",signal:options.signal})
     .then(async response=>{
       const payload=await response.json().catch(()=>null);
       if(!response.ok||!payload?.ok)throw Error(payload?.error?.message||"Kunne ikke hente ELO.");
@@ -37,7 +42,7 @@ function install(){
   section.innerHTML=`
     <header class="club-elo-head">
       <div><p class="eyebrow">Klubbens rating</p><h2>ELO</h2>
-      <p class="muted">ELO følger spillerne på tvers av Mandagsserien og andre sesonger. Bare ELO-tellende turneringer påvirker ratingen.</p></div>
+      <p class="muted">ELO følger spillerne på tvers av konkurransesesonger. Bare turneringer der «Denne turneringen teller på ELO» er aktivert, påvirker ratingen.</p></div>
     </header>
     <div id="clubEloStatus" role="status" aria-live="polite"></div>
     <div id="clubEloCurrent">Henter ratingperiode …</div>
@@ -126,11 +131,11 @@ function render(periodData,ratingData){
     ${periods.length?periods.map(p=>`<div class="club-elo-period-row"><div>
         <strong>${esc(p.name)}</strong><small>${esc(pretty(p.starts_on))} – ${esc(pretty(p.ends_on))}</small>
       </div><span class="club-elo-pill ${esc(p.status)}">${esc(label(p.status))}</span></div>`).join(""):"<p>Ingen ELO-perioder ennå.</p>"}`;
-  const rows=Array.isArray(ratingData?.items)?ratingData.items.slice(0,8):[];
-  if(rank)rank.innerHTML=`<section class="club-elo-rank"><h3>Ratingoversikt</h3>
+  const rows=Array.isArray(ratingData?.items)?ratingData.items:[];
+  if(rank)rank.innerHTML=`<section class="club-elo-rank"><h3>Ratingoversikt (${rows.length} spillere)</h3>
     <p class="club-elo-hint">${esc(periodName(ratingData?.period))} · Bare medlemmer som har spilt tellende kamper</p>
-    <div class="club-elo-rank-list">${rows.length?rows.map((p,i)=>`<div class="club-elo-rank-row"><span>${i+1}.</span><strong>${esc(p.display_name)}</strong>
-      <b>${Number(p.elo_rating).toFixed(1)}</b></div>`).join(""):"Ingen tellende kamper registrert i denne perioden ennå."}</div>
+    <div class="club-elo-rank-list">${rows.length?rows.map((p,i)=>`<div class="club-elo-rank-row"><span>${i+1}.</span><div><strong>${esc(p.display_name)}</strong><small class="club-elo-hint" style="display:block">${Number(p.elo_matches_played??p.matches_played??0)} tellende kamper</small></div>
+      <b>${Number(p.elo_rating).toLocaleString("nb-NO",{minimumFractionDigits:1,maximumFractionDigits:1})}</b></div>`).join(""):"Ingen tellende kamper registrert i denne perioden ennå."}</div>
     </section>`;
   bindActions();
 }
@@ -176,32 +181,103 @@ function bindActions(){
       {method:"POST",body:{name:data.get("name"),starts_on:data.get("starts_on")}}));
   });
 }
+function clearSelection(message, retry=false){
+  renderedKey=null;
+  activeClubId=0;
+  currentPeriod=null;
+  periods=[];
+  const node=document.getElementById("clubEloCurrent");
+  if(node){
+    const text=document.createElement("p");
+    text.textContent=message;
+    node.replaceChildren(text);
+    if(retry){
+      const button=document.createElement("button");
+      button.type="button";
+      button.className="button secondary";
+      button.textContent="Prøv igjen";
+      button.addEventListener("click",()=>void load(true));
+      node.appendChild(button);
+    }
+  }
+  const rank=document.getElementById("clubEloRating");
+  const history=document.getElementById("clubEloHistory");
+  if(rank)rank.replaceChildren();
+  if(history)history.replaceChildren();
+}
 async function submit(form,request){
+  const key=contextKey();
+  if(saving||renderedKey!==key||!form.isConnected){
+    if(!saving)void load(true);
+    return;
+  }
   const button=form.querySelector('[type="submit"]');
+  saving=true;
   if(button)button.disabled=true;
   clearNotice();
+  let confirmed=false;
   try{
     await request();
-    notify("ELO-oppsettet er lagret.",true);
-    await load(true);
-  }catch(error){notify(error.message||"Kunne ikke lagre.");}
-  finally{if(button&&button.isConnected)button.disabled=false;}
+    confirmed=true;
+  }catch{
+    // A transport failure does not prove that the server rejected the write.
+    // Re-read the current state; never retry a mutation automatically.
+  }finally{
+    saving=false;
+    if(button&&button.isConnected)button.disabled=false;
+  }
+  if(key!==contextKey())return;
+  const refreshed=await load(true);
+  if(key!==contextKey())return;
+  if(confirmed){
+    notify(refreshed?"ELO-oppsettet er lagret.":"ELO-oppsettet er lagret, men oversikten kunne ikke oppdateres. Bruk Prøv igjen.",true);
+  }else{
+    notify("Lagringen kunne ikke bekreftes. Kontroller gjeldende ELO-oppsett før du eventuelt prøver igjen.");
+  }
 }
 async function load(force=false){
-  if(document.body.dataset.portalActive!=="elo"&&!force)return;
+  if(document.body.dataset.portalActive!=="elo"&&!force)return false;
   const id=clubId();
-  if(!id||!token()||loading)return;
-  loading=true;
-  activeClubId=id;
+  const key=contextKey();
+  if(loadingKey===key||(saving&&renderedKey===key))return false;
+  readController?.abort();
+  const version=++revision;
+  loadingKey=null;
+  clearNotice();
+  if(!/^[1-9][0-9]*$/.test(id)||!token()){
+    clearSelection("Velg en klubb og logg inn for å administrere ELO.");
+    return false;
+  }
+  clearSelection("Henter ratingperiode …");
+  const controller=new AbortController();
+  readController=controller;
+  loadingKey=key;
+  const timeout=setTimeout(()=>controller.abort(),12000);
+  const isCurrent=()=>version===revision&&key===contextKey();
   try{
     const [periodData,ratingData]=await Promise.all([
-      api("/clubs/"+id+"/elo-periods"),
-      api("/clubs/"+id+"/club-elo"),
+      api("/clubs/"+id+"/elo-periods",{signal:controller.signal}),
+      api("/clubs/"+id+"/club-elo",{signal:controller.signal}),
     ]);
-    if(id!==clubId())return;
+    if(!isCurrent())return false;
+    if(String(periodData?.club_id)!==id||String(ratingData?.club_id)!==id)throw Error("ELO-oversikten tilhører ikke valgt klubb.");
+    activeClubId=id;
+    renderedKey=key;
     render(periodData,ratingData);
-  }catch(error){notify(error.message||"Kunne ikke hente ELO.");}
-  finally{loading=false;}
+    return true;
+  }catch(error){
+    if(isCurrent()){
+      clearSelection(controller.signal.aborted?"Henting av ELO tok for lang tid.":"Kunne ikke hente ELO-oversikten.",true);
+      if(!controller.signal.aborted)notify(error.message||"Kunne ikke hente ELO.");
+    }
+    return false;
+  }finally{
+    clearTimeout(timeout);
+    if(version===revision){
+      loadingKey=null;
+      readController=null;
+    }
+  }
 }
 install();
 window.addEventListener("bd:portal-view",event=>{if(event.detail?.target==="elo")void load(true);});
