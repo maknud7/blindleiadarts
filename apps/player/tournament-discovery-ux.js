@@ -192,7 +192,7 @@ function rowHtml(t){
 
 async function openDetail(id){
   dialog.innerHTML=`<div class="tdx-page"><div class="tdx-page-head"><button class="tdx-back">‹</button><div class="tdx-page-title"><h2>Turnering</h2><p>Henter detaljer …</p></div></div></div>`;
-  dialog.querySelector(".tdx-back")?.addEventListener("click",()=>dialog.close()); dialog.showModal();
+  dialog.querySelector(".tdx-back")?.addEventListener("click",()=>dialog.close()); if(!dialog.open)dialog.showModal();
   try{ const detail=await api(`/tournaments/${id}`); const t=detail.tournament||detail; const players=Array.isArray(t.registrations)?t.registrations:[]; const matches=Array.isArray(t.matches)?t.matches:[]; renderDetail(t,players,matches,regFor(t),"overview"); }
   catch(error){ dialog.innerHTML=`<div class="tdx-page"><div class="tdx-page-head"><button class="tdx-back">‹</button><div class="tdx-page-title"><h2>Kunne ikke åpne turneringen</h2><p>${esc(error.message)}</p></div></div></div>`; dialog.querySelector('.tdx-back')?.addEventListener('click',()=>dialog.close()); }
 }
@@ -343,13 +343,28 @@ async function loadData(){
     }
     personalPlayerId=nextPlayerId;
     render();
+    consumeHomeRequest();
     if(calendarScope==="mine"&&activeFilter==="past") void ensurePersonalHistory();
   }catch(error){
     accountReadError="Kunne ikke hente kalenderen. Oppdater og prøv igjen.";
     render();
   }finally{
     loading=false;
+    consumeHomeRequest();
     if(reloadQueued){reloadQueued=false;void loadData();}
   }
 }
+function consumeHomeRequest(){
+  const request=window.__bdHomeTournamentRequest;
+  if(!request||loading||String(window.location.hash).replace(/^#/,"")!=="tournaments")return;
+  if(request.clubId&&request.clubId!==clubId()){delete window.__bdHomeTournamentRequest;return;}
+  delete window.__bdHomeTournamentRequest;
+  calendarScope=request.scope==="mine"?"mine":"club";
+  const target=allTournaments.find(t=>Number(t.id)===request.id);
+  activeFilter=target&&isFinished(target)?"past":"upcoming";
+  render();
+  if(calendarScope==="mine"&&activeFilter==="past")void ensurePersonalHistory();
+  if(target)void openDetail(request.id);
+}
+window.addEventListener("bd:home-tournament-request",()=>{if(!loading){void loadData();}});
 window.addEventListener('bd:portal-view',e=>{if(e.detail?.target==='tournaments')loadData();}); window.addEventListener('bd:player-state-changed',()=>loadData()); document.getElementById('clubSelect')?.addEventListener('change',()=>loadData()); window.setTimeout(loadData,350);
