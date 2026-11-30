@@ -78,3 +78,22 @@
   .player-now-facts{grid-template-columns:1fr 1fr!important}
   .stats-grid{grid-template-columns:1fr 1fr!important}
 }
+
+/* Home is a contextual next-action card, not a second statistics menu. */
+#playerNowCard #playerNowStatus[hidden]{display:none!important}
+#playerNowCard .player-now-head{min-width:0}
+#playerNowCard .player-now-copy,#playerNowCard .player-now-actions{min-width:0}
+#playerNowCard .player-now-actions>*{min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#playerNowCard .player-now-registration-state{color:#526b85;font-size:14px}
+#playerNowCard[data-situation="upcoming"],#playerNowCard[data-situation="idle"]{gap:10px;--situation-soft:#f5f8fb}
+#playerNowCard[data-situation="upcoming"] .player-now-copy>strong{font-size:clamp(22px,3vw,30px)}
+#playerNowCard[data-situation="upcoming"] .player-now-hint,#playerNowCard[data-situation="idle"] .player-now-hint{display:none!important}
+@media(max-width:760px){
+  #unifiedPlayerTopbar ~ .shell > .portal-header.hero{display:none!important}
+  #playerNowCard .player-now-head h2{font-size:20px;line-height:1.2}
+  #playerNowCard[data-situation="upcoming"] .player-now-main,#playerNowCard[data-situation="idle"] .player-now-main{gap:10px;grid-template-columns:minmax(0,1fr)}
+  #playerNowCard[data-situation="upcoming"] .player-now-actions,#playerNowCard[data-situation="idle"] .player-now-actions{grid-template-columns:minmax(0,1fr)!important;width:100%}
+  #playerNowCard .player-now-hint{display:block!important;font-size:12px}
+  #playerNowCard[data-situation="upcoming"] .player-now-hint,#playerNowCard[data-situation="idle"] .player-now-hint{display:none!important}
+  #playerNowCard .player-now-facts strong{white-space:normal;overflow-wrap:anywhere}
+}
