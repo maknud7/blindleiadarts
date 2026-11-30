@@ -312,10 +312,10 @@ function renderNow({ me, dashboard, tournaments, matchCalls, eligibility, checki
     if (regStatus === "registered") {
       const status=checkinStatus?.id===Number(registration.tournament_id)?checkinStatus.data:null;
       const windowState=String(status?.window_state||"");
-      const canCheckin=windowState==="open";
+      const canCheckin=windowState==="open"&&status?.method!=="admin_only"&&status?.code_allowed!==false;
       const opens=status?.opens_at||tournament.checkin_opens_at||tournament.check_in_opens_at;
-      const checkinText=canCheckin?"Innsjekken er åpen. Sjekk inn når du er i lokalet.":windowState==="closed"?"Innsjekken er stengt.":opens?"Innsjekk åpner "+fmtDate(opens)+".":"Du er påmeldt. Innsjekk vises her når den åpner.";
-      setSituation(canCheckin?"checkin_open":"registered","Påmeldt",checkinText);
+      const checkinText=canCheckin?"Innsjekken er åpen. Sjekk inn når du er i lokalet.":windowState==="open"?"Innsjekken er åpen. Kontakt turneringsleder for innsjekk.":windowState==="closed"?"Innsjekken er stengt.":opens?"Innsjekk åpner "+fmtDate(opens)+".":"Du er påmeldt. Innsjekk vises her når den åpner.";
+      setSituation(windowState==="open"?"checkin_open":"registered","Påmeldt",checkinText);
       body.innerHTML = `<div class="player-now-copy"><strong>${pxEsc(tournament.name || registration.tournament_name)}</strong><p class="muted">${pxEsc(checkinText)}</p>${primaryFacts([{ label:"Når", value:date }])}${canCheckin?journey("registered"):""}</div><div class="player-now-actions">${canCheckin?`<button type="button" data-px-checkin data-checkin-window-tournament="${Number(registration.tournament_id)}">Sjekk inn</button>`:""}<button class="${canCheckin?"ghost":""}" type="button" data-px-tournament>${canCheckin?"Turneringsdetaljer":"Se påmelding"}</button></div>`;
       body.querySelector("[data-px-checkin]")?.addEventListener("click", async () => {
         const tournamentId = Number(registration.tournament_id);
@@ -462,7 +462,7 @@ async function loadPlayerNow() {
     const registration=bestRegistration(snapshot.dashboard?.registrations||[],tournaments);
     const checkinId=Number(registration?.tournament_id||0);
     const checkinData=registration?.status==="registered"&&checkinId&&window.BlindleiaCheckinWindow?.getStatus?await window.BlindleiaCheckinWindow.getStatus(checkinId).catch(()=>null):null;
-    if(pxClubId()&&pxClubId()!==clubId)return;
+    if(pxClubId()&&pxClubId()!==clubId){window.setTimeout(loadPlayerNow,0);return;}
     renderNow({
       checkinStatus:{id:checkinId,data:checkinData},
       me: snapshot.me || null,
