@@ -29,7 +29,7 @@ if (host) {
       </div>
     </div>
     <div class="tc-panel">
-      <div class="subsection-head"><h3>Bracket</h3><span id="poMeta" class="pill">Ikke opprettet</span></div>
+      <div class="subsection-head"><h3>Sluttspilltre</h3><span id="poMeta" class="pill">Ikke opprettet</span></div>
       <div id="poEntries" class="playoff-entries"></div>
       <div id="poBracket" class="playoff-bracket"></div>
     </div>
@@ -40,6 +40,7 @@ if (host) {
     "poRefresh", "poMessage", "poTournament", "poAutoStatus", "poStatus", "poMeta", "poEntries", "poBracket",
   ].map((id) => [id, document.getElementById(id)]));
   const state = { tournaments: [], bracket: null, plan: null };
+  let revision=0;
 
   function token() { return localStorage.getItem("bd:token") || ""; }
   function clubId() { return Number(localStorage.getItem("bd:selectedClubId") || 0); }
@@ -72,7 +73,7 @@ if (host) {
   async function loadBase() {
     const id = clubId();
     if (!id) return;
-    const selected = Number(el.poTournament.value || 0);
+    const selected = Number(window.__bdTournamentContext?.id || el.poTournament.value || 0);
     const data = await api(`/clubs/${id}/registration-tournaments`);
     state.tournaments = data.items || [];
     el.poTournament.innerHTML = state.tournaments
@@ -83,6 +84,9 @@ if (host) {
 
   async function loadBracket() {
     const tournamentId = Number(el.poTournament.value || 0);
+    const request=++revision;
+    state.bracket=null;state.plan=null;
+    el.poBracket.innerHTML='<p class="muted">Henter sluttspill …</p>';el.poEntries.innerHTML="";el.poStatus.innerHTML="";el.poMeta.textContent="Henter …";hideMessage();
     if (!tournamentId) {
       state.bracket = null;
       state.plan = null;
@@ -93,6 +97,7 @@ if (host) {
       api(`/tournaments/${tournamentId}/playoffs`),
       api(`/tournaments/${tournamentId}/wizard-plan`).catch(() => ({ plan: null })),
     ]);
+    if(request!==revision||tournamentId!==Number(el.poTournament.value))return;
     state.bracket = playoffData.bracket || null;
     state.plan = planData.plan || null;
     render();
@@ -107,13 +112,14 @@ if (host) {
       assigned: node.board_number ? `Skive ${Number(node.board_number)}` : "Kalt opp",
       in_progress: node.board_number ? `LIVE · Skive ${Number(node.board_number)}` : "LIVE",
       completed: "Ferdig",
-      bye: "Bye",
+      bye: "Walkover",
     }[status] || status;
   }
 
   function render() {
     const data = state.bracket;
     const plan = state.plan;
+    const historical = ["completed","archived"].includes(String(window.__bdTournamentContext?.status));
     const auto = plan?.tournament_format === "groups_playoff" && plan?.auto_create_playoff === true;
     el.poAutoStatus.innerHTML = auto
       ? `<strong>Automatisk sluttspill er på</strong><p class="muted">${Number(plan.qualifiers_per_group)} videre per gruppe · Best av ${Number(plan.playoff_best_of_legs)}. Opprettes når gruppespillet er ferdig.</p>`
@@ -125,12 +131,12 @@ if (host) {
         : `<p class="muted">Sluttspill er ikke aktivert for denne turneringen.</p>`;
       el.poMeta.textContent = "Venter";
       el.poEntries.innerHTML = "";
-      el.poBracket.innerHTML = `<div class="empty">Bracketen vises automatisk når kvalifiseringen er avgjort.</div>`;
+      el.poBracket.innerHTML = historical ? `<div class="empty">Ingen sluttspillhistorikk tilgjengelig for denne turneringen.</div>` : `<div class="empty">Sluttspilltreet vises når kvalifiseringen er avgjort.</div>`;
       return;
     }
 
     const playoff = data.playoff;
-    el.poMeta.textContent = `${Number(playoff.bracket_size)}-slot · ${esc(playoff.status)}`;
+    el.poMeta.textContent = `${Number(playoff.bracket_size)} plasser · ${playoff.status==="completed"?"Ferdig":"Pågår"}`;
     el.poStatus.innerHTML = playoff.champion_name
       ? `<strong>🏆 ${esc(playoff.champion_name)}</strong><p class="muted">Turneringsvinner</p>`
       : `<strong>${esc(playoff.status === "completed" ? "Ferdig" : "Sluttspillet pågår")}</strong><p class="muted">${Number(data.entries?.length || 0)} kvalifiserte · Best av ${Number(playoff.best_of_legs)}</p>`;
@@ -141,7 +147,7 @@ if (host) {
 
     el.poBracket.innerHTML = (data.rounds || []).map((round) => `
       <section class="playoff-round">
-        <h4>${esc(round.label)}</h4>
+        <h4>${esc(({"Semi-Final":"Semifinale","Semi-final":"Semifinale","Semi Final":"Semifinale","Quarter-Final":"Kvartfinale","Quarter-final":"Kvartfinale","Final":"Finale"})[round.label]||round.label)}</h4>
         <div class="playoff-round-matches">${(round.nodes || []).map((node) => `
           <article class="playoff-match ${node.winner_player_id ? "decided" : ""}">
             <div class="playoff-player ${Number(node.winner_player_id) === Number(node.player_a_id) ? "winner" : ""}">${node.player_a_name ? esc(node.player_a_name) : "Venter …"}</div>
