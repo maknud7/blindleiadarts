@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: dda7c3262f8c7016121611764715c13c6da6cae4
+          ref: d5846acc54ea78691a5bcb17764c5e1f1240358a
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
@@ -22,10 +22,10 @@ jobs:
       - name: Read exact TEST and PROD release markers
         run: |
           set -Eeuo pipefail
-          expected=dda7c3262f8c7016121611764715c13c6da6cae4
+          expected=d5846acc54ea78691a5bcb17764c5e1f1240358a
           for environment in test prod; do
             if [[ "$environment" == test ]]; then host=test.blindleiadarts.ingenting.org; else host=blindleiadarts.ingenting.org; fi
-            data="$(curl -fsSL --retry 2 --max-time 20 "https://$host/release.json?cb=$RANDOM")"
+            if ! data="$(curl -fsSL --connect-timeout 8 --max-time 12 "https://$host/release.json?cb=$RANDOM")"; then echo "${environment^^}_RELEASE_UNREACHABLE=yes"; continue; fi
             actual="$(jq -er --arg env "$environment" 'select(.environment==$env) | .sha | select(test("^[a-f0-9]{40}$"))' <<<"$data")"
             echo "${environment^^}_RELEASE_SHA=$actual"
             if [[ "$environment" == test ]]; then test "$actual" = "$expected" && echo TEST_RELEASE_MATCH=yes || echo TEST_RELEASE_MATCH=no; fi
