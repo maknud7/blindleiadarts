@@ -1,0 +1,152 @@
+{
+  "manifest_version": 1,
+  "source": "dartsatlas",
+  "season_external_id": "rFByCgOqI1rq",
+  "season_name": "Mandagsserien – Høst 2026",
+  "season_starts_on": "2026-08-10",
+  "season_ends_on": "2026-12-07",
+  "tournament_external_id": "3FPcyJaGb71k",
+  "tournament_name": "Mandagsserien #17",
+  "tournament_date": "2026-11-30",
+  "tournament_start_at": "2026-11-30 18:30:00",
+  "tournament_slug": "mandagsserien-17-2026-11-30",
+  "expected_players": 12,
+  "expected_matches": 37,
+  "expected_legs": 46,
+  "players": {
+    "6dLds5Na0PsZ": "Arild Eidesund",
+    "r9i3qOgJspnP": "Boye Buckingham",
+    "GFg9pZkPKrpU": "Vetle Ribe Davidsen",
+    "Rujhhq1jF7Uu": "Tormod Haga",
+    "0J6SDLVfThUs": "Magnus Knudsen",
+    "eNmn5GSftUdn": "Dan Christian Birkeland",
+    "xTpeuJWBefFN": "Andreas Tingstveit Hansen",
+    "DUq32rNObrUk": "Thomas Kildal",
+    "3GERGyOGK1tY": "Bjørn Jarle Jahnsen",
+    "2bhzMxZ5bdyy": "Leif Atle Franksson",
+    "46u0DEjhFWti": "Andreas Hasselgård",
+    "lGf1wBj3yKWV": "Steffen Madsen"
+  },
+  "groups": [
+    {
+      "number": 1,
+      "name": "Group 1",
+      "players": [
+        "6dLds5Na0PsZ",
+        "r9i3qOgJspnP",
+        "GFg9pZkPKrpU",
+        "Rujhhq1jF7Uu",
+        "0J6SDLVfThUs",
+        "eNmn5GSftUdn"
+      ],
+      "match_ids": [
+        "R7Z02vKwjjgG",
+        "M7xT8LNKVQMN",
+        "kfsyibmgqBhb",
+        "JoptFdKFttCF",
+        "JmAdKl7CAuEU",
+        "33WsqpJXM519",
+        "WG12jxHGyUMR",
+        "GZI8AJakY2ki",
+        "5uwOlqdv7jHB",
+        "XQ7uzA09ExoE",
+        "qw9yGLqKZhyD",
+        "UxRekvut2wZJ",
+        "QNFl5LiCuOal",
+        "b4UTCHbgUTXY",
+        "8NJZRBrqth2T"
+      ]
+    },
+    {
+      "number": 2,
+      "name": "Group 2",
+      "players": [
+        "xTpeuJWBefFN",
+        "DUq32rNObrUk",
+        "3GERGyOGK1tY",
+        "2bhzMxZ5bdyy",
+        "46u0DEjhFWti",
+        "lGf1wBj3yKWV"
+      ],
+      "match_ids": [
+        "gZ52DgGkJgxX",
+        "mzqtHg11wgL6",
+        "rHbcClYM3euh",
+        "dTH6dz3Tkdsv",
+        "mrNHz6ur42Kn",
+        "S1kzUNrHr0qZ",
+        "lXutDc0qbri0",
+        "PCNdlYlKdQaR",
+        "vbefVF9zfx32",
+        "Wxx37zPXBilb",
+        "Ugl2af7pbkdw",
+        "yILMyyPJmM9o",
+        "LAw7HGIeuaiy",
+        "ZjRwrHVXg8np",
+        "tsBM3h7gV4ht"
+      ]
+    }
+  ],
+  "playoff": {
+    "format": "single_elimination",
+    "bracket_size": 8,
+    "qualifiers_per_group": 4,
+    "best_of_legs": 3,
+    "expected_nodes": 7,
+    "qualifiers": [
+      "6dLds5Na0PsZ",
+      "r9i3qOgJspnP",
+      "GFg9pZkPKrpU",
+      "Rujhhq1jF7Uu",
+      "xTpeuJWBefFN",
+      "DUq32rNObrUk",
+      "3GERGyOGK1tY",
+      "2bhzMxZ5bdyy"
+    ],
+    "match_ids": [
+      "NIqbTKNIk3ha",
+      "bvqEqZggdbQR",
+      "AKowGX56DHFk",
+      "K8uMj4PrCJY3",
+      "4b6Ag9IYKzBV",
+      "RvYgX3VN2GGf",
+      "qqdXiwRyFy8v"
+    ],
+    "champion_external_id": "6dLds5Na0PsZ",
+    "champion_name": "Arild Eidesund"
+  },
+  "ranking_points": {
+    "6dLds5Na0PsZ": 5,
+    "3GERGyOGK1tY": 4,
+    "GFg9pZkPKrpU": 3,
+    "Rujhhq1jF7Uu": 3,
+    "DUq32rNObrUk": 2,
+    "xTpeuJWBefFN": 2,
+    "r9i3qOgJspnP": 2,
+    "2bhzMxZ5bdyy": 2,
+    "0J6SDLVfThUs": 1,
+    "eNmn5GSftUdn": 1,
+    "46u0DEjhFWti": 1,
+    "lGf1wBj3yKWV": 1
+  },
+  "ranking_stages": {
+    "6dLds5Na0PsZ": "Winner",
+    "r9i3qOgJspnP": "Quarter-Final",
+    "GFg9pZkPKrpU": "Semi-Final",
+    "Rujhhq1jF7Uu": "Semi-Final",
+    "0J6SDLVfThUs": "Group stage",
+    "eNmn5GSftUdn": "Group stage",
+    "xTpeuJWBefFN": "Quarter-Final",
+    "DUq32rNObrUk": "Quarter-Final",
+    "3GERGyOGK1tY": "Final",
+    "2bhzMxZ5bdyy": "Quarter-Final",
+    "46u0DEjhFWti": "Group stage",
+    "lGf1wBj3yKWV": "Group stage"
+  },
+  "source_evidence": {
+    "season_results_path": "/seasons/rFByCgOqI1rq/tournaments/results",
+    "season_results_text": "Mandagsserien #17 Champion Arild Eidesund",
+    "verified_at": "2026-11-30T22:15:00+01:00"
+  },
+  "winner_only_match_ids": []
+}
