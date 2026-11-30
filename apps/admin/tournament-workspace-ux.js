@@ -3,13 +3,16 @@ const host = document.getElementById("tournaments");
 if (host) {
   let context = window.__bdTournamentContext || { id: 0, status: "", view: "checkin" };
   let liveTool = "operations";
+  let historyTool = "overview";
+  const finished = () => ["completed","archived"].includes(String(context.status));
+  const cancelled = () => ["cancelled","canceled"].includes(String(context.status));
   let settleTimers = [];
 
   function syncSelect(id) {
     const select = document.getElementById(id);
-    const tournamentId = Number(context.id || 0);
-    if (!select || !tournamentId || select.value === String(tournamentId)) return;
-    const hasOption = [...select.options].some((option) => Number(option.value) === tournamentId);
+    const tournamentId = String(context.id || "");
+    if (!select || !tournamentId || select.value === tournamentId) return;
+    const hasOption = [...select.options].some((option) => option.value === tournamentId);
     if (!hasOption) return;
     select.value = String(tournamentId);
     select.dispatchEvent(new Event("change", { bubbles: true }));
@@ -38,17 +41,19 @@ if (host) {
     const liveStage = document.getElementById("tcStageLive");
     const afterStage = document.getElementById("tcStageAfter");
     const operations = dedupePanels(".ops-admin-panel", liveStage);
-    const playoff = dedupePanels(".playoff-control", liveStage);
+    const playoff = dedupePanels(".playoff-control", finished() ? afterStage : liveStage);
     const summary = dedupePanels(".tc-summary-admin", afterStage);
 
     if (liveStage && operations && operations.parentElement !== liveStage) {
       operations.classList.add("tc-embedded-tool");
       liveStage.appendChild(operations);
     }
-    if (liveStage && playoff && playoff.parentElement !== liveStage) {
+    const playoffStage = finished() ? afterStage : liveStage;
+    if (playoffStage && playoff && playoff.parentElement !== playoffStage) {
       playoff.classList.add("tc-embedded-tool");
-      liveStage.appendChild(playoff);
+      playoffStage.appendChild(playoff);
     }
+    playoff?.classList.toggle("tc-history-playoff", finished());
     if (afterStage && summary && summary.parentElement !== afterStage) {
       summary.classList.add("tc-embedded-tool");
       afterStage.appendChild(summary);
@@ -62,7 +67,12 @@ if (host) {
     const title = stage.querySelector(".tc-stage-head h3");
     const copy = stage.querySelector(".tc-stage-head .muted");
     if (title) title.textContent = "Kampdrift";
-    if (copy) copy.textContent = "Boards, kampkø og sluttspill samlet i samme arbeidsfase.";
+    if (copy) copy.textContent = "Skiver, kampkø og sluttspill samlet i samme arbeidsfase.";
+    if (!document.getElementById("tcLiveOverview")) {
+      const overview=document.createElement("div"); overview.id="tcLiveOverview"; overview.className="tc-live-overview";
+      overview.innerHTML="<p class=\"muted\">Henter kampstatus …</p>";
+      stage.querySelector(".tc-stage-head")?.after(overview);
+    }
 
     if (!document.getElementById("tcLiveTools")) {
       const toolbar = document.createElement("div");
@@ -122,17 +132,33 @@ if (host) {
     panel.dataset.tcUxOrganized = "1";
   }
 
+  function ensureHistoryTools() {
+    const stage=document.getElementById("tcStageAfter");
+    if(!stage||document.getElementById("tcHistoryTools"))return;
+    const head=stage.querySelector(".tc-stage-head");
+    if(head){ const title=head.querySelector("h3"); if(title)title.textContent="Resultater og historikk"; }
+    const wrap=document.createElement("div");wrap.id="tcHistoryTools";
+    wrap.innerHTML=`<nav class="tc-history-tabs" aria-label="Resultatvisning">${[["overview","Oversikt"],["tables","Gruppespill"],["playoff","Sluttspill"],["matches","Kamper"],["summary","Oppsummering"]].map(([key,label])=>`<button type="button" data-history-tool="${key}" aria-pressed="false">${label}</button>`).join("")}</nav>
+      <div id="tcHistoryOverview" data-history-panel="overview"><p class="muted">Henter resultater …</p></div>
+      <div id="tcHistoryTables" data-history-panel="tables" hidden><p class="muted">Henter gruppetabeller …</p></div>
+      <div id="tcHistoryMatches" data-history-panel="matches" hidden><p class="muted">Henter kampresultater …</p></div>`;
+    head?.after(wrap);
+    wrap.addEventListener("click",event=>{const button=event.target.closest("[data-history-tool]");if(!button)return;historyTool=button.dataset.historyTool;apply();});
+  }
+
   function apply({ sync = true } = {}) {
     host.dataset.tcView = context.view || "checkin";
     host.dataset.tcLiveTool = liveTool;
     ensureLiveTools();
+    ensureHistoryTools();
     embedExternalTools();
+    host.dataset.tcTournamentStatus=String(context.status||"");
     hideOwnTournamentPicker();
     organizeOperationsPanel();
 
     if (sync) {
       if (context.view === "live") ["opsTournament", "poTournament"].forEach(syncSelect);
-      if (context.view === "after") syncSelect("tsaTournament");
+      if (context.view === "after" && finished()) ["tsaTournament","poTournament"].forEach(syncSelect);
     }
 
     host.querySelectorAll("[data-live-tool]").forEach((button) => {
@@ -144,9 +170,12 @@ if (host) {
     const operations = host.querySelector(".ops-admin-panel");
     const playoff = host.querySelector(".playoff-control");
     const summary = host.querySelector(".tc-summary-admin");
-    operations?.classList.toggle("tc-external-hidden", context.view !== "live" || liveTool !== "operations");
-    playoff?.classList.toggle("tc-external-hidden", context.view !== "live" || liveTool !== "playoff");
-    summary?.classList.toggle("tc-external-hidden", context.view !== "after");
+    operations?.classList.toggle("tc-external-hidden", context.view !== "live" || liveTool !== "operations" || finished() || cancelled());
+    playoff?.classList.toggle("tc-external-hidden", finished() ? context.view !== "after" || historyTool !== "playoff" : context.view !== "live" || liveTool !== "playoff" || cancelled());
+    summary?.classList.toggle("tc-external-hidden", context.view !== "after" || !finished() || historyTool !== "summary");
+    host.querySelectorAll("[data-history-panel]").forEach(panel=>panel.hidden=panel.dataset.historyPanel!==historyTool);
+    host.querySelectorAll("[data-history-tool]").forEach(button=>{button.hidden=cancelled()&&button.dataset.historyTool!=="overview";button.setAttribute("aria-pressed",String(button.dataset.historyTool===historyTool));});
+    const historyTitle=document.querySelector("#tcStageAfter .tc-stage-head h3");if(historyTitle)historyTitle.textContent=cancelled()?"Avlyst turnering":"Resultater og historikk";
   }
 
   function settle() {
@@ -155,7 +184,9 @@ if (host) {
   }
 
   window.addEventListener("bd:tournament-context", (event) => {
-    context = event.detail || context;
+    const next=event.detail||context;
+    if(String(next.id)!==String(context.id)||String(next.status)!==String(context.status)){historyTool="overview";liveTool="operations";}
+    context = next;
     if (context.view !== "live") liveTool = "operations";
     settle();
   });
@@ -164,5 +195,6 @@ if (host) {
     settle();
   });
 
+  apply();
   settle();
 }

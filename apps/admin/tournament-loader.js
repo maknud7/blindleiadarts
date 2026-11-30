@@ -1,10 +1,11 @@
 const host = document.getElementById("tournaments");
-const MODULE_VERSION = "20261130-elo-selection-01";
+const MODULE_VERSION = "20261130-phase-workspace-01";
 let requested = false;
 let loading = null;
 let waitTimer = null;
 let liveLoading = null;
 let afterLoading = null;
+let playoffLoading = null;
 
 function token() {
   return localStorage.getItem("bd:token") || "";
@@ -64,22 +65,27 @@ async function loadLiveTools() {
   if (liveLoading) return liveLoading;
   liveLoading = Promise.all([
     import(moduleUrl("./tournament-operations-admin.js")),
-    import(moduleUrl("./tournament-playoff-admin.js")),
+    loadPlayoffTool(),
   ]).then(() => announceToolsReady());
   return liveLoading;
 }
 
+function loadPlayoffTool() {
+  if (!playoffLoading) playoffLoading = import(moduleUrl("./tournament-playoff-admin.js")).catch(error=>{playoffLoading=null;throw error;});
+  return playoffLoading;
+}
+
 async function loadAfterTools() {
   if (afterLoading) return afterLoading;
-  afterLoading = import(moduleUrl("./tournament-summary-admin.js"))
-    .then(() => announceToolsReady());
+  afterLoading = Promise.all([loadPlayoffTool(), import(moduleUrl("./tournament-summary-admin.js"))])
+    .then(() => announceToolsReady()).catch(error=>{afterLoading=null;throw error;});
   return afterLoading;
 }
 
 function loadToolsForContext(context) {
   const view = String(context?.view || "");
   if (view === "live") loadLiveTools().catch(() => undefined);
-  if (view === "after") loadAfterTools().catch(() => undefined);
+  if (view === "after" && ["completed","archived"].includes(String(context?.status))) loadAfterTools().catch(() => undefined);
 }
 
 async function loadModules() {
@@ -122,7 +128,6 @@ async function loadModules() {
       import(moduleUrl("./tournament-admin-focus.js")),
     ]);
 
-    await import(moduleUrl("./tournament-leader-v2-board-state.js"));
 
     host.dataset.tournamentModules = "ready";
     hideLoading();

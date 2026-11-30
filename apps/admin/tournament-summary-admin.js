@@ -31,6 +31,7 @@ if (host) {
     clubSelect: document.getElementById("clubSelect"),
   };
 
+  let revision=0, verifiedId="", saving=false;
   function token() { return localStorage.getItem("bd:token") || ""; }
   function clubId() { return Number(localStorage.getItem("bd:selectedClubId") || el.clubSelect?.value || 0); }
   function esc(value) {
@@ -53,7 +54,7 @@ if (host) {
     const id = clubId();
     if (!id || !token()) return;
     const data = await api(`/clubs/${id}/registration-tournaments`);
-    const selected = Number(el.tournament.value || 0);
+    const selected = Number(window.__bdTournamentContext?.id || el.tournament.value || 0);
     el.tournament.innerHTML = (data.items || []).map((t) => `<option value="${Number(t.id)}">${esc(t.name)}</option>`).join("");
     if ([...(data.items || [])].some((t) => Number(t.id) === selected)) el.tournament.value = String(selected);
     await loadSummary();
@@ -61,6 +62,8 @@ if (host) {
 
   async function loadSummary() {
     const tournamentId = Number(el.tournament.value || 0);
+    const request=++revision; verifiedId=""; el.save.disabled=true;
+    el.title.value="";el.body.value="";el.status.value="draft";
     if (!tournamentId || !token()) {
       el.title.value = "";
       el.body.value = "";
@@ -69,33 +72,39 @@ if (host) {
     }
     try {
       const data = await api(`/tournaments/${tournamentId}/summary/admin`);
+      if(request!==revision||tournamentId!==Number(el.tournament.value))return;
       const summary = data.summary || null;
       el.title.value = summary?.title || "";
       el.body.value = summary?.body_text || "";
       el.status.value = summary?.status || "draft";
+      verifiedId=String(tournamentId);el.save.disabled=saving;
+      show(summary?.status==="published"?"Oppsummeringen er publisert.":summary?"Utkast er lagret.":"Ingen oppsummering lagret ennå.");
     } catch (error) {
-      show(error.message, "error");
+      if(request===revision)show("Oppsummeringen kunne ikke hentes. Oppdater før du redigerer.", "error");
     }
   }
 
   el.tournament.addEventListener("change", loadSummary);
   el.save.addEventListener("click", async () => {
     const tournamentId = Number(el.tournament.value || 0);
-    if (!tournamentId) return;
-    el.save.disabled = true;
+    if (!tournamentId || saving || verifiedId!==String(tournamentId) || String(window.__bdTournamentContext?.id)!==String(tournamentId) || !["completed","archived"].includes(String(window.__bdTournamentContext?.status))) return;
+    saving=true;el.save.disabled = true;
     try {
       const data = await api(`/tournaments/${tournamentId}/summary/admin`, {
         method: "PUT",
         body: { title: el.title.value.trim(), body_text: el.body.value.trim(), status: el.status.value },
       });
+      if(String(el.tournament.value)!==String(tournamentId))return;
       show(data.summary?.status === "published" ? "Oppsummeringen er publisert i spillerportalen." : "Oppsummeringen er lagret som utkast.", "success");
     } catch (error) {
-      show(error.message, "error");
+      if(String(el.tournament.value)===String(tournamentId))show(error.message, "error");
     } finally {
-      el.save.disabled = false;
+      saving=false;el.save.disabled=verifiedId!==String(el.tournament.value);
     }
   });
 
   el.clubSelect?.addEventListener("change", () => setTimeout(() => loadTournaments().catch((error) => show(error.message, "error")), 0));
+  document.getElementById("tcLeaderRefresh")?.addEventListener("click",()=>{if(!saving&&verifiedId!==String(el.tournament.value))void loadSummary();});
+  el.save.disabled=true;
   setTimeout(() => loadTournaments().catch(() => {}), 0);
 }

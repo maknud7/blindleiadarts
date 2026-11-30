@@ -2,7 +2,7 @@
 #tournaments.tc-leader-v2-active .tc-context-card,
 #tournaments.tc-leader-v2-active .tc-desktop-rail{display:none!important}
 #tournaments.tc-leader-v2-active .tc-desktop-grid{grid-template-columns:minmax(0,1fr)!important}
-#tournaments.tc-leader-v2-active .tc-workflow-main{max-width:1180px;width:100%;margin:0 auto}
+#tournaments.tc-leader-v2-active .tc-workflow-main{max-width:1560px;width:100%;margin:0 auto;min-width:0}
 
 .tc-leader-v2{display:grid;gap:12px;margin:0 0 16px}
 .tc-leader-status{position:sticky;top:76px;z-index:24;display:grid;gap:10px;padding:12px;border:1px solid var(--line);border-radius:17px;background:rgba(248,251,253,.97);box-shadow:0 12px 30px rgba(26,65,96,.09);backdrop-filter:blur(14px)}
@@ -21,7 +21,7 @@
 .tc-leader-status-pill[data-status="completed"],.tc-leader-status-pill[data-status="archived"]{border-color:#b8c4ce;background:#f3f6f8;color:#475663}
 .tc-leader-context>.button{min-height:40px}
 
-.tc-leader-steps{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;overflow-x:auto;scrollbar-width:thin;padding-bottom:1px}
+.tc-leader-steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;overflow-x:auto;scrollbar-width:thin;padding-bottom:1px}
 .tc-leader-steps button{min-width:0;min-height:52px;display:grid;grid-template-columns:26px minmax(0,1fr);gap:7px;align-items:center;padding:7px 8px;border:1px solid var(--line);border-radius:11px;background:#fff;color:var(--muted);text-align:left;cursor:pointer}
 .tc-leader-steps button:hover:not(:disabled){transform:none;border-color:#9cbdd5;background:#f3f9fd}
 .tc-leader-steps button:disabled{cursor:default;opacity:.55}
@@ -47,7 +47,7 @@
 
 @media(max-width:1050px){
   .tc-leader-status{top:68px}
-  .tc-leader-steps{grid-template-columns:repeat(8,132px)}
+  .tc-leader-steps{grid-template-columns:repeat(5,minmax(0,1fr))}
 }
 @media(max-width:760px){
   .tc-leader-v2{margin-bottom:12px}
@@ -56,7 +56,7 @@
   .tc-leader-picker-slot{grid-column:1/-1}
   .tc-leader-current{grid-column:1}
   .tc-leader-context>.button{grid-column:2;grid-row:2}
-  .tc-leader-steps{grid-template-columns:repeat(8,122px);gap:5px;margin-inline:-2px;padding-inline:2px}
+  .tc-leader-steps{grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin-inline:-2px;padding-inline:2px}
   .tc-leader-steps button{min-height:48px;padding:6px}
   .tc-leader-step-label{font-size:9.5px}
   .tc-leader-next{grid-template-columns:1fr;padding:13px}
@@ -68,3 +68,59 @@
   .tc-leader-current small{font-size:10px}
   .tc-leader-status-pill{min-height:27px;font-size:9px;padding-inline:7px}
 }
+
+/* Canonical phase workspace: the existing controls are shared, not cloned. */
+#tournaments #tcLeaderSteps[hidden],#tournaments [data-history-panel][hidden],#tournaments [data-history-tool][hidden]{display:none!important}
+#tournaments .tc-leader-steps button{background:#fff!important;color:#425873!important;box-shadow:none!important;min-height:48px;white-space:normal}
+#tournaments .tc-leader-steps button[data-state="done"]{background:#f0f8f3!important;color:#285f47!important;border-color:#b9dccb!important}
+#tournaments .tc-leader-steps button[data-state="current"]{background:#eaf3ff!important;color:#174e76!important;border-color:#85a9e5!important}
+#tournaments .tc-leader-steps button[data-state="locked"]{background:#f5f7f9!important;color:#66788b!important}
+#tournaments .tc-leader-steps button:focus-visible,#tournaments .tc-history-tabs button:focus-visible{outline:2px solid #2f6fed;outline-offset:2px}
+#tournaments .tc-history-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin:0 0 16px;background:#edf2f8;border:1px solid var(--line);border-radius:12px;padding:4px}
+#tournaments .tc-history-tabs button{min-width:0;min-height:44px;border:1px solid transparent!important;border-radius:8px;background:transparent!important;color:#425873!important;box-shadow:none!important;font-size:13px;white-space:normal;overflow-wrap:anywhere;padding:8px 6px}
+#tournaments .tc-history-tabs button[aria-pressed="true"]{background:#fff!important;color:#225fc4!important;border-color:#d6e2f3!important}
+#tournaments .tc-phase-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}
+#tournaments .tc-phase-metrics>div{display:grid;gap:6px;padding:13px;border:1px solid var(--line);border-radius:12px;background:#fff;color:#142e4a;min-width:0}
+#tournaments .tc-phase-metrics span{font-size:12px;color:#526b85;overflow-wrap:anywhere}
+#tournaments .tc-phase-metrics strong{font-size:clamp(20px,2.2vw,28px);line-height:1.15;font-variant-numeric:tabular-nums}
+#tournaments .tc-history-winner{display:grid;gap:7px;text-align:center;background:#f2f8f4;color:#18593b;border:1px solid #c7dfd0;border-radius:14px;padding:20px;overflow-wrap:anywhere}
+#tournaments .tc-history-winner span{font-size:12px;font-weight:700}
+#tournaments .tc-history-winner strong{font-size:clamp(20px,2.4vw,30px)}
+#tournaments .tc-history-note{padding:14px;background:#f5f8fb;border:1px solid var(--line);border-radius:12px;color:#334e68;line-height:1.5}
+#tournaments .tc-history-note p{margin:5px 0;font-size:13px}
+#tournaments .tc-history-group{margin:0 0 18px;min-width:0}
+#tournaments .tc-history-group h4{margin:0 0 8px}
+#tournaments .tc-history-table-scroll{max-width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:10px}
+#tournaments .tc-history-table-scroll table{width:100%;min-width:580px;border-collapse:collapse;font-size:13px}
+#tournaments .tc-history-table-scroll th,#tournaments .tc-history-table-scroll td{padding:9px;text-align:left;white-space:nowrap;border-bottom:1px solid var(--line)}
+#tournaments .tc-history-match{padding:12px 14px;margin-bottom:8px;border:1px solid var(--line);border-radius:11px;background:#fff;min-width:0}
+#tournaments .tc-history-match>div{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center;overflow-wrap:anywhere;margin:6px 0}
+#tournaments .tc-history-match>div>strong:last-child{text-align:right}
+#tournaments .tc-history-match small{color:var(--muted)}
+#tournaments .tc-history-playoff #poAutoStatus,#tournaments .tc-history-playoff .tournament-control-grid,#tournaments .tc-history-playoff .tournament-control-head .muted,#tournaments .tc-history-playoff #poRefresh{display:none!important}
+#tournaments .tc-live-overview{padding:14px;border:1px solid var(--line);border-radius:14px;background:#fff;margin:0 0 12px;min-width:0}
+#tournaments .tc-live-progress-label{display:flex;justify-content:space-between;align-items:center;gap:8px;color:#163653;font-size:14px}
+#tournaments .tc-live-overview progress{width:100%;height:12px;accent-color:#2f6fed;display:block;margin-top:9px}
+#tournaments .tc-live-overview .tc-phase-metrics{margin-bottom:0}
+#tournaments .tc-live-overview .tc-history-note{margin:12px 0 0}
+#tournaments .tc-live-tools{width:100%}
+#tournaments .tc-live-tools button{flex:1;min-height:44px;white-space:normal}
+#tournaments .tc-live-overview ~ .ops-admin-panel #opsProgress{display:none}
+#tournaments .tc-summary-admin textarea{width:100%;max-width:100%;box-sizing:border-box;min-height:220px}
+#tournaments[data-tc-read-stale="1"] #tcLeaderStatus{border-color:#d8b56a;background:#fff5db}
+@media(max-width:760px){
+  #tournaments .tc-leader-status{position:static;top:auto}
+  #tournaments .tc-leader-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible;gap:6px}
+  #tournaments .tc-leader-steps button{display:flex;align-items:center;gap:5px;min-height:44px;padding:6px}
+  #tournaments .tc-leader-step-number{flex:0 0 20px;width:20px;height:20px}
+  #tournaments .tc-leader-step-label{font-size:11px;overflow-wrap:anywhere}
+  #tournaments .tc-history-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
+  #tournaments .tc-phase-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  #tournaments .tc-stage,#tournaments .tc-workspace,#tournaments .tc-workflow-main{min-width:0;max-width:100%;box-sizing:border-box}
+  #tournaments .tc-leader-next>.button{white-space:normal;min-height:44px}
+  #tournaments .tc-stage{scroll-margin-top:78px!important}
+  #tournaments .ops-columns{grid-template-columns:minmax(0,1fr)}
+  #tournaments .ops-match-head{flex-wrap:wrap;overflow-wrap:anywhere}
+  #tournaments .ops-match-move{min-width:0}
+}
+@media(max-width:390px){#tournaments .tc-history-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}#tournaments .tc-leader-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}

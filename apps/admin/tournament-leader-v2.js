@@ -1,7 +1,7 @@
 const API_ROOT = "../api/v1";
 const host = document.getElementById("tournaments");
 const MIN_PLAYERS = 4;
-const LEADER_VERSION = "20260827-2100";
+const LEADER_VERSION = "20261130-phase-workspace-01";
 
 if (host) {
   host.classList.add("tc-leader-v2-active");
@@ -21,7 +21,7 @@ if (host) {
   let actionBusy = false;
 
   function emptySnapshot() {
-    return { detail: null, plan: null, groups: [], boards: null, operations: null, playoff: null };
+    return { detail: null, plan: null, groups: [], boards: null, operations: null, playoff: null, tables: null, results: null };
   }
 
   function token() {
@@ -43,11 +43,12 @@ if (host) {
 
   function statusLabel(value) {
     return ({
-      draft: "Innsjekk",
+      draft: "Planlagt",
       ready: "Klar til start",
       in_progress: "Pågår",
       completed: "Ferdig",
       archived: "Arkivert",
+      cancelled: "Avlyst", canceled: "Avlyst",
     })[String(value || "")] || String(value || "—");
   }
 
@@ -63,10 +64,13 @@ if (host) {
   async function api(path, { method = "GET", body } = {}) {
     const headers = token() ? { Authorization: `Bearer ${token()}` } : {};
     if (body !== undefined) headers["Content-Type"] = "application/json";
+    const controller = method === "GET" ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), 10000) : null;
+    try {
     const response = await fetch(`${API_ROOT}${path}`, {
       method,
       headers,
-      cache: "no-store",
+      cache: "no-store", signal: controller?.signal,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const payload = await response.json().catch(() => null);
@@ -76,10 +80,11 @@ if (host) {
       throw error;
     }
     return payload.data;
+    } finally { if (timer) window.clearTimeout(timer); }
   }
 
   async function optional(path) {
-    try { return await api(path); } catch { return null; }
+    try { return await api(path); } catch (error) { console.warn("Turneringslesing feilet", path, error); return null; }
   }
 
   function ensureMount() {
@@ -111,7 +116,7 @@ if (host) {
       if (contextCard) contextCard.before(root);
       else main.prepend(root);
 
-      root.querySelector("#tcLeaderRefresh")?.addEventListener("click", () => refresh({ announce: true }));
+      root.querySelector("#tcLeaderRefresh")?.addEventListener("click", () => { document.getElementById("tcRefresh")?.click(); if(context?.view==="live")document.getElementById("opsRefresh")?.click(); if(isFinished())document.getElementById("poRefresh")?.click(); refresh({ announce: true }); });
       root.querySelector("#tcLeaderSteps")?.addEventListener("click", (event) => {
         const button = event.target.closest("[data-leader-step]");
         if (!button || button.disabled) return;
@@ -143,6 +148,8 @@ if (host) {
   }
 
   function selectedBoards() {
+    const inputs=[...host.querySelectorAll("#tcBoardSelection input[data-board-id]")];
+    if(status()==="ready"&&inputs.length) return inputs.filter(input=>input.checked);
     return (snapshot.boards?.boards || []).filter((board) => Boolean(board.selected));
   }
 
@@ -226,6 +233,7 @@ if (host) {
     const progress = snapshot.operations?.progress || {};
     const playoff = snapshot.playoff?.playoff || null;
 
+    if (id && !snapshot.detail) return {eyebrow:"Turneringsstatus",title:"Venter på bekreftet status",text:"Turneringsdata er ikke tilgjengelige ennå. Oppdater ved behov.",action:"refresh",label:"Oppdater",tone:"secondary"};
     if (!id || !snapshot.detail) {
       return {
         eyebrow: "Neste handling",
@@ -237,7 +245,20 @@ if (host) {
       };
     }
 
+    if (["cancelled","canceled"].includes(status())) return {
+      eyebrow:"Avlyst",title:"Turneringen er avlyst",text:"Ingen kampdrift eller publisering fra denne visningen.",action:"refresh",label:"Oppdater",tone:"secondary"
+    };
+
+    if (host.dataset.tcReadStale==="1"&&!isFinished()) return {eyebrow:"Status uavklart",title:"Turneringsdata kunne ikke oppdateres",text:"Oppdater før du fortsetter med neste steg.",action:"refresh",label:"Oppdater",tone:"warning"};
     if (status() === "draft") {
+      const reg = snapshot.detail?.registration_state ?? context?.registrationState;
+      const check = snapshot.detail?.checkin_state ?? snapshot.detail?.check_in_state ?? context?.checkinState;
+      if (check === "not_open" || (reg === "not_open" && checked === 0)) return {
+        eyebrow:reg === "open" ? "Påmelding" : "Planlegging",
+        title:reg === "open" ? "Påmeldingen er åpen" : "Turneringen er planlagt",
+        text:"Følg påmeldte og venteliste. Innsjekk håndteres når den åpner.",
+        action:"checkin",label:"Se deltakere",tone:"primary"
+      };
       if (checked < MIN_PLAYERS) {
         return {
           eyebrow: "Innsjekk",
@@ -290,6 +311,9 @@ if (host) {
     }
 
     if (status() === "in_progress") {
+      if (!snapshot.operations || !snapshot.detail) return {
+        eyebrow:"Pågår",title:"Kampstatus ikke bekreftet",text:"Oppdater oversikten før du gjør endringer i kampdriften.",action:"refresh",label:"Oppdater",tone:"warning"
+      };
       if (!snapshot.groups.length) {
         return {
           eyebrow: "Oppstart",
@@ -308,8 +332,8 @@ if (host) {
           eyebrow: "Gruppespill",
           title: total ? `${completed} av ${total} kamper ferdige` : "Gruppespillet pågår",
           text: active ? `${active} kamp${active === 1 ? "" : "er"} er ute på skive eller kalt opp.` : "Fordel neste tilgjengelige kamper til ledige skiver.",
-          action: "reconcile",
-          label: "Fordel ledige skiver",
+          action: "groups",
+          label: "Følg kampdriften",
           tone: "primary",
         };
       }
@@ -355,6 +379,52 @@ if (host) {
     };
   }
 
+  function renderHistory() {
+    const root=document.getElementById("tcHistoryOverview");
+    const tables=document.getElementById("tcHistoryTables");
+    const results=document.getElementById("tcHistoryMatches");
+    if(!root||!tables||!results)return;
+    const cancelled=["cancelled","canceled"].includes(status());
+    const matches=Array.isArray(snapshot.results?.items)?snapshot.results.items:null;
+    const groups=Array.isArray(snapshot.tables?.groups)?snapshot.tables.groups:null;
+    const champion=snapshot.playoff?.playoff?.champion_name || snapshot.detail?.champion_name;
+    const names=new Set();
+    if(matches) for(const m of matches){
+      if(m.player_a_id!=null)names.add(String(m.player_a_id));
+      if(m.player_b_id!=null)names.add(String(m.player_b_id));
+    }
+    const allLegs=matches&&matches.every(m=>m.player_a_legs!=null&&m.player_b_legs!=null)?matches.reduce((n,m)=>n+Number(m.player_a_legs)+Number(m.player_b_legs),0):null;
+    const number=(x)=>x==null?"—":esc(x);
+    const stats=[["Spillere med kamp",matches?names.size:null],["Fullførte kamper",matches?.length??snapshot.operations?.progress?.completed??null],["Spilte legs",allLegs],["Grupper",groups?.length??null]];
+    const flag=snapshot.detail?.elo_enabled;
+    const elo=flag==null?"Ikke bekreftet":(flag===true||flag===1||flag==="1")?"Teller på ELO":"Urangert";
+    const markup=cancelled?'<div class="empty">Turneringen er avlyst. Se turneringsnavn og dato ovenfor.</div>':
+      `<div class="tc-history-winner"><span>Turneringsvinner</span><strong>${champion?"🏆 "+esc(champion):"Ikke bekreftet"}</strong></div>
+      <div class="tc-phase-metrics">${stats.map(([label,value])=>`<div><span>${esc(label)}</span><strong>${number(value)}</strong></div>`).join("")}</div>
+      <div class="tc-history-note"><strong>Resultatstatus</strong><p>${snapshot.operations?.progress?.total!=null&&Number(snapshot.operations.progress.total)>0&&Number(snapshot.operations.progress.completed)===Number(snapshot.operations.progress.total)?"Alle registrerte kamper i kampdriften er ferdige.":"Fullstendighet må kontrolleres mot kampresultatene."}</p><p>ELO: ${esc(elo)}. Beregning og sesongpoeng er ikke verifisert her.</p></div>`;
+    const tableMarkup=groups?groups.length?groups.map(g=>`<section class="tc-history-group"><h4>${esc(g.name)}</h4><div class="tc-history-table-scroll" tabindex="0" aria-label="Gruppetabell"><table><thead><tr><th>#</th><th>Spiller</th><th>K</th><th>V</th><th>U</th><th>T</th><th>Leg</th><th>3DA</th><th>P</th></tr></thead><tbody>${(g.rows||[]).map(p=>`<tr><td>${number(p.position)}</td><td>${esc(p.display_name)}</td><td>${number(p.played)}</td><td>${number(p.wins)}</td><td>${number(p.draws)}</td><td>${number(p.losses)}</td><td>${number(p.leg_diff)}</td><td>${number(p.three_dart_average)}</td><td>${number(p.points)}</td></tr>`).join("")}</tbody></table></div></section>`).join(""):'<div class="empty">Ingen gruppetabeller registrert.</div>':'<div class="empty">Gruppetabeller er ikke tilgjengelige. Bruk Oppdater.</div>';
+    const matchMarkup=matches?matches.length?matches.map(m=>`<article class="tc-history-match"><small>${esc(m.group_name||m.bracket_label||"Turnering")} · ${esc(m.round_label||"")}</small><div><strong>${esc(m.player_a_name)}</strong><b>${number(m.player_a_legs)} – ${number(m.player_b_legs)}</b><strong>${esc(m.player_b_name)}</strong></div><small>3DA ${number(m.player_a_average)} / ${number(m.player_b_average)}</small></article>`).join(""):'<div class="empty">Ingen fullførte kamper registrert.</div>':'<div class="empty">Kampresultater er ikke tilgjengelige. Bruk Oppdater.</div>';
+    for(const [node,html] of [[root,markup],[tables,tableMarkup],[results,matchMarkup]])if(node.dataset.markup!==html){node.dataset.markup=html;node.innerHTML=html;}
+  }
+
+  function renderLiveOverview(){
+    const node=document.getElementById("tcLiveOverview");
+    if(!node)return;
+    const p=snapshot.operations?.progress;
+    const total=Number(p?.total||0), completed=Number(p?.completed||0);
+    const boards=Array.isArray(snapshot.operations?.boards)?snapshot.operations.boards:null;
+    const queue=Array.isArray(snapshot.operations?.queue?.items)?snapshot.operations.queue.items:null;
+    const free=boards?.filter(b=>!b.active_match_id&&!b.reservation).length;
+    const ready=queue?.filter(m=>m.status==="pending"&&m.players_available&&!m.reservation).length;
+    const paused=registrations().filter(r=>r.status==="paused").length;
+    const html=!p?'<p class="muted">Venter på bekreftet kampstatus. Bruk Oppdater ved behov.</p>':`
+      <div class="tc-live-progress-label"><strong>${completed} av ${total} kamper ferdige</strong><span>${total?Math.round(100*completed/total):0}%</span></div>
+      <progress max="${Math.max(total,1)}" value="${Math.max(0,Math.min(completed,total))}"></progress>
+      <div class="tc-phase-metrics">${[["Pågår",p.in_progress],["Kalt opp",p.assigned],["I kø",p.pending],["På pause",paused]].map(([label,value])=>`<div><span>${label}</span><strong>${value==null?"—":esc(value)}</strong></div>`).join("")}</div>
+      ${free>0&&ready>0?`<p class="tc-history-note">${free} ledige skiver · ${ready} kamper klare for tildeling</p>`:""}`;
+    if(node.dataset.markup!==html){node.dataset.markup=html;node.innerHTML=html;}
+  }
+
   function render() {
     const root = ensureMount();
     if (!root) return;
@@ -367,26 +437,37 @@ if (host) {
     root.querySelector("#tcLeaderStatus").dataset.status = status() || "none";
     root.querySelector("#tcLeaderName").textContent = detail?.name || "Velg turnering";
     root.querySelector("#tcLeaderMeta").textContent = detail
-      ? [start, `${checked}/${active || checked} klare`].filter(Boolean).join(" · ")
+      ? [start, isFinished() ? "Resultathistorikk" : status()==="in_progress" ? "Aktiv kampdrift" : `${checked}/${active || checked} klare`].filter(Boolean).join(" · ")
       : "Opprett eller velg en turnering";
 
     const steps = stepModel();
-    root.querySelector("#tcLeaderSteps").innerHTML = steps.map((step) => {
+    const nav = root.querySelector("#tcLeaderSteps");
+    const historical = isFinished() || ["cancelled","canceled"].includes(status());
+    nav.hidden = historical;
+    const displayed = steps.filter(step => ["checkin","draw","groups","playoff","finish"].includes(step.id));
+    const navMarkup = historical ? "" : displayed.map((step) => {
       const state = step.done ? "done" : step.current ? "current" : step.available ? "available" : "locked";
-      return `<button type="button" data-leader-step="${esc(step.id)}" data-state="${state}" ${step.available ? "" : "disabled"} ${step.current ? 'aria-current="step"' : ""}>
-        <span class="tc-leader-step-number">${step.done ? "✓" : step.index + 1}</span>
-        <span class="tc-leader-step-label">${esc(step.label)}</span>
+      const activeStep = step.id === "draw" ? status()==="ready" : step.current;
+      const label = ({checkin:"Påmelding / innsjekk",draw:"Klargjøring",groups:"Gruppespill",playoff:"Sluttspill",finish:"Ferdig"})[step.id];
+      return `<button type="button" data-leader-step="${esc(step.id)}" data-state="${activeStep?"current":state}" ${step.available ? "" : "disabled"} ${activeStep ? 'aria-current="step"' : ""}>
+        <span class="tc-leader-step-number">${step.done && !activeStep ? "✓" : displayed.indexOf(step)+1}</span>
+        <span class="tc-leader-step-label">${esc(label)}</span>
       </button>`;
     }).join("");
+    if(nav.innerHTML !== navMarkup) nav.innerHTML = navMarkup;
 
     const next = nextModel();
-    root.querySelector("#tcLeaderNext").innerHTML = `
+    const nextNode = root.querySelector("#tcLeaderNext");
+    const nextMarkup = `
       <div class="tc-leader-next-copy">
         <span>${esc(next.eyebrow)}</span>
         <strong>${esc(next.title)}</strong>
         <p>${esc(next.text)}</p>
       </div>
-      <button type="button" class="button ${next.tone === "warning" ? "secondary" : ""}" data-leader-action="${esc(next.action)}">${esc(next.label)}</button>`;
+      <button type="button" class="button ${next.tone === "warning" ? "secondary" : ""}" data-leader-action="${esc(next.action)}" ${actionBusy ? "disabled" : ""}>${esc(next.label)}</button>`;
+    if(nextNode.dataset.markup !== nextMarkup){ nextNode.dataset.markup=nextMarkup; nextNode.innerHTML=nextMarkup; }
+    renderHistory();
+    renderLiveOverview();
 
     window.__bdTournamentLeaderState = {
       tournamentId: currentTournamentId(),
@@ -489,6 +570,7 @@ if (host) {
 
   function runAction(action) {
     if (["repair-start", "reconcile", "generate-playoff"].includes(action)) {
+      if(status()!=="in_progress"||host.dataset.tcReadStale==="1")return;
       withBusy(action);
       return;
     }
@@ -517,16 +599,17 @@ if (host) {
       window.setTimeout(() => document.getElementById("tcStart")?.click(), 120);
       return;
     }
+    if(action==="groups"){navigate("groups");return;}
     if (action === "playoff") {
       navigate("playoff");
       return;
     }
     if (action === "summary") {
       setView("after");
-      window.setTimeout(() => scrollTo(".tc-summary-admin"), 120);
+      window.setTimeout(() => { host.querySelector('[data-history-tool="summary"]')?.click(); scrollTo(".tc-summary-admin"); }, 120);
       return;
     }
-    if (action === "refresh") refresh({ announce: true });
+    if (action === "refresh") document.getElementById("tcLeaderRefresh")?.click();
   }
 
   async function performAction(action) {
@@ -600,11 +683,13 @@ if (host) {
       const latest = await optional(`/tournaments/${id}`);
       if (request !== requestId) return;
       if (!latest?.tournament) {
+        host.dataset.tcReadStale="1";render();
         rootCheckinFreshness("Innsjekklisten kunne ikke oppdateres. Viser siste bekreftede status.");
         return;
       }
       if (String(latest.tournament.status) === "draft") {
         snapshot.detail = latest.tournament;
+        host.dataset.tcReadStale="0";
         rootCheckinFreshness("");
         render();
         announceAttendanceSnapshot(id, latest.tournament);
@@ -622,7 +707,8 @@ if (host) {
     ]);
     if (request !== requestId) return;
 
-    const detail = detailData?.tournament || null;
+    const same = Number(snapshot.detail?.id || 0) === id;
+    const detail = detailData?.tournament || (same ? snapshot.detail : null);
     const currentStatus = String(detail?.status || context?.status || "");
     const needsLive = ["in_progress", "completed", "archived"].includes(currentStatus);
     const [operations, playoffData] = needsLive
@@ -632,22 +718,32 @@ if (host) {
         ])
       : [null, null];
     if (request !== requestId) return;
-
+    const finished = ["completed","archived"].includes(currentStatus);
+    const [tables, results] = finished ? await Promise.all([
+      optional(`/tournaments/${id}/tables`),
+      optional(`/tournaments/${id}/results`),
+    ]) : [null,null];
+    if (request !== requestId) return;
     snapshot = {
       detail,
-      plan: planData?.plan || null,
-      groups: groupData?.groups || [],
-      boards: boardData,
-      operations,
-      playoff: playoffData?.bracket || null,
+      plan: planData?.plan || (same ? snapshot.plan : null),
+      groups: groupData?.groups || (same ? snapshot.groups : []),
+      boards: boardData || (same ? snapshot.boards : null),
+      operations: operations || (same ? snapshot.operations : null),
+      playoff: playoffData ? playoffData.bracket : (same ? snapshot.playoff : null),
+      tables: tables || (same && finished ? snapshot.tables : null),
+      results: results || (same && finished ? snapshot.results : null),
     };
+    host.dataset.tcReadStale = detailData?.tournament && (!needsLive || (operations && groupData && playoffData)) && (!finished || (tables && results)) ? "0" : "1";
+    const oldStatus=String(context?.status||"");
     context = { ...(context || {}), id, status: detail?.status || context?.status || "" };
     render();
+    if(detailData?.tournament&&oldStatus&&oldStatus!==String(detail.status)) window.dispatchEvent(new CustomEvent("bd:tournament-phase-confirmed",{detail:{id,status:detail.status}}));
     if (String(detail?.status) === "draft") {
       rootCheckinFreshness("");
       announceAttendanceSnapshot(id, detail);
     }
-    if (announce) showMessage("Turneringsstatusen er oppdatert.", "success");
+    if (announce) showMessage(host.dataset.tcReadStale === "1" ? "Noen turneringsdata kunne ikke oppdateres. Viser sist tilgjengelige informasjon." : "Turneringsstatusen er oppdatert.", host.dataset.tcReadStale === "1" ? "error" : "success");
   }
 
   function announceAttendanceSnapshot(id, tournament) {
@@ -691,9 +787,11 @@ if (host) {
 
   window.addEventListener("bd:tournament-context", (event) => {
     const previousId = currentTournamentId();
+    const previousStatus = String(context?.status || "");
     context = event.detail || context;
     const changed = Number(context?.id || 0) !== previousId;
-    scheduleRefresh(changed ? 0 : 120);
+    if (changed) { requestId++; snapshot = emptySnapshot(); host.dataset.tcReadStale="0"; render(); }
+    if(changed || previousStatus !== String(context?.status || "") || !snapshot.detail) scheduleRefresh(changed ? 0 : 120);
   });
   window.addEventListener("bd:tournament-tools-ready", () => {
     ensureMount();
@@ -706,6 +804,9 @@ if (host) {
     configurePolling();
     if (!document.hidden && ["draft", "in_progress"].includes(status())) scheduleRefresh(0);
   });
+  host.addEventListener("change",event=>{if(event.target.closest("#tcBoardSelection input[data-board-id]"))render();});
+  window.addEventListener("bd:tournament-board-selection-change",()=>render());
+  window.addEventListener("bd:tournament-boards-updated",()=>render());
   host.addEventListener("click", (event) => {
     if (event.target.closest("#tcRefresh,#tcStart,#tcToFormat,#opsReconcile,#poGenerate,#poReconcile,.tc-checkin,.tc-remove")) {
       scheduleRefresh(500);
