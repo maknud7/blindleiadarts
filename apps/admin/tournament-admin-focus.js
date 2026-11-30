@@ -26,7 +26,7 @@ if (focusHost) {
   function preferredTournament(items) {
     if (!Array.isArray(items) || !items.length) return null;
     const now = Date.now();
-    const unfinished = items.filter((item) => !["completed", "archived"].includes(String(item?.status || "")));
+    const unfinished = items.filter((item) => !["completed", "archived", "cancelled", "canceled"].includes(String(item?.status || "")));
     const active = unfinished
       .filter((item) => String(item?.status || "") === "in_progress")
       .sort((a, b) => tournamentTime(b) - tournamentTime(a));
@@ -84,46 +84,9 @@ if (focusHost) {
     select.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  function centerCurrentStep() {
-    const nav = document.getElementById("tcLeaderSteps");
-    if (!nav || window.innerWidth > 1050) return;
-    const current = nav.querySelector('[aria-current="step"]') || nav.querySelector('[data-state="current"]');
-    if (!current) return;
-    const left = Math.max(0, current.offsetLeft - ((nav.clientWidth - current.offsetWidth) / 2));
-    nav.scrollTo({ left, behavior: "smooth" });
-  }
-
-  function normalizeAutomaticAssignment() {
-    const nextButton = focusHost.querySelector('[data-leader-action="reconcile"]');
-    if (nextButton) {
-      const next = nextButton.closest("#tcLeaderNext");
-      const copy = next?.querySelector(".tc-leader-next-copy");
-      const text = copy?.querySelector("p");
-      if (text) text.textContent = "Kampmotoren fordeler automatisk neste tilgjengelige kamp når en valgt skive er ledig.";
-      nextButton.removeAttribute("data-leader-action");
-      nextButton.dataset.followGroupPlay = "true";
-      nextButton.textContent = "Følg gruppespillet";
-    }
-
-    const reconcile = document.getElementById("opsReconcile");
-    if (reconcile) reconcile.hidden = true;
-  }
-
-  function syncFocus() {
-    normalizeAutomaticAssignment();
-    window.requestAnimationFrame(centerCurrentStep);
-  }
-
   focusHost.addEventListener("change", (event) => {
     if (event.target?.id === "tcTournament" && event.isTrusted) userTouchedTournament = true;
   }, true);
-
-  focusHost.addEventListener("click", (event) => {
-    const follow = event.target.closest('[data-follow-group-play="true"]');
-    if (!follow) return;
-    event.preventDefault();
-    focusHost.querySelector('[data-leader-step="groups"]')?.click();
-  });
 
   document.getElementById("clubSelect")?.addEventListener("change", () => {
     userTouchedTournament = false;
@@ -134,14 +97,7 @@ if (focusHost) {
   window.addEventListener("bd:portal-view", (event) => {
     if (event.detail?.target !== "tournaments") return;
     applyPreferredTournament().catch(() => undefined);
-    window.setTimeout(syncFocus, 0);
   });
 
-  window.addEventListener("resize", () => window.requestAnimationFrame(centerCurrentStep));
-
-  const observer = new MutationObserver(() => syncFocus());
-  observer.observe(focusHost, { childList: true, subtree: true });
-
   applyPreferredTournament().catch(() => undefined);
-  syncFocus();
 }
