@@ -130,3 +130,40 @@ for (const width of [360, 390, 768]) {
     expect(errors).toEqual([]);
   });
 }
+
+for (const width of [360, 620, 768, 1440]) {
+  test("player break action never covers its explanatory text at " + width + "px", async ({ page }) => {
+    await page.setViewportSize({width,height:900});
+    await page.addInitScript(() => localStorage.setItem("bd:token","layout-test-token"));
+    const requests=[];
+    await page.route("**/*", async route => {
+      const url=new URL(route.request().url());
+      if(url.pathname==="/player/") return route.fulfill({status:200,contentType:"text/html",body:
+        '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/player/styles.css"><link rel="stylesheet" href="/player/tournament-hub.css"><link rel="stylesheet" href="/player/player-design-system.css"></head><body data-portal-default="home" data-portal-active="tournaments"><main style="padding:12px"><section id="activeTournamentHub" class="tournament-hub"><div class="hub-heading"><h2>SeptemberKast</h2></div></section><section id="playerBreakSection"><div id="playerBreakCard"></div></section></main><script type="module" src="/player/player-breaks.js"></script></body></html>'});
+      if(url.pathname.startsWith("/api/")){
+        requests.push(route.request().method());
+        return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({ok:true,data:{context:{tournament_id:1,tournament_name:"SeptemberKast",registration_status:"checked_in",match:{status:"in_progress"}}}})});
+      }
+      if(url.pathname.startsWith("/player/")){
+        const bytes=await fs.readFile(path.join(root,"apps",url.pathname.slice(1))).catch(()=>null);
+        if(bytes) return route.fulfill({status:200,body:bytes,contentType:url.pathname.endsWith(".css")?"text/css":"text/javascript"});
+      }
+      return route.fulfill({status:404,body:"Not mocked"});
+    });
+    await page.goto(base+"/player/");
+    const slot=page.locator("#activeTournamentHub .hub-player-break-inline");
+    const copy=slot.locator(":scope > div");
+    const button=slot.getByRole("button",{name:"Ta 7 min pause etter kampen"});
+    await expect(copy).toContainText("Pausen starter når kampen din er ferdig.");
+    await expect(button).toBeVisible();
+    const boxes=await Promise.all([copy.boundingBox(),button.boundingBox(),slot.boundingBox()]);
+    const [a,b,c]=boxes;
+    expect(a&&b&&c).toBeTruthy();
+    expect(a.x+a.width<=b.x+1 || a.y+a.height<=b.y+1).toBeTruthy();
+    expect(b.x+b.width).toBeLessThanOrEqual(c.x+c.width+1);
+    expect(a.width).toBeGreaterThan(100);
+    expect(b.height).toBeGreaterThanOrEqual(44);
+    if(width<=620) expect(b.y).toBeGreaterThanOrEqual(a.y+a.height-1);
+    expect(requests.every(method=>method==="GET")).toBeTruthy();
+  });
+}
