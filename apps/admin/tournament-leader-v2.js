@@ -251,8 +251,8 @@ if (host) {
 
     if (host.dataset.tcReadStale==="1"&&!isFinished()) return {eyebrow:"Status uavklart",title:"Turneringsdata kunne ikke oppdateres",text:"Oppdater før du fortsetter med neste steg.",action:"refresh",label:"Oppdater",tone:"warning"};
     if (status() === "draft") {
-      const reg = snapshot.detail?.registration_state;
-      const check = snapshot.detail?.checkin_state ?? snapshot.detail?.check_in_state;
+      const reg = snapshot.detail?.registration_state ?? context?.registrationState;
+      const check = snapshot.detail?.checkin_state ?? snapshot.detail?.check_in_state ?? context?.checkinState;
       if (check === "not_open" || (reg === "not_open" && checked === 0)) return {
         eyebrow:reg === "open" ? "Påmelding" : "Planlegging",
         title:reg === "open" ? "Påmeldingen er åpen" : "Turneringen er planlagt",
@@ -570,6 +570,7 @@ if (host) {
 
   function runAction(action) {
     if (["repair-start", "reconcile", "generate-playoff"].includes(action)) {
+      if(status()!=="in_progress"||host.dataset.tcReadStale==="1")return;
       withBusy(action);
       return;
     }
@@ -681,6 +682,7 @@ if (host) {
       const latest = await optional(`/tournaments/${id}`);
       if (request !== requestId) return;
       if (!latest?.tournament) {
+        host.dataset.tcReadStale="1";render();
         rootCheckinFreshness("Innsjekklisten kunne ikke oppdateres. Viser siste bekreftede status.");
         return;
       }
@@ -732,8 +734,10 @@ if (host) {
       results: results || (same && finished ? snapshot.results : null),
     };
     host.dataset.tcReadStale = detailData?.tournament && (!needsLive || (operations && groupData && playoffData)) && (!finished || (tables && results)) ? "0" : "1";
+    const oldStatus=String(context?.status||"");
     context = { ...(context || {}), id, status: detail?.status || context?.status || "" };
     render();
+    if(detailData?.tournament&&oldStatus&&oldStatus!==String(detail.status)) window.dispatchEvent(new CustomEvent("bd:tournament-phase-confirmed",{detail:{id,status:detail.status}}));
     if (String(detail?.status) === "draft") {
       rootCheckinFreshness("");
       announceAttendanceSnapshot(id, detail);
