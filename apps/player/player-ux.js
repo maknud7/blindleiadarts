@@ -503,13 +503,13 @@ function homeCalendarRoot(){
   root.addEventListener("click",async event=>{
     const all=event.target.closest("[data-home-all]");
     if(all){goTournament(0,"club",all.dataset.homeAll==="past"?"past":"upcoming");return;}
-    const button=event.target.closest("[data-home-event]");
+    const button=event.target.closest("[data-home-event],[data-home-register-id]");
     if(!button||button.disabled)return;
-    const id=Number(button.dataset.homeEvent);
+    const id=Number(button.dataset.homeEvent||button.dataset.homeRegisterId);
     if(!Number.isSafeInteger(id)||id<=0)return;
-    if(button.dataset.homeRegister==="1"){
+    if(button.dataset.homeRegisterId){
       button.disabled=true;
-      const action=button.querySelector(".home-calendar-action");
+      const action=button;
       if(action)action.textContent="Melder på …";
       try{
         const register=window.BlindleiaPlayerRuntime?.register;
@@ -518,7 +518,7 @@ function homeCalendarRoot(){
         if(action)action.textContent=result?.message||"Sjekk påmelding";
         window.setTimeout(loadPlayerNow,50);
       }catch(error){if(action)action.textContent=error?.message||"Prøv igjen";}
-      finally{button.disabled=false;}
+      finally{if(button.isConnected)button.disabled=false;}
       return;
     }
     goTournament(id,button.dataset.homeScope||"club");
@@ -526,7 +526,7 @@ function homeCalendarRoot(){
   const now=document.getElementById("playerNowCard");
   if(now)now.insertAdjacentElement("afterend",root);else nav.insertAdjacentElement("afterend",root);
   const style=document.createElement("style");
-  style.textContent=".home-calendar{display:grid;gap:12px;min-width:0}.home-calendar-group{display:grid;gap:10px;min-width:0}.home-calendar-heading{display:flex;justify-content:space-between;align-items:center;gap:8px;min-width:0}.home-calendar-heading h2{margin:0;font-size:clamp(19px,3vw,24px)}.home-calendar-all{min-height:44px;white-space:nowrap;padding:7px 12px!important}.home-calendar-list,.home-calendar [data-home-slot]{display:grid;gap:8px;min-width:0}.home-calendar [data-home-slot]:empty,.home-calendar-list:empty{display:none}.home-calendar-event{display:grid!important;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;min-width:0;min-height:64px;padding:12px!important;text-align:left!important;background:#fff!important;color:#173b62!important;border:1px solid #dce5ef!important;border-radius:12px!important;box-shadow:none!important}.home-calendar-event-copy{display:grid;gap:4px;min-width:0}.home-calendar-event strong,.home-calendar-event small{overflow-wrap:anywhere;white-space:normal}.home-calendar-event strong{font-size:15px;line-height:1.3}.home-calendar-event small{font-size:12px;font-weight:500;color:#526b85}.home-calendar-action{font-size:12px;color:#185da4;font-weight:800;text-align:right;max-width:120px;overflow-wrap:anywhere}.home-calendar-event[data-live='1']{border-color:#c73442!important}.home-calendar-empty{margin:0;padding:4px 0;line-height:1.5}.home-calendar .player-now-card{min-width:0;margin:0}.home-calendar .player-now-card .player-now-copy>strong{overflow-wrap:anywhere}@media(max-width:480px){.home-calendar{gap:10px}.home-calendar-event{gap:8px;padding:10px!important}.home-calendar-action{max-width:90px;font-size:11px}.home-calendar-event strong{font-size:14px}}";
+  style.textContent=".home-calendar{display:grid;gap:12px;min-width:0}.home-calendar-group{display:grid;gap:10px;min-width:0}.home-calendar-heading{display:flex;justify-content:space-between;align-items:center;gap:8px;min-width:0}.home-calendar-heading h2{margin:0;font-size:clamp(19px,3vw,24px)}.home-calendar-all{min-height:44px;white-space:nowrap;padding:7px 12px!important}.home-calendar-list,.home-calendar [data-home-slot]{display:grid;gap:8px;min-width:0}.home-calendar [data-home-slot]:empty,.home-calendar-list:empty{display:none}.home-calendar-event{display:grid!important;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;min-width:0;min-height:64px;padding:12px!important;text-align:left!important;background:#fff!important;color:#173b62!important;border:1px solid #dce5ef!important;border-radius:12px!important;box-shadow:none!important}.home-calendar-event-copy{display:grid;gap:4px;min-width:0}.home-calendar-event strong,.home-calendar-event small{overflow-wrap:anywhere;white-space:normal}.home-calendar-event strong{font-size:15px;line-height:1.3}.home-calendar-event small{font-size:12px;font-weight:500;color:#526b85}.home-calendar-action{font-size:12px;color:#185da4;font-weight:800;text-align:right;max-width:120px;overflow-wrap:anywhere}.home-calendar-register-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;min-width:0}.home-calendar-register{min-height:44px;max-width:145px;white-space:normal;overflow-wrap:anywhere}.home-calendar-event[data-live='1']{border-color:#c73442!important}.home-calendar-empty{margin:0;padding:4px 0;line-height:1.5}.home-calendar .player-now-card{min-width:0;margin:0}.home-calendar .player-now-card .player-now-copy>strong{overflow-wrap:anywhere}@media(max-width:480px){.home-calendar-register-row{grid-template-columns:minmax(0,1fr)}.home-calendar-register{width:100%;max-width:none}.home-calendar{gap:10px}.home-calendar-event{gap:8px;padding:10px!important}.home-calendar-action{max-width:90px;font-size:11px}.home-calendar-event strong{font-size:14px}}";
   document.head.appendChild(style);return root;
 }
 function homeEventRow(t,registration,bucket,canRegister){
@@ -534,16 +534,17 @@ function homeEventRow(t,registration,bucket,canRegister){
   const activeMember=["registered","waitlisted","checked_in","paused","eliminated","completed"].includes(reg);
   const attended=["checked_in","paused","eliminated","completed"].includes(reg);
   let label="Kommende",action="Se turnering",scope="club",direct=false;
-  if(["completed","archived"].includes(status)){label=attended?"Ferdig · Du deltok":"Ferdig";action=attended?"Mine resultater":"Resultater";scope=attended?"mine":"club";}
+  if(["completed","archived"].includes(status)){label=reg==="checked_in"||reg==="paused"?"Ferdig · Innsjekket":attended?"Ferdig · Deltok":"Ferdig";action=attended?"Mine resultater":"Resultater";scope=attended?"mine":"club";}
   else if(["cancelled","canceled"].includes(status)){label="Avlyst";}
   else if(status==="in_progress"){label="Pågår";action=attended?"Min dartkveld":"Følg turnering";scope=attended?"mine":"club";}
   else if(bucket==="past"){label="Ikke ferdigstilt";}
   else if(activeMember){label=({registered:"Påmeldt",waitlisted:"Venteliste",checked_in:"Innsjekket",paused:"Pause",eliminated:"Utslått",completed:"Deltok"})[reg];action=reg==="registered"?"Se påmelding":"Se turnering";scope="mine";}
   else if(status==="ready"){label="Klar til start";}
-  else if(t.registration_state==="open"){label="Påmelding åpen";action=canRegister?"Meld meg på":"Se påmelding";direct=canRegister;}
+  else if(t.registration_state==="open"){label="Påmelding åpen";action="Se turnering";direct=canRegister;}
   else if(t.registration_state==="not_open"){label="Påmelding åpner senere";}
   else if(t.registration_state==="closed"){label="Påmelding stengt";}
-  return '<button type="button" class="home-calendar-event" data-home-event="'+Number(t.id)+'" data-home-scope="'+scope+'" data-home-register="'+(direct?"1":"0")+'" data-live="'+(status==="in_progress"?"1":"0")+'"><span class="home-calendar-event-copy"><strong>'+pxEsc(t.name||"Turnering")+'</strong><small>'+pxEsc((fmtDate(t.start_at)||"Dato ikke satt")+" · "+label)+'</small></span><span class="home-calendar-action">'+pxEsc(action)+' ›</span></button>';
+  const row='<button type="button" class="home-calendar-event" data-home-event="'+Number(t.id)+'" data-home-scope="'+scope+'" data-live="'+(status==="in_progress"?"1":"0")+'"><span class="home-calendar-event-copy"><strong>'+pxEsc(t.name||"Turnering")+'</strong><small>'+pxEsc((fmtDate(t.start_at)||"Dato ikke satt")+" · "+label)+'</small></span><span class="home-calendar-action">'+pxEsc(action)+' ›</span></button>';
+  return direct?'<div class="home-calendar-register-row">'+row+'<button type="button" class="home-calendar-register" data-home-register-id="'+Number(t.id)+'" aria-label="'+pxEsc("Meld meg på "+(t.name||"turneringen"))+'">Meld meg på</button></div>':row;
 }
 function renderHomeCalendar({tournaments,dashboard,historyAvailable,eligibility=null,me=null}){
   const root=homeCalendarRoot();if(!root)return;
@@ -558,7 +559,7 @@ function renderHomeCalendar({tournaments,dashboard,historyAvailable,eligibility=
   if(now){
     now.classList.toggle("situational-hidden",!embedded&&!standalone);
     if(embedded){
-      delete now.dataset.portalSection;now.classList.remove("hidden");
+      delete now.dataset.portalSection;now.classList.remove("hidden","portal-view-hidden");now.removeAttribute("aria-hidden");
       if(now.parentElement!==slot)slot.appendChild(now);
       const eyebrow=document.getElementById("playerNowEyebrow");if(eyebrow)eyebrow.textContent="Ditt neste steg";
     }else{
@@ -604,6 +605,7 @@ async function loadPlayerNow() {
 
     const calendar = await loadHomeCalendar(clubId,tournaments);
     if (pxClubId() && pxClubId() !== clubId) { window.setTimeout(loadPlayerNow,0); return; }
+    if (!homeActive()) return;
     if (!pxToken()) {
       renderNow({ me: null, dashboard: null, tournaments: calendar.items, matchCalls: [], eligibility: null });
       renderHomeCalendar({tournaments:calendar.items,dashboard:null,historyAvailable:calendar.historyAvailable});
@@ -620,6 +622,7 @@ async function loadPlayerNow() {
     const checkinId=Number(registration?.tournament_id||0);
     const checkinData=registration?.status==="registered"&&checkinId&&window.BlindleiaCheckinWindow?.getStatus?await window.BlindleiaCheckinWindow.getStatus(checkinId).catch(()=>null):null;
     if(pxClubId()&&pxClubId()!==clubId){window.setTimeout(loadPlayerNow,0);return;}
+    if(!homeActive())return;
     renderNow({
       checkinStatus:{id:checkinId,data:checkinData},
       me: snapshot.me || null,
@@ -646,6 +649,7 @@ function bootPlayerUx() {
   document.getElementById("clubSelect")?.addEventListener("change", () => window.setTimeout(loadPlayerNow, 80));
   document.getElementById("refreshButton")?.addEventListener("click", () => window.setTimeout(loadPlayerNow, 80));
   window.addEventListener("bd:player-state-changed", () => {
+    homeCalendarCache.delete(pxClubId());
     if (homeActive()) window.setTimeout(loadPlayerNow, 20);
   });
   window.addEventListener("bd:player-data", () => {
