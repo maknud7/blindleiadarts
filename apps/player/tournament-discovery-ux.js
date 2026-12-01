@@ -361,7 +361,7 @@ function consumeHomeRequest(){
   delete window.__bdHomeTournamentRequest;
   calendarScope=request.scope==="mine"?"mine":"club";
   const target=allTournaments.find(t=>Number(t.id)===request.id);
-  activeFilter=target&&isFinished(target)?"past":"upcoming";
+  activeFilter=target?(isFinished(target)?"past":"upcoming"):(request.filter==="past"?"past":"upcoming");
   render();
   if(calendarScope==="mine"&&activeFilter==="past")void ensurePersonalHistory();
   if(target)void openDetail(request.id);
