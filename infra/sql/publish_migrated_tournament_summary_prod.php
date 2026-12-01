@@ -52,10 +52,10 @@ $db->begin_transaction();
 try {
     $stmt = $db->prepare(
         "SELECT t.id,t.status,t.end_at,
-                (SELECT COUNT(*) FROM \`{$prefix}tournament_players\` tp WHERE tp.tournament_id=t.id) player_count,
-                (SELECT COUNT(*) FROM \`{$prefix}matches\` m WHERE m.tournament_id=t.id) match_count
-           FROM \`{$prefix}external_references\` er
-           INNER JOIN \`{$prefix}tournaments\` t ON t.id=er.internal_id
+                (SELECT COUNT(*) FROM `{$prefix}tournament_players` tp WHERE tp.tournament_id=t.id) player_count,
+                (SELECT COUNT(*) FROM `{$prefix}matches` m WHERE m.tournament_id=t.id) match_count
+           FROM `{$prefix}external_references` er
+           INNER JOIN `{$prefix}tournaments` t ON t.id=er.internal_id
           WHERE er.external_system='dartsatlas'
             AND er.external_entity_type='tournament'
             AND er.internal_entity_type='tournament'
@@ -84,7 +84,7 @@ try {
     }
 
     $stmt = $db->prepare(
-        "INSERT INTO \`{$prefix}tournament_summaries\`
+        "INSERT INTO `{$prefix}tournament_summaries`
            (tournament_id,title,body_text,status,published_at,created_by_user_account_id,updated_by_user_account_id)
          VALUES (?,?,?,'published',NOW(),NULL,NULL)
          ON DUPLICATE KEY UPDATE
@@ -101,7 +101,7 @@ try {
 
     $verify = $db->prepare(
         "SELECT title,body_text,status,published_at
-           FROM \`{$prefix}tournament_summaries\`
+           FROM `{$prefix}tournament_summaries`
           WHERE tournament_id=?
           LIMIT 1"
     );
