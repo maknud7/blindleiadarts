@@ -89,6 +89,7 @@ function isTournamentRelevant(tournament, registrationStatus = "") {
   if (!tournament) return false;
   const status = String(tournament.tournament_status || tournament.status || "").toLowerCase();
   if (["completed", "archived", "cancelled", "canceled"].includes(status)) return false;
+  if (status === "in_progress") return true;
 
   const liveRegistration = ["checked_in", "paused", "eliminated"].includes(String(registrationStatus).toLowerCase());
   if (liveRegistration && ["ready", "in_progress"].includes(status)) return true;
@@ -120,6 +121,9 @@ function bestRegistration(registrations, tournaments) {
       const tb = findTournament(tournaments, b.tournament_id) || b;
       const active = t => ["ready","in_progress"].includes(String(t.tournament_status || t.status));
       if(active(ta)!==active(tb))return Number(active(tb))-Number(active(ta));
+      const today = homeDay(new Date());
+      const todayA = homeDay(ta.start_at) === today, todayB = homeDay(tb.start_at) === today;
+      if(todayA!==todayB)return Number(todayB)-Number(todayA);
       if (pa !== pb) return pa - pb;
       return (parseDate(ta?.start_at)?.getTime() ?? Number.MAX_SAFE_INTEGER) - (parseDate(tb?.start_at)?.getTime() ?? Number.MAX_SAFE_INTEGER);
     })[0] || null;
@@ -170,9 +174,9 @@ function matchContext(match) {
 }
 
 function go(hash) { window.location.hash = hash; }
-function goTournament(id, scope = "club") {
+function goTournament(id, scope = "club", filter = "upcoming") {
   const tournamentId=Number(id||0);
-  window.__bdHomeTournamentRequest={id:Number.isSafeInteger(tournamentId)&&tournamentId>0?tournamentId:0,clubId:pxClubId(),scope};
+  window.__bdHomeTournamentRequest={id:Number.isSafeInteger(tournamentId)&&tournamentId>0?tournamentId:0,clubId:pxClubId(),scope,filter};
   go("#tournaments");
   window.dispatchEvent(new CustomEvent("bd:home-tournament-request"));
 }
@@ -244,6 +248,7 @@ function renderNow({ me, dashboard, tournaments, matchCalls, eligibility, checki
   ensureNowCard();
   const body = document.getElementById("playerNowBody");
   if (!body) return;
+  delete body.dataset.homeTournamentId;
 
   if (!me) {
     setSituation("logged_out", "Ikke innlogget", "Logg inn for en personlig forside.");
@@ -256,6 +261,7 @@ function renderNow({ me, dashboard, tournaments, matchCalls, eligibility, checki
   const playerId = Number(me.player?.id || 0);
   const currentMatch = playerMatch(matchCalls, playerId);
   if (currentMatch) {
+    body.dataset.homeTournamentId = String(currentMatch.tournament_id || "");
     const opponent = opponentName(currentMatch, playerId);
     const board = boardName(currentMatch);
     const context = matchContext(currentMatch);
@@ -291,6 +297,7 @@ function renderNow({ me, dashboard, tournaments, matchCalls, eligibility, checki
   const registrations = dashboard?.registrations || [];
   const registration = bestRegistration(registrations, tournaments);
   if (registration) {
+    body.dataset.homeTournamentId = String(registration.tournament_id || "");
     const tournament = findTournament(tournaments, registration.tournament_id) || registration;
     const regStatus = String(registration.status || "");
     const date = fmtDate(tournament.start_at);
@@ -354,6 +361,7 @@ function renderNow({ me, dashboard, tournaments, matchCalls, eligibility, checki
 
   const paymentStatus = String(eligibility?.status || "");
   if (eligibility?.action_required && ["blocked", "overdue", "due", "payment_problem"].includes(paymentStatus)) {
+    delete body.dataset.homeTournamentId;
     const blocked = eligibility.can_register === false;
     const amount = paymentStatus === "overdue" ? eligibility.previous_remaining : eligibility.current_remaining;
     setSituation(
@@ -379,6 +387,7 @@ function renderNow({ me, dashboard, tournaments, matchCalls, eligibility, checki
 
   const open = bestOpenTournament(tournaments);
   if (open) {
+    body.dataset.homeTournamentId = String(open.id);
     setSituation("open_registration", "Påmelding åpen", "Du kan sikre deg plass direkte herfra.");
     body.innerHTML = `<div class="player-now-copy"><span class="player-now-kicker">Neste mulighet</span><strong>${pxEsc(open.name)}</strong><p class="muted">Påmeldingen er åpen. Meld deg på nå, så følger Hjem deg videre til innsjekk og kamp.</p>${primaryFacts([{ label: "Når", value: fmtDate(open.start_at) }, { label: "Påmeldte", value: `${Number(open.registration_count || 0)}` }])}</div><div class="player-now-actions"><button type="button" data-px-register>Meld meg på</button><button class="ghost" type="button" data-px-tournament>Se detaljer</button></div>`;
     body.querySelector("[data-px-register]")?.addEventListener("click", async (event) => {
@@ -411,12 +420,14 @@ function renderNow({ me, dashboard, tournaments, matchCalls, eligibility, checki
     return ["completed","archived"].includes(status)&&["checked_in","eliminated","completed"].includes(String(reg.status))&&date!=null&&Date.now()>=date&&Date.now()-date<48*60*60*1000;
   }).sort((a,b)=>(parseDate(b.t.end_at||b.t.start_at)?.getTime()||0)-(parseDate(a.t.end_at||a.t.start_at)?.getTime()||0))[0];
   if(last){
+    body.dataset.homeTournamentId = String(last.reg.tournament_id);
     setSituation("completed","Ferdig","Se resultatene fra turneringen.");
     body.innerHTML=`<div class="player-now-copy"><strong>${pxEsc(last.t.name||last.reg.tournament_name)}</strong><p class="muted">Turneringen er ferdig.</p>${primaryFacts([{label:"Når",value:fmtDate(last.t.start_at)}])}</div><div class="player-now-actions"><button type="button" data-px-results>Se turneringsresultater</button></div>`;
     body.querySelector("[data-px-results]")?.addEventListener("click",()=>goTournament(last.reg.tournament_id,"mine"));
     return;
   }
   const upcoming = bestUpcomingTournament(tournaments);
+  body.dataset.homeTournamentId = String(upcoming?.id || "");
   const state=String(upcoming?.registration_state||"");
   setSituation(upcoming?"upcoming":"idle",upcoming?"Neste turnering":"Ajour","Ingen handling kreves nå.");
   body.innerHTML = upcoming
@@ -424,6 +435,148 @@ function renderNow({ me, dashboard, tournaments, matchCalls, eligibility, checki
     : `<div class="player-now-copy"><p class="muted">Ingen kommende turneringer i kalenderen akkurat nå.</p></div><div class="player-now-actions"><button type="button" data-px-tournament>Se turneringskalender</button></div>`;
   body.querySelector("[data-px-tournament]")?.addEventListener("click",()=>goTournament(upcoming?.id));
 
+}
+
+
+const homeDateFormatter = new Intl.DateTimeFormat("en-CA", {timeZone:"Europe/Oslo",year:"numeric",month:"2-digit",day:"2-digit"});
+function homeDay(value) {
+  if (!value) return "";
+  if(typeof value==="string" && /^\d{4}-\d{2}-\d{2}(?:$|[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$)/.test(value)) return value.slice(0,10);
+  const d=value instanceof Date?value:parseDate(value);
+  if(!d||!Number.isFinite(d.getTime()))return "";
+  const p=Object.fromEntries(homeDateFormatter.formatToParts(d).map(({type,value})=>[type,value]));
+  return p.year+"-"+p.month+"-"+p.day;
+}
+function homeStatus(t){return String(t?.tournament_status||t?.status||"").toLowerCase();}
+function homeBucket(t,today){
+  const status=homeStatus(t),start=homeDay(t.start_at),end=homeDay(t.finished_at||t.completed_at||t.end_at||t.start_at);
+  if(status==="in_progress")return "today";
+  if(["completed","archived"].includes(status))return end===today||start===today?"today":"past";
+  if(["cancelled","canceled"].includes(status))return start===today?"today":"past";
+  if(start===today||(status==="ready"&&start&&start<today))return "today";
+  return start&&start<today?"past":"upcoming";
+}
+function homeGroups(items,today){
+  const groups={today:[],upcoming:[],past:[]};
+  for(const t of items)groups[homeBucket(t,today)].push(t);
+  const time=t=>parseDate(t.start_at)?.getTime()??Number.MAX_SAFE_INTEGER;
+  const end=t=>parseDate(t.finished_at||t.completed_at||t.end_at||t.start_at)?.getTime()??0;
+  const priority=t=>({in_progress:0,ready:1,completed:3,archived:3,cancelled:4,canceled:4}[homeStatus(t)]??2);
+  groups.today.sort((a,b)=>priority(a)-priority(b)||time(a)-time(b)||Number(a.id)-Number(b.id));
+  groups.upcoming.sort((a,b)=>time(a)-time(b)||Number(a.id)-Number(b.id));
+  groups.past.sort((a,b)=>end(b)-end(a)||Number(b.id)-Number(a.id));
+  return groups;
+}
+function mergeHomeTournaments(all,registration){
+  const map=new Map();
+  for(const t of [...all,...registration]){
+    const id=Number(t.id);
+    if(Number.isSafeInteger(id)&&id>0)map.set(id,{...(map.get(id)||{}),...t});
+  }
+  return [...map.values()];
+}
+
+
+const homeCalendarCache=new Map();
+async function loadHomeCalendar(clubId,registrations){
+  if(!clubId)return {items:registrations,historyAvailable:false};
+  let cached=homeCalendarCache.get(clubId),historyAvailable=true;
+  if(!cached||Date.now()-cached.at>45000){
+    try{
+      const data=await pxApi("/clubs/"+clubId+"/tournaments");
+      if(!Array.isArray(data?.items))throw Error("Ugyldig turneringsoversikt");
+      cached={items:data.items,at:Date.now()};homeCalendarCache.set(clubId,cached);
+    }catch{historyAvailable=false;}
+  }
+  return {items:mergeHomeTournaments(cached?.items||[],registrations),historyAvailable};
+}
+function homeCalendarRoot(){
+  let root=document.getElementById("playerHomeCalendar");
+  if(root)return root;
+  const nav=document.querySelector(".portal-nav.portal-menu");
+  if(!nav)return null;
+  root=document.createElement("section");root.id="playerHomeCalendar";root.dataset.portalSection="home";root.className="home-calendar";
+  root.innerHTML=["today","upcoming","past"].map((key,i)=>
+    '<div class="card home-calendar-group"><div class="home-calendar-heading"><h2>'+["I dag","Kommende","Tidligere"][i]+'</h2>'+
+    (key==="today"?"":'<button type="button" class="ghost home-calendar-all" data-home-all="'+key+'">Se alle</button>')+
+    '</div><div data-home-slot="'+key+'"></div><div class="home-calendar-list" data-home-list="'+key+'"></div></div>').join("");
+  root.addEventListener("click",async event=>{
+    const all=event.target.closest("[data-home-all]");
+    if(all){goTournament(0,"club",all.dataset.homeAll==="past"?"past":"upcoming");return;}
+    const button=event.target.closest("[data-home-event]");
+    if(!button||button.disabled)return;
+    const id=Number(button.dataset.homeEvent);
+    if(!Number.isSafeInteger(id)||id<=0)return;
+    if(button.dataset.homeRegister==="1"){
+      button.disabled=true;
+      const action=button.querySelector(".home-calendar-action");
+      if(action)action.textContent="Melder på …";
+      try{
+        const register=window.BlindleiaPlayerRuntime?.register;
+        if(typeof register!=="function")throw Error("Påmelding er ikke klar ennå.");
+        const result=await register(id);
+        if(action)action.textContent=result?.message||"Sjekk påmelding";
+        window.setTimeout(loadPlayerNow,50);
+      }catch(error){if(action)action.textContent=error?.message||"Prøv igjen";}
+      finally{button.disabled=false;}
+      return;
+    }
+    goTournament(id,button.dataset.homeScope||"club");
+  });
+  const now=document.getElementById("playerNowCard");
+  if(now)now.insertAdjacentElement("afterend",root);else nav.insertAdjacentElement("afterend",root);
+  const style=document.createElement("style");
+  style.textContent=".home-calendar{display:grid;gap:12px;min-width:0}.home-calendar-group{display:grid;gap:10px;min-width:0}.home-calendar-heading{display:flex;justify-content:space-between;align-items:center;gap:8px;min-width:0}.home-calendar-heading h2{margin:0;font-size:clamp(19px,3vw,24px)}.home-calendar-all{min-height:44px;white-space:nowrap;padding:7px 12px!important}.home-calendar-list,.home-calendar [data-home-slot]{display:grid;gap:8px;min-width:0}.home-calendar [data-home-slot]:empty,.home-calendar-list:empty{display:none}.home-calendar-event{display:grid!important;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;min-width:0;min-height:64px;padding:12px!important;text-align:left!important;background:#fff!important;color:#173b62!important;border:1px solid #dce5ef!important;border-radius:12px!important;box-shadow:none!important}.home-calendar-event-copy{display:grid;gap:4px;min-width:0}.home-calendar-event strong,.home-calendar-event small{overflow-wrap:anywhere;white-space:normal}.home-calendar-event strong{font-size:15px;line-height:1.3}.home-calendar-event small{font-size:12px;font-weight:500;color:#526b85}.home-calendar-action{font-size:12px;color:#185da4;font-weight:800;text-align:right;max-width:120px;overflow-wrap:anywhere}.home-calendar-event[data-live='1']{border-color:#c73442!important}.home-calendar-empty{margin:0;padding:4px 0;line-height:1.5}.home-calendar .player-now-card{min-width:0;margin:0}.home-calendar .player-now-card .player-now-copy>strong{overflow-wrap:anywhere}@media(max-width:480px){.home-calendar{gap:10px}.home-calendar-event{gap:8px;padding:10px!important}.home-calendar-action{max-width:90px;font-size:11px}.home-calendar-event strong{font-size:14px}}";
+  document.head.appendChild(style);return root;
+}
+function homeEventRow(t,registration,bucket,canRegister){
+  const status=homeStatus(t),reg=String(registration?.status||"").toLowerCase();
+  const activeMember=["registered","waitlisted","checked_in","paused","eliminated","completed"].includes(reg);
+  const attended=["checked_in","paused","eliminated","completed"].includes(reg);
+  let label="Kommende",action="Se turnering",scope="club",direct=false;
+  if(["completed","archived"].includes(status)){label=attended?"Ferdig · Du deltok":"Ferdig";action=attended?"Mine resultater":"Resultater";scope=attended?"mine":"club";}
+  else if(["cancelled","canceled"].includes(status)){label="Avlyst";}
+  else if(status==="in_progress"){label="Pågår";action=attended?"Min dartkveld":"Følg turnering";scope=attended?"mine":"club";}
+  else if(bucket==="past"){label="Ikke ferdigstilt";}
+  else if(activeMember){label=({registered:"Påmeldt",waitlisted:"Venteliste",checked_in:"Innsjekket",paused:"Pause",eliminated:"Utslått",completed:"Deltok"})[reg];action=reg==="registered"?"Se påmelding":"Se turnering";scope="mine";}
+  else if(status==="ready"){label="Klar til start";}
+  else if(t.registration_state==="open"){label="Påmelding åpen";action=canRegister?"Meld meg på":"Se påmelding";direct=canRegister;}
+  else if(t.registration_state==="not_open"){label="Påmelding åpner senere";}
+  else if(t.registration_state==="closed"){label="Påmelding stengt";}
+  return '<button type="button" class="home-calendar-event" data-home-event="'+Number(t.id)+'" data-home-scope="'+scope+'" data-home-register="'+(direct?"1":"0")+'" data-live="'+(status==="in_progress"?"1":"0")+'"><span class="home-calendar-event-copy"><strong>'+pxEsc(t.name||"Turnering")+'</strong><small>'+pxEsc((fmtDate(t.start_at)||"Dato ikke satt")+" · "+label)+'</small></span><span class="home-calendar-action">'+pxEsc(action)+' ›</span></button>';
+}
+function renderHomeCalendar({tournaments,dashboard,historyAvailable,eligibility=null,me=null}){
+  const root=homeCalendarRoot();if(!root)return;
+  const groups=homeGroups(tournaments,homeDay(new Date())),clubId=pxClubId();
+  const regs=new Map((dashboard?.registrations||[]).filter(r=>!r.club_id||Number(r.club_id)===clubId).map(r=>[Number(r.tournament_id),r]));
+  const now=document.getElementById("playerNowCard"),nowBody=document.getElementById("playerNowBody");
+  const nowId=Number(nowBody?.dataset.homeTournamentId||0),situation=now?.dataset.situation||"";
+  const slot=root.querySelector('[data-home-slot="today"]');
+  const embedded=["live_match","assigned_match","pending_match","waiting","paused","eliminated","checkin_open"].includes(situation)||
+    (["registered","waitlist","open_registration"].includes(situation)&&groups.today.some(t=>Number(t.id)===nowId));
+  const standalone=["logged_out","payment_due","payment_blocked"].includes(situation);
+  if(now){
+    now.classList.toggle("situational-hidden",!embedded&&!standalone);
+    if(embedded){
+      delete now.dataset.portalSection;now.classList.remove("hidden");
+      if(now.parentElement!==slot)slot.appendChild(now);
+      const eyebrow=document.getElementById("playerNowEyebrow");if(eyebrow)eyebrow.textContent="Ditt neste steg";
+    }else{
+      now.dataset.portalSection="home";
+      if(now.nextElementSibling!==root)root.insertAdjacentElement("beforebegin",now);
+    }
+  }
+  for(const key of ["today","upcoming","past"]){
+    const list=root.querySelector('[data-home-list="'+key+'"]');
+    const items=groups[key].filter(t=>!embedded||Number(t.id)!==nowId);
+    const visible=key==="today"?items:items.slice(0,3);
+    const empty={today:"Ingen turneringer i dag.",upcoming:"Ingen kommende turneringer.",past:"Ingen tidligere turneringer."}[key];
+    const note=key==="past"&&!historyAvailable?'<p class="muted home-calendar-empty">Historikken kunne ikke oppdateres. Prøv igjen senere.</p>':"";
+    const canRegister=Boolean(me?.player?.id&&dashboard&&eligibility&&eligibility.can_register===true);
+    const markup=visible.map(t=>homeEventRow(t,regs.get(Number(t.id)),key,canRegister)).join("")+
+      (!visible.length&&!(key==="today"&&embedded)&&!note?'<p class="muted home-calendar-empty">'+empty+'</p>':"")+note;
+    if(list.dataset.homeMarkup!==markup){list.innerHTML=markup;list.dataset.homeMarkup=markup;}
+  }
 }
 
 let pxLoading = false;
@@ -449,8 +602,11 @@ async function loadPlayerNow() {
         ? (await pxApi(`/clubs/${clubId}/registration-tournaments`)).items || []
         : [];
 
+    const calendar = await loadHomeCalendar(clubId,tournaments);
+    if (pxClubId() && pxClubId() !== clubId) { window.setTimeout(loadPlayerNow,0); return; }
     if (!pxToken()) {
-      renderNow({ me: null, dashboard: null, tournaments, matchCalls: [], eligibility: null });
+      renderNow({ me: null, dashboard: null, tournaments: calendar.items, matchCalls: [], eligibility: null });
+      renderHomeCalendar({tournaments:calendar.items,dashboard:null,historyAvailable:calendar.historyAvailable});
       return;
     }
 
@@ -459,22 +615,25 @@ async function loadPlayerNow() {
       pxApi("/me/eligibility", true).catch(() => ({ eligibility: null })),
     ]);
 
-    const registration=bestRegistration(snapshot.dashboard?.registrations||[],tournaments);
+    const dashboard = snapshot.dashboard ? {...snapshot.dashboard, registrations:(snapshot.dashboard.registrations||[]).filter(r=>!r.club_id||Number(r.club_id)===clubId)} : null;
+    const registration=bestRegistration(dashboard?.registrations||[],calendar.items);
     const checkinId=Number(registration?.tournament_id||0);
     const checkinData=registration?.status==="registered"&&checkinId&&window.BlindleiaCheckinWindow?.getStatus?await window.BlindleiaCheckinWindow.getStatus(checkinId).catch(()=>null):null;
     if(pxClubId()&&pxClubId()!==clubId){window.setTimeout(loadPlayerNow,0);return;}
     renderNow({
       checkinStatus:{id:checkinId,data:checkinData},
       me: snapshot.me || null,
-      dashboard: snapshot.dashboard || null,
-      tournaments,
+      dashboard,
+      tournaments: calendar.items,
       matchCalls: matchCallData.items || [],
       eligibility: eligibilityData.eligibility || null,
     });
+    renderHomeCalendar({tournaments:calendar.items,dashboard,historyAvailable:calendar.historyAvailable,eligibility:eligibilityData.eligibility,me:snapshot.me});
   } catch (error) {
     const body = document.getElementById("playerNowBody");
     const status = document.getElementById("playerNowStatus");
-    if (status) status.textContent = "Kunne ikke oppdatere";
+    if (status) { status.hidden=false; status.textContent = "Kunne ikke oppdatere"; }
+    document.getElementById("playerNowCard")?.classList.remove("situational-hidden");
     if (body) body.innerHTML = `<p class="muted">${pxEsc(error.message)}</p>`;
   } finally {
     pxLoading = false;
