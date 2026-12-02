@@ -1,3 +1,3 @@
 create_fresh_prod_snapshot=YES
-release_sha=d5846acc54ea78691a5bcb17764c5e1f1240358a
-purpose=release_20261130_player_home_context_evening
+release_sha=e7fa5cb3b062819f0728c0a219dc5cd8fecc2c15
+purpose=release_20261202_player_home_calendar
