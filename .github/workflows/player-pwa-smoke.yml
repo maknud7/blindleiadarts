@@ -78,7 +78,8 @@ jobs:
           grep -Fq 'Venter på oppkalling' <<<"$player_now_js"
 
           account_js="$(fetch_resource 'admin/member-onboarding-admin.js')"
-          grep -Fq 'Ingen konto' <<<"$account_js"
+          grep -Fq 'Ikke aktivert' <<<"$account_js"
+          grep -Fq 'Kontodetaljer' <<<"$account_js"
           grep -Fq 'Invitasjon sendt' <<<"$account_js"
           grep -Fq 'Aktiv konto' <<<"$account_js"
           grep -Fq 'Koble og aktiver' <<<"$account_js"
