@@ -18,31 +18,40 @@ jobs:
   live:
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [prod, test]
+    env:
+      CHECK_ENV: ${{ matrix.environment }}
     steps:
       - name: Verify canonical release markers and application health
         shell: bash
         run: |
           set -Eeuo pipefail
-          for environment in prod test; do
-            if [[ "$environment" == prod ]]; then
-              root=https://blindleiadarts.ingenting.org
-            else
-              root=https://test.blindleiadarts.ingenting.org
-            fi
-            release="$(curl --fail --silent --show-error --connect-timeout 8 --max-time 90 "$root/release.json?cb=$RANDOM")"
-            sha="$(jq -er --arg env "$environment" 'select(.environment == $env) | .sha | select(test("^[0-9a-f]{40}$"))' <<<"$release")"
-            echo "$environment release: $sha"
-            health="$(curl --fail --silent --show-error --connect-timeout 8 --max-time 90 "$root/api/health.php?cb=$RANDOM")"
-            jq -c '{ok, mode, checks, release}' <<<"$health"
-            jq -e --arg sha "$sha" '.ok == true and .release.sha == $sha' <<<"$health" >/dev/null
-            for path in / /player/ /admin/ /kiosk/ /live/; do
-              curl --fail --silent --show-error --location --connect-timeout 8 --max-time 30 "$root$path" -o /dev/null
-              echo "$environment $path OK"
-            done
+          environment="$CHECK_ENV"
+          if [[ "$environment" == prod ]]; then
+            root=https://blindleiadarts.ingenting.org
+          else
+            root=https://test.blindleiadarts.ingenting.org
+            # TEST is a Free Render instance. Wake and validate Node directly
+            # before asking the PHP proxy to perform its short health request.
+            node="$(curl --fail --silent --show-error --connect-timeout 8 --max-time 120 https://blindleia-backend-v2-test.onrender.com/health)"
+            jq -e '.ok == true and .environment == "test" and .runtime_prefix == "bd_test_"' <<<"$node" >/dev/null
+          fi
+          release="$(curl --fail --silent --show-error --connect-timeout 8 --max-time 90 "$root/release.json?cb=$RANDOM")"
+          sha="$(jq -er --arg env "$environment" 'select(.environment == $env) | .sha | select(test("^[0-9a-f]{40}$"))' <<<"$release")"
+          echo "$environment release: $sha"
+          health="$(curl --fail --silent --show-error --connect-timeout 8 --max-time 90 "$root/api/health.php?cb=$RANDOM")"
+          jq -c '{ok, mode, checks, release}' <<<"$health"
+          jq -e --arg sha "$sha" '.ok == true and .release.sha == $sha' <<<"$health" >/dev/null
+          for path in / /player/ /admin/ /kiosk/ /live/; do
+            curl --fail --silent --show-error --location --connect-timeout 8 --max-time 30 "$root$path" -o /dev/null
+            echo "$environment $path OK"
           done
 
       - name: Verify public production data API
-        if: always()
+        if: always() && matrix.environment == 'prod'
         shell: bash
         run: |
           set -Eeuo pipefail
