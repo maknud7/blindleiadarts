@@ -36,7 +36,7 @@ jobs:
             echo "::error::Kiosk production release requires an exact 40-character tested SHA."
             exit 1
           fi
-          if [[ "$scope" != "kiosk-static-only" ]]; then
+          if [[ "$scope" != "kiosk-static-only" && "$scope" != "kiosk-start-flow" ]]; then
             echo "::error::Only kiosk-static-only scope is allowed."
             exit 1
           fi
@@ -50,6 +50,12 @@ jobs:
 
           git cat-file -e "${release_sha}^{commit}"
           echo "release_sha=$release_sha" >> "$GITHUB_OUTPUT"
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          if [[ "$scope" == "kiosk-start-flow" ]]; then
+            backend_sha="$(awk -F= '$1=="backend_sha" {print $2}' "$marker" | tail -1 | tr -d '[:space:]')"
+            [[ "$backend_sha" =~ ^[0-9a-f]{40}$ ]]
+            echo "backend_sha=$backend_sha" >> "$GITHUB_OUTPUT"
+          fi
           echo "Kiosk-only release request accepted for $release_sha."
 
       - name: Checkout exact tested kiosk release
@@ -159,6 +165,82 @@ jobs:
 
       - name: Install sshpass
         run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+
+      - name: Verify selected-start backend release and narrow PHP runtime
+        if: steps.request.outputs.scope == 'kiosk-start-flow'
+        env:
+          EXPECTED_BACKEND: ${{ steps.request.outputs.backend_sha }}
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          cat >/tmp/start-flow-files <<'EOF'
+          src/MatchScoringApplication.php
+          src/Service/RoutedScoringMutationService.php
+          src/Service/BackendV2ScoringClient.php
+          src/Service/CanonicalScoringService.php
+          src/Service/PhpCanonicalScoringAdapter.php
+          src/Repository/MatchScoringRepository.php
+          src/TournamentOperationsApplication.php
+          src/Repository/TournamentMatchEngineRepository.php
+          EOF
+          while IFS= read -r file; do php -l "apps/api/$file"; done </tmp/start-flow-files
+          php apps/api/tests/backend_v2_scoring_client_test.php
+          php apps/api/tests/routed_scoring_mutation_service_test.php
+          for attempt in {1..120}; do
+            health="$(curl -fsS --max-time 10 'https://blindleia-backend-v2-readonly.onrender.com/health' || true)"
+            if jq -e --arg sha "$EXPECTED_BACKEND" '.ok==true and .release_sha==$sha and .writes_armed==true and .environment=="prod"' <<<"$health" >/dev/null 2>&1; then
+              echo "PROD_BACKEND_EXACT=yes"
+              break
+            fi
+            if [[ "$attempt" == 120 ]]; then exit 1; fi
+            sleep 5
+          done
+          mkdir -p /tmp/start-flow-test /tmp/start-flow-backup /tmp/start-flow-prod
+          sftp_run() { sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b "$1" "$SFTP_USERNAME@$SFTP_HOST"; }
+          : >/tmp/start-flow-get
+          while IFS= read -r file; do
+            mkdir -p "/tmp/start-flow-test/$(dirname "$file")" "/tmp/start-flow-backup/$(dirname "$file")" "/tmp/start-flow-prod/$(dirname "$file")"
+            printf 'get /www/blindleiadarts/test/api/%s /tmp/start-flow-test/%s\nget /www/blindleiadarts/prod/api/%s /tmp/start-flow-backup/%s\n' "$file" "$file" "$file" "$file" >>/tmp/start-flow-get
+          done </tmp/start-flow-files
+          sftp_run /tmp/start-flow-get
+          while IFS= read -r file; do
+            cmp "apps/api/$file" "/tmp/start-flow-test/$file"
+            test -s "/tmp/start-flow-backup/$file"
+          done </tmp/start-flow-files
+
+      - name: Store PHP start-flow rollback snapshot
+        if: steps.request.outputs.scope == 'kiosk-start-flow'
+        uses: actions/upload-artifact@v4
+        with:
+          name: php-start-flow-before-${{ github.sha }}
+          path: /tmp/start-flow-backup
+          retention-days: 30
+
+      - name: Deploy only compatible PHP start-flow files
+        if: steps.request.outputs.scope == 'kiosk-start-flow'
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          sftp_run() { sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b "$1" "$SFTP_USERNAME@$SFTP_HOST"; }
+          # Dependencies first; public application entry points last.
+          tac /tmp/start-flow-files >/tmp/start-flow-order
+          rollback() {
+            trap - ERR
+            while IFS= read -r file; do printf 'put /tmp/start-flow-backup/%s /www/blindleiadarts/prod/api/%s\n' "$file" "$file"; done </tmp/start-flow-order >/tmp/start-flow-rollback
+            sftp_run /tmp/start-flow-rollback
+            exit 1
+          }
+          trap rollback ERR
+          while IFS= read -r file; do printf 'put apps/api/%s /www/blindleiadarts/prod/api/%s\nget /www/blindleiadarts/prod/api/%s /tmp/start-flow-prod/%s\n' "$file" "$file" "$file" "$file"; done </tmp/start-flow-order >/tmp/start-flow-put
+          sftp_run /tmp/start-flow-put
+          while IFS= read -r file; do cmp "apps/api/$file" "/tmp/start-flow-prod/$file"; done </tmp/start-flow-files
+          trap - ERR
+          echo "PHP_START_FLOW_PROD_EXACT=yes"
 
       - name: Snapshot current production kiosk for rollback
         env:
