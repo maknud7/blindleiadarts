@@ -1,0 +1,3 @@
+scope=api/kiosk-pairing.php
+source_sha=2a74dfa02ab10fdcd060de125466f7978501ccb8
+reason=restore authenticated manual and QR terminal pairing
