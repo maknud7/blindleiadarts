@@ -1,0 +1,23 @@
+name: Read-only active PROD tournament ELO status
+on:
+  push:
+    branches:
+      - diagnostics/prod-elo-status-20261211
+    paths:
+      - .github/workflows/diagnostic-prod-elo-status.yml
+permissions:
+  contents: read
+jobs:
+  read-status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Query public live tournament and ELO settings
+        run: |
+          set -Eeuo pipefail
+          base=https://blindleiadarts.ingenting.org
+          live="$(curl -fsS --connect-timeout 8 --max-time 25 "$base/api/v1/public/clubs/blindleia-dartklubb/live?cb=$RANDOM")"
+          id="$(jq -er '.data.tournament.id' <<<"$live")"
+          jq '.data.tournament | {id,name,status,season_id}' <<<"$live"
+          settings="$(curl -fsS --connect-timeout 8 --max-time 25 "$base/api/v1/tournaments/$id/elo-settings?cb=$RANDOM")"
+          jq -e '.data.tournament | {id,name,season_id,elo_enabled}' <<<"$settings"
