@@ -116,6 +116,10 @@ export class MySqlCanonicalScoringRepository {
         return { kind: "no_match" };
       }
 
+      if (command.expected_match_id && command.expected_match_id !== match.id) throw new DomainValidationError("match_changed", "Kampen er endret.", 409);
+      const selected = command.starting_player_id;
+      if (selected && selected !== match.player_a_id && selected !== match.player_b_id) throw new DomainValidationError("invalid_starting_player", "Velg en spiller i kampen.");
+      const chosen = match.status === "assigned" ? selected : undefined;
       if (match.status === "assigned") {
         await transaction.execute(
           `UPDATE ${this.table("matches")} SET status="in_progress", starts_at=COALESCE(starts_at, NOW()) WHERE id=?`,
@@ -124,7 +128,7 @@ export class MySqlCanonicalScoringRepository {
         match.status = "in_progress";
       }
 
-      const leg = await this.ensureCurrentLeg(transaction, match);
+      const leg = await this.ensureCurrentLeg(transaction, match, chosen);
       return { kind: "started", match_id: match.id, leg_id: leg.id };
     });
   }
@@ -289,9 +293,14 @@ export class MySqlCanonicalScoringRepository {
     };
   }
 
-  private async ensureCurrentLeg(sql: SqlExecutor, match: MutableMatch): Promise<CanonicalLeg> {
+  private async ensureCurrentLeg(sql: SqlExecutor, match: MutableMatch, selected?: DbId): Promise<CanonicalLeg> {
     const open = await this.findOpenLeg(sql, match.id);
     if (open !== null) {
+      if (selected && open.leg_number === 1 && open.status === "pending") {
+        await sql.execute(`UPDATE ${this.table("legs")} SET starting_player_id=?,status="in_progress" WHERE id=?`, [selected, open.id]);
+        return { ...open, starting_player_id: selected, status: "in_progress" };
+      }
+      if (selected && open.starting_player_id !== selected) throw new DomainValidationError("starter_locked", "Startspilleren er allerede låst.", 409);
       if (open.status === "pending") {
         await sql.execute(
           `UPDATE ${this.table("legs")} SET status="in_progress" WHERE id=?`,
@@ -304,7 +313,7 @@ export class MySqlCanonicalScoringRepository {
 
     const latest = await this.findLatestLeg(sql, match.id);
     const legNumber = latest === null ? 1 : latest.leg_number + 1;
-    let startingPlayerId = match.player_a_id;
+    let startingPlayerId = selected ?? match.player_a_id;
     if (latest !== null) {
       startingPlayerId = latest.starting_player_id === match.player_a_id
         ? match.player_b_id

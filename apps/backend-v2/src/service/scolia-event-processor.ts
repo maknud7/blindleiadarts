@@ -192,9 +192,10 @@ export class ScoliaEventProcessor {
     };
   }
 
-  async startManualMatch(kioskIdInput: unknown): Promise<Record<string, unknown>> {
+  async startManualMatch(kioskIdInput: unknown, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
     const kioskId = requiredId(kioskIdInput, "kiosk_id");
-    return await this.scoring.startMatch({ kiosk_id: asDbId(kioskId), source: "manual" }) as unknown as Record<string, unknown>;
+    const starter = payload.starting_player_id == null ? {} : { starting_player_id: asDbId(requiredId(payload.starting_player_id, "starting_player_id")), expected_match_id: asDbId(requiredId(payload.expected_match_id, "expected_match_id")) };
+    return await this.scoring.startMatch({ kiosk_id: asDbId(kioskId), source: "manual", ...starter }) as unknown as Record<string, unknown>;
   }
 
   async recordManualVisit(kioskIdInput: unknown, payloadInput: unknown): Promise<Record<string, unknown>> {

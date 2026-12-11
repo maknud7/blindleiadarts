@@ -10,7 +10,7 @@ export interface KioskScoringRouteResult {
 }
 
 export interface ManualKioskScoringPort {
-  startManualMatch(kioskIdInput: unknown): Promise<Record<string, unknown>>;
+  startManualMatch(kioskIdInput: unknown, payloadInput?: Record<string, unknown>): Promise<Record<string, unknown>>;
   recordManualVisit(kioskIdInput: unknown, payloadInput: unknown): Promise<Record<string, unknown>>;
   undoManualVisit(kioskIdInput: unknown): Promise<Record<string, unknown>>;
 }
@@ -49,7 +49,8 @@ export class KioskScoringFrontdoor {
 
     const kiosk = await this.kiosks.resolveScoring(code, pairingToken, true);
     if (action === "start-match") {
-      await this.scoring.startManualMatch(kiosk.kiosk_id);
+      const body = await readJsonObject(request);
+      await this.scoring.startManualMatch(kiosk.kiosk_id, body);
     } else if (action === "visit") {
       await this.scoring.recordManualVisit(kiosk.kiosk_id, await readJsonObject(request));
     } else if (action === "undo") {

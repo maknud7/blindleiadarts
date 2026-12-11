@@ -258,3 +258,17 @@ test("BIGINT ids returned as JS numbers are rejected at the repository boundary"
   assert.equal(sessions.transactionCalls, 1);
   assert.equal(sessions.transactionFailures, 1);
 });
+
+test("explicit starter is persisted on first leg and wrong match is rejected", async () => {
+  const sessions = new RecordingSessionProvider(({kind,sql}) => {
+    if (kind === "execute") return sql.includes("INSERT INTO `bd_test_legs`") ? {affectedRows:1,insertId:ids.leg} : {affectedRows:1};
+    if (sql.includes("WHERE kiosk_id=?")) return [{id:ids.match,status:"assigned",legs_to_win:"2",player_a_id:ids.playerA,player_b_id:ids.playerB}];
+    if (sql.includes("FROM `bd_test_legs`")) return [];
+    throw Error(sql);
+  });
+  const repository = new MySqlCanonicalScoringRepository(sessions, asTablePrefix("bd_test_"));
+  await repository.startMatch({kiosk_id:ids.kiosk,source:"manual",starting_player_id:ids.playerB,expected_match_id:ids.match});
+  const inserted=sessions.operations.find(o=>o.kind==="execute"&&o.sql.includes("INSERT INTO `bd_test_legs`"));
+  assert.equal(inserted.params[2],ids.playerB);
+  await assert.rejects(repository.startMatch({kiosk_id:ids.kiosk,source:"manual",starting_player_id:ids.playerB,expected_match_id:ids.leg}),e=>e.code==="match_changed");
+});
