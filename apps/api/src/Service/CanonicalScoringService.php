@@ -41,10 +41,10 @@ final class CanonicalScoringService implements ScoringMutationPort
         $this->tournamentElo = new TournamentEloSnapshotRepository($database);
     }
 
-    public function startMatch(int $kioskId, string $source = 'manual'): void
+    public function startMatch(int $kioskId, string $source = 'manual', ?int $starter = null, ?int $expectedMatch = null): void
     {
         $before = $this->startState($kioskId);
-        $this->scoring->startMatch($kioskId);
+        $this->scoring->startMatch($kioskId, $starter, $expectedMatch);
         if ($before === null || ((string) $before['status'] === 'in_progress' && (int) $before['has_open_leg'] === 1)) {
             return;
         }

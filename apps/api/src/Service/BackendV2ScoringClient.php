@@ -38,11 +38,12 @@ final class BackendV2ScoringClient
     }
 
     /** @return array<string,mixed> */
-    public function startMatch(string $kioskId, string $source): array
+    public function startMatch(string $kioskId, string $source, ?int $starter = null, ?int $expectedMatch = null): array
     {
         return $this->post('/internal/v1/scoring/start-match', [
             'kiosk_id' => $this->canonicalKioskId($kioskId),
             'source' => $this->canonicalSource($source),
+            ...($starter === null ? [] : ['starting_player_id' => (string)$starter, 'expected_match_id' => (string)$expectedMatch]),
         ]);
     }
 

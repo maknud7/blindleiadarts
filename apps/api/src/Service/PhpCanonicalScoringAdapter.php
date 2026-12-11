@@ -10,9 +10,9 @@ final class PhpCanonicalScoringAdapter implements ScoringMutationPort
     {
     }
 
-    public function startMatch(int $kioskId, string $source = 'manual'): void
+    public function startMatch(int $kioskId, string $source = 'manual', ?int $starter = null, ?int $expectedMatch = null): void
     {
-        $this->scoring->startMatch($kioskId, $source);
+        $this->scoring->startMatch($kioskId, $source, $starter, $expectedMatch);
     }
 
     /** @param array<string,mixed> $payload */

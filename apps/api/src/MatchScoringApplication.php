@@ -98,7 +98,13 @@ final class MatchScoringApplication
 
         $scoring = RoutedScoringMutationService::fromRuntime($database, $config);
         if ($action === 'start-match') {
-            $scoring->startMatch($kioskId, 'manual');
+            $body = $request->jsonBody();
+            $starter = $body['starting_player_id'] ?? null;
+            $expected = $body['expected_match_id'] ?? null;
+            if ($starter !== null && (!is_scalar($starter) || !ctype_digit((string)$starter) || (int)$starter <= 0 || !is_scalar($expected) || !ctype_digit((string)$expected) || (int)$expected <= 0)) {
+                throw new ValidationException('invalid_starting_player', 'Velg startspiller for riktig kamp.');
+            }
+            $scoring->startMatch($kioskId, 'manual', $starter === null ? null : (int)$starter, $expected === null ? null : (int)$expected);
         } elseif ($action === 'visit') {
             $scoring->recordVisit($kioskId, $request->jsonBody(), 'manual');
         } else {

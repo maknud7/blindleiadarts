@@ -22,14 +22,17 @@ final class MatchScoringRepository
         $this->rules = $rules ?? new Dart501Rules();
     }
 
-    public function startMatch(int $kioskId): void
+    public function startMatch(int $kioskId, ?int $starter = null, ?int $expectedMatch = null): void
     {
-        $this->transaction(function () use ($kioskId): void {
+        $this->transaction(function () use ($kioskId, $starter, $expectedMatch): void {
             $match = $this->findActiveMatchForKiosk($kioskId, false, true);
             if ($match === null) {
                 return;
             }
 
+            if ($expectedMatch !== null && (int)$match['id'] !== $expectedMatch) throw new ValidationException('match_changed', 'Kampen er endret.', 409);
+            if ($starter !== null && !in_array($starter, [(int)$match['player_a_id'], (int)$match['player_b_id']], true)) throw new ValidationException('invalid_starting_player', 'Velg en spiller i kampen.');
+            $chosen = (string)$match['status'] === 'assigned' ? $starter : null;
             if ((string) $match['status'] === 'assigned') {
                 $sql = sprintf(
                     'UPDATE `%1$smatches` SET status="in_progress", starts_at=COALESCE(starts_at, NOW()) WHERE id=?',
@@ -42,7 +45,7 @@ final class MatchScoringRepository
                 $stmt->close();
             }
 
-            $this->ensureCurrentLeg($match);
+            $this->ensureCurrentLeg($match, $chosen);
         });
     }
 
@@ -219,11 +222,20 @@ final class MatchScoringRepository
     }
 
     /** @param array<string, mixed> $match @return array<string, mixed> */
-    private function ensureCurrentLeg(array $match): array
+    private function ensureCurrentLeg(array $match, ?int $selected = null): array
     {
         $matchId = (int) $match['id'];
         $leg = $this->findOpenLeg($matchId, true);
         if ($leg !== null) {
+            if ($selected !== null && (int)$leg['leg_number'] === 1 && (string)$leg['status'] === 'pending') {
+                $stmt = $this->connection->prepare(sprintf('UPDATE `%1$slegs` SET starting_player_id=?,status="in_progress" WHERE id=?', $this->tablePrefix));
+                $legId = (int)$leg['id'];
+                $stmt->bind_param('ii', $selected, $legId);
+                $stmt->execute(); $stmt->close();
+                $leg['starting_player_id'] = $selected; $leg['status'] = 'in_progress';
+                return $leg;
+            }
+            if ($selected !== null && (int)$leg['starting_player_id'] !== $selected) throw new ValidationException('starter_locked', 'Startspilleren er allerede låst.', 409);
             if ((string) $leg['status'] === 'pending') {
                 $sql = sprintf('UPDATE `%1$slegs` SET status="in_progress" WHERE id=?', $this->tablePrefix);
                 $stmt = $this->connection->prepare($sql);
@@ -238,7 +250,7 @@ final class MatchScoringRepository
 
         $latest = $this->findLatestLeg($matchId, true);
         $legNumber = $latest === null ? 1 : ((int) $latest['leg_number']) + 1;
-        $startingPlayerId = (int) $match['player_a_id'];
+        $startingPlayerId = $selected ?? (int) $match['player_a_id'];
         if ($latest !== null) {
             $startingPlayerId = (int) $latest['starting_player_id'] === (int) $match['player_a_id']
                 ? (int) $match['player_b_id']

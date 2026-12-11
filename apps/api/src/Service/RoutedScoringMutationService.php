@@ -40,13 +40,13 @@ final class RoutedScoringMutationService implements ScoringMutationPort
         );
     }
 
-    public function startMatch(int $kioskId, string $source = 'manual'): void
+    public function startMatch(int $kioskId, string $source = 'manual', ?int $starter = null, ?int $expectedMatch = null): void
     {
         if ($this->route($kioskId) === BackendV2ScoringRoutingPolicy::ROUTE_CANDIDATE) {
-            $this->backend()->startMatch((string) $kioskId, $source);
+            $this->backend()->startMatch((string) $kioskId, $source, $starter, $expectedMatch);
             return;
         }
-        $this->phpScoring->startMatch($kioskId, $source);
+        $this->phpScoring->startMatch($kioskId, $source, $starter, $expectedMatch);
     }
 
     /** @param array<string,mixed> $payload */
