@@ -165,3 +165,6 @@
   .kiosk-match-completion-overlay { overflow: hidden; }
   .kiosk-match-completion-card { max-height: calc(100dvh - 28px); }
 }
+
+/* Small, non-blocking local queue status. Critical state is still accessible. */
+.queue-status-indicator{display:inline-grid;place-items:center;min-width:24px;height:24px;border:1px solid #c68a18;border-radius:50%;background:transparent;color:#a66b00;font-size:15px;font-weight:800;line-height:1;padding:0;cursor:pointer}.queue-status-indicator.critical{color:#b42318;border-color:#b42318}.queue-status-indicator.hidden{display:none}

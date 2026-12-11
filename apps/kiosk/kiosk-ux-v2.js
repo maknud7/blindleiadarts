@@ -254,6 +254,7 @@
     ensureLegWinOverlay();
     const overlay = document.getElementById("legWinOverlay");
     if (!overlay || !overlay.classList.contains("hidden")) return;
+    if (matchCompleted && state.visitFinalPending && typeof window.showOptimisticMatchCompletion === "function") return;
     const match = currentMatch();
     const starter = playerById(match, starterId);
     const winnerName = winner?.display_name || winner?.player_name || "Spiller";

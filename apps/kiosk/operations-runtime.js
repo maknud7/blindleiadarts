@@ -40,6 +40,7 @@
   let mutating = false;
   let lastMatchId = 0;
   let lastAutoAttempt = 0;
+  let postMatchInFlight = false;
 
   function kioskCode() { return localStorage.getItem("bd:kioskCode") || ""; }
   function pairingToken() { return localStorage.getItem("bd:kioskPairingToken") || ""; }
@@ -118,7 +119,8 @@
 
   async function refreshPostMatch() {
     const code = kioskCode();
-    if (!code || !isIdleVisible() || mutating) return;
+    if (!code || !isIdleVisible() || mutating || postMatchInFlight || (typeof hasPendingVisits === "function" && hasPendingVisits())) return;
+    postMatchInFlight = true;
     try {
       const data = await request(`/kiosks/${encodeURIComponent(code)}/post-match`);
       const match = data.last_completed_match || null;
@@ -157,6 +159,8 @@
       if (remaining <= 0) promoteNext({ quiet: true }).catch(() => undefined);
     } catch {
       // Den ordinære kiosk-runtimen håndterer tilkoblingsstatus.
+    } finally {
+      postMatchInFlight = false;
     }
   }
 
@@ -179,7 +183,7 @@
   }
 
   undo.addEventListener("click", undoLast);
-  window.setInterval(() => refreshPostMatch().catch(() => undefined), 900);
+  window.setInterval(() => refreshPostMatch().catch(() => undefined), 2000);
   refreshPostMatch().catch(() => undefined);
 })();
 

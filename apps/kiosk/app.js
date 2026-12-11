@@ -475,17 +475,22 @@ function isTransientVisitError(error) {
 function renderVisitQueueStatus() {
   let node = document.getElementById("visitQueueStatus");
   if (!node) {
-    node = document.createElement("div");
+    node = document.createElement("button");
+    node.type = "button";
     node.id = "visitQueueStatus";
-    node.setAttribute("role", "status");
-    node.className = "hidden";
-    el.manualScoring.prepend(node);
+    node.className = "queue-status-indicator hidden";
+    node.textContent = "!";
+    node.onclick = () => openSettings();
+    el.connectionPill.insertAdjacentElement("afterend", node);
   }
-  const text = state.visitQueueConflict || state.visitStorageFailed ? state.visitQueueError
-    : state.visitFinalPending ? "Kamp ferdig · synkroniserer resultatet"
-    : state.visitQueueError && state.visitQueue.length ? `Synkroniserer ${state.visitQueue.length} kast i bakgrunnen` : "";
-  if (node.textContent !== text) node.textContent = text;
+  const problem = state.visitQueueConflict || state.visitStorageFailed;
+  const text = problem ? state.visitQueueError : state.visitQueueError && state.visitQueue.length ? `${state.visitQueue.length} kast synkroniseres automatisk` : "";
+  node.title = text;
+  node.setAttribute("aria-label", text || "Lagringsstatus");
   node.classList.toggle("hidden", !text);
+  node.classList.toggle("critical", Boolean(problem));
+  const details = document.getElementById("queueStatusDetails");
+  if (details) details.textContent = text;
   const blocked = state.visitFinalPending || state.visitQueueConflict || state.visitStorageFailed;
   document.querySelectorAll('[data-key], [data-number], [data-special], [data-multiplier]').forEach(button => { button.disabled = blocked; });
   el.dartSubmitButton.disabled = blocked;
@@ -571,7 +576,7 @@ async function drainVisitQueue() {
             state.visitQueueError = "Serverens kampstatus avviker. Ikke registrer flere kast før køen er avstemt.";
             break;
           }
-          showToast("Kampstatus er avstemt mot server.");
+          console.info("Kampstatus er avstemt mot server.");
         }
         // Never replace a newer local score with an older write response.
         if (!state.visitQueue.length) {
@@ -676,6 +681,16 @@ function renderSettings() {
   el.settingsMeta.innerHTML = kiosk
     ? `<div><span>Klubb</span><strong>${escapeHtml(kiosk.club?.name || "—")}</strong></div><div><span>Board</span><strong>${escapeHtml(kiosk.name || kiosk.code)}</strong></div><div><span>Scoring</span><strong>${kiosk.scoring_mode === "scolia" ? "Scolia" : "Manuell"}</strong></div><div><span>Enhet</span><strong>${escapeHtml(kiosk.paired_device_name || "Dette nettbrettet")}</strong></div>`
     : `<div><span>Status</span><strong>${unpairedStatus}</strong></div>`;
+  if (state.visitQueueError || state.visitQueue.length) {
+    const row = document.createElement("div");
+    const label = document.createElement("span");
+    label.textContent = "Lagringsstatus";
+    const value = document.createElement("strong");
+    value.id = "queueStatusDetails";
+    value.textContent = state.visitQueueConflict || state.visitStorageFailed ? state.visitQueueError : `${state.visitQueue.length} kast i lokal kø · automatisk synkronisering`;
+    row.append(label,value);
+    el.settingsMeta.append(row);
+  }
   el.unpairButton.classList.toggle("hidden", !state.kioskCode);
 }
 function openSettings() { renderSettings(); el.settingsOverlay.classList.remove("hidden"); el.settingsDialog.classList.remove("hidden"); }
@@ -751,7 +766,7 @@ async function boot() {
   }
 
   if (restoreVisitQueue()) { render(); startPolling(); scheduleVisitRetry(true); return; }
-  if (state.visitStorageFailed) { render(); showToast(state.visitQueueError); return; }
+  if (state.visitStorageFailed) { render(); renderVisitQueueStatus(); return; }
   try { await loadState(); await startLive(); }
   catch (error) {
     render();
