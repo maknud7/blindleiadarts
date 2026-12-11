@@ -1,3 +1,3 @@
-release_sha=da873877be97a1c2ed97665a0e0143cf206ab98e
+release_sha=a5d406863eb49ba9213e97159687dfd25110822f
 scope=kiosk-static-only
-reason=Durable optimistic scoring queue with automatic FIFO retry on temporary network and backend failures
+reason=Quiet queue status and immediate local match completion with independent statistics loading
