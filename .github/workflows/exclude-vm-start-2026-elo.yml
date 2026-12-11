@@ -1,0 +1,43 @@
+name: Exclude VM start 2026 from PROD ELO
+on:
+  push:
+    branches:
+      - diagnostics/prod-elo-status-20261211
+    paths:
+      - .github/workflows/exclude-vm-start-2026-elo.yml
+      - infra/sql/exclude-vm-start-2026-elo.mjs
+permissions:
+  contents: read
+concurrency:
+  group: prod-elo-exclusion-tournament-27
+  cancel-in-progress: false
+jobs:
+  exclude:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build canonical ELO engine and verify regression tests
+        run: |
+          set -Eeuo pipefail
+          npm install --no-package-lock --ignore-scripts
+          npm run backend-v2:build
+          node --test apps/backend-v2/test/canonical-elo-ledger.test.mjs
+      - name: Disable ELO and reconcile only tournament 27 and its season
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT || '3306' }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_TABLE_PREFIX: bd_prod_
+          ALLOW_PROD_ELO_EXCLUSION: '27:VM start 2026:3'
+        run: node infra/sql/exclude-vm-start-2026-elo.mjs
+      - name: Verify production setting over public API
+        run: |
+          set -Eeuo pipefail
+          body="$(curl -fsS --max-time 30 'https://blindleiadarts.ingenting.org/api/v1/tournaments/27/elo-settings')"
+          jq -e '.data.tournament | select((.id|tonumber)==27 and .name=="VM start 2026" and .elo_enabled==false)' <<<"$body"
