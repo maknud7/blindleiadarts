@@ -1,0 +1,119 @@
+name: Deploy Production Live finals
+on:
+  push:
+    branches: [develop]
+    paths: [.github/prod-live-finals-release-request]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: deploy-production-live-finals
+  cancel-in-progress: false
+jobs:
+  deploy-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate exact release
+        run: |
+          set -Eeuo pipefail
+          sha="$(cat .github/prod-live-finals-release-request | tr -d '[:space:]')"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/prod-live-finals-release-request"
+          git checkout "$sha"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify live stage transitions and source syntax
+        run: |
+          set -Eeuo pipefail
+          for file in apps/live/*.js; do node --check "$file"; done
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          import vm from 'node:vm';
+          const source=fs.readFileSync('apps/live/playoff-live-v6.js','utf8');
+          const fn=source.slice(source.indexOf('function decideTournamentStage('),source.indexOf('  function drawTournamentStage('));
+          const choose=vm.runInNewContext('('+fn.trim()+')');
+          const payload=(status,final,earlier,champion={})=>({tournament:{status},playoff:{playoff:{status,...champion},rounds:[{round_number:1,nodes:earlier},{round_number:2,nodes:[final]}]}});
+          const final={player_a_id:'1',player_a_name:'A',player_b_id:'2',player_b_name:'B',status:'pending'};
+          assert.equal(choose({}).kind,'normal');
+          assert.equal(choose(payload('in_progress',{status:'waiting'},[{status:'in_progress'}])).kind,'playoff');
+          assert.equal(choose(payload('in_progress',final,[{status:'in_progress'}])).kind,'playoff');
+          assert.equal(choose(payload('in_progress',final,[{status:'completed'}])).kind,'final');
+          assert.equal(choose(payload('in_progress',{...final,status:'in_progress'},[{status:'completed'}])).kind,'final');
+          assert.equal(choose(payload('completed',{...final,status:'completed',winner_player_id:'2'},[{status:'completed'}])).winner,'B');
+          assert.equal(choose(payload('completed',final,[],{champion_player_id:'2',champion_name:'B'})).winner,'B');
+          JS
+      - name: Build exact test and production assets
+        run: |
+          bash infra/deploy/build-release.sh test
+          bash infra/deploy/build-release.sh prod
+          printf '%s\n' app.js playoff-live-v6.js index.html route-bootstrap.js venue-playoff-v7.css >/tmp/live-files
+      - name: Wait for TEST and verify exact assets
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          for attempt in {1..100}; do
+            release="$(curl -fsS --max-time 10 "https://test.blindleiadart.ingenting.org/release.json?cb=$RANDOM" || true)"
+            if grep -Fq "$EXPECTED_SHA" <<<"$release"; then break; fi
+            if [[ "$attempt" == 100 ]]; then exit 1; fi
+            sleep 10
+          done
+          while IFS= read -r file; do
+            curl -fsSL --retry 5 --retry-all-errors --max-time 30 "https://test.blindleiadart.ingenting.org/live/$file?cb=$RANDOM" -o "/tmp/test-live-$file"
+            cmp "dist/test/live/$file" "/tmp/test-live-$file"
+          done </tmp/live-files
+      - name: Install SFTP client
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Snapshot exact PROD assets
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p /tmp/live-backup
+          while IFS= read -r file; do printf 'get /www/blindleiadarts/prod/live/%s /tmp/live-backup/%s\n' "$file" "$file"; done </tmp/live-files >/tmp/live-get
+          sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b /tmp/live-get "$SFTP_USERNAME@$SFTP_HOST"
+          while IFS= read -r file; do test -s "/tmp/live-backup/$file"; done </tmp/live-files
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-prod-before-${{ github.sha }}
+          path: /tmp/live-backup
+          retention-days: 30
+      - name: Deploy live wall only, verify or roll back
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          sftp_run(){ sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b "$1" "$SFTP_USERNAME@$SFTP_HOST"; }
+          rollback(){
+            trap - ERR
+            while IFS= read -r file; do printf 'put /tmp/live-backup/%s /www/blindleiadarts/prod/live/%s\n' "$file" "$file"; done </tmp/live-files >/tmp/live-rollback
+            sftp_run /tmp/live-rollback
+            exit 1
+          }
+          trap rollback ERR
+          mkdir -p /tmp/live-verify
+          # Publish scripts/styles first and HTML last.
+          { grep -v '^index.html$' /tmp/live-files; echo index.html; } >/tmp/live-order
+          while IFS= read -r file; do printf 'put dist/prod/live/%s /www/blindleiadarts/prod/live/%s\nget /www/blindleiadarts/prod/live/%s /tmp/live-verify/%s\n' "$file" "$file" "$file" "$file"; done </tmp/live-order >/tmp/live-put
+          sftp_run /tmp/live-put
+          while IFS= read -r file; do
+            cmp "dist/prod/live/$file" "/tmp/live-verify/$file"
+            curl -fsSL --retry 5 --retry-all-errors --max-time 30 "https://blindleiadarts.ingenting.org/live/$file?cb=$RANDOM" -o "/tmp/http-$file"
+            cmp "dist/prod/live/$file" "/tmp/http-$file"
+          done </tmp/live-files
+          trap - ERR
+          echo LIVE_FINALS_PROD_EXACT=yes
+      - name: Inspect current canonical live phase read only
+        run: |
+          curl -fsS --max-time 25 'https://blindleiadarts.ingenting.org/api/v1/public/clubs/blindleia-dartklubb/live' | jq '{tournament:.data.tournament|{id,name,status},playoff:.data.playoff.playoff|{status,champion_name},rounds:[.data.playoff.rounds[]? | {label,nodes:[.nodes[]|{status,match_id,winner_name}]}]}' || true
