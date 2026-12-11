@@ -80,6 +80,9 @@ interface ReplayEvent {
   readonly logicalRound: number;
 }
 
+const ELO_EVENT_BATCH_SIZE = 100;
+const ELO_INSERT_BATCH_SIZE = 200;
+
 interface TimelineEntry {
   readonly event: ReplayEvent;
   readonly calculation: EloCalculation;
@@ -267,7 +270,6 @@ export class MySqlCanonicalEloLedger implements CanonicalEloPort {
         event.scoreA,
       );
 
-      await this.updateEventCalculation(sql, event.id, calculation);
       state.set(keyA, {
         rating: calculation.rating_a_after,
         played: calculation.matches_after_a,
@@ -288,6 +290,7 @@ export class MySqlCanonicalEloLedger implements CanonicalEloPort {
       for (const playerId of playerIds) rawState.set(playerId, identityState);
     }
 
+    await this.updateEventCalculations(sql, timeline);
     await this.replaceCurrentRatings(sql, seasonId, rawState);
     await this.replaceLedgerSnapshots(sql, seasonId, timeline);
   }
@@ -348,30 +351,37 @@ export class MySqlCanonicalEloLedger implements CanonicalEloPort {
     return rows.map(normalizeReplayEvent);
   }
 
-  private async updateEventCalculation(
+  /**
+   * Preserve the deterministic full-season replay, but write bounded batches
+   * instead of one remote MySQL round-trip per event. IDs remain decimal
+   * strings and are explicitly cast to avoid loss of BIGINT precision.
+   */
+  private async updateEventCalculations(
     sql: SqlExecutor,
-    eventId: DbId,
-    calc: EloCalculation,
+    timeline: readonly TimelineEntry[],
   ): Promise<void> {
-    await sql.execute(
-      `UPDATE ${this.table("elo_match_events")}
-       SET rating_a_before=?, rating_b_before=?, rating_a_after=?, rating_b_after=?,
-           delta_a=?, delta_b=?, matches_before_a=?, matches_before_b=?, k_a=?, k_b=?, updated_at=NOW()
-       WHERE id=?`,
-      [
-        calc.rating_a_before,
-        calc.rating_b_before,
-        calc.rating_a_after,
-        calc.rating_b_after,
-        calc.delta_a,
-        calc.delta_b,
-        calc.matches_before_a,
-        calc.matches_before_b,
-        calc.k_a,
-        calc.k_b,
-        eventId,
-      ],
-    );
+    const columns = [
+      "rating_a_before", "rating_b_before", "rating_a_after", "rating_b_after",
+      "delta_a", "delta_b", "matches_before_a", "matches_before_b", "k_a", "k_b",
+    ] as const;
+    for (let offset = 0; offset < timeline.length; offset += ELO_EVENT_BATCH_SIZE) {
+      const batch = timeline.slice(offset, offset + ELO_EVENT_BATCH_SIZE);
+      const params: unknown[] = [];
+      const assignments = columns.map((column) => {
+        const branches = batch.map(({ event, calculation }) => {
+          params.push(event.id, calculation[column]);
+          return "WHEN CAST(? AS UNSIGNED) THEN ?";
+        }).join(" ");
+        return `${column}=CASE id ${branches} ELSE ${column} END`;
+      });
+      params.push(...batch.map(({ event }) => event.id));
+      await sql.execute(
+        `UPDATE ${this.table("elo_match_events")}
+         SET ${assignments.join(", ")}, updated_at=NOW()
+         WHERE id IN (${batch.map(() => "CAST(? AS UNSIGNED)").join(", ")})`,
+        params,
+      );
+    }
   }
 
   private async replaceCurrentRatings(
@@ -386,13 +396,16 @@ export class MySqlCanonicalEloLedger implements CanonicalEloPort {
     if (state.size === 0) return;
 
     const playerIds = [...state.keys()].sort(compareDecimalIds);
-    for (const playerId of playerIds) {
-      const row = state.get(playerId);
-      if (!row) continue;
+    for (let offset = 0; offset < playerIds.length; offset += ELO_INSERT_BATCH_SIZE) {
+      const batch = playerIds.slice(offset, offset + ELO_INSERT_BATCH_SIZE);
+      const params = batch.flatMap((playerId) => {
+        const row = state.get(playerId)!;
+        return [seasonId, playerId, row.rating, row.played, row.lastEventId];
+      });
       await sql.execute(
         `INSERT INTO ${this.table("elo_current_ratings")} (season_id, player_id, rating, matches_played, last_event_id)
-         VALUES (?, ?, ?, ?, ?)`,
-        [seasonId, playerId, row.rating, row.played, row.lastEventId],
+         VALUES ${batch.map(() => "(?, ?, ?, ?, ?)").join(", ")}`,
+        params,
       );
     }
   }
@@ -410,6 +423,7 @@ export class MySqlCanonicalEloLedger implements CanonicalEloPort {
     );
     if (timeline.length === 0) return;
 
+    const rows: unknown[][] = [];
     for (const { event, calculation } of timeline) {
       const calculatedAt = (event.occurredAt || event.appliedAt).slice(0, 19);
       for (const player of [
@@ -445,13 +459,17 @@ export class MySqlCanonicalEloLedger implements CanonicalEloPort {
           phase_order: event.phaseOrder,
           logical_round: event.logicalRound,
         });
-        await sql.execute(
-          `INSERT INTO ${this.table("ranking_snapshots")}
-           (season_id, tournament_id, player_id, ranking_type, scope_type, points, position, context_json, calculated_at)
-           VALUES (?, ?, ?, "elo", "season", ?, NULL, ?, ?)`,
-          [seasonId, event.tournamentId, player.playerId, player.points, context, calculatedAt],
-        );
+        rows.push([seasonId, event.tournamentId, player.playerId, player.points, context, calculatedAt]);
       }
+    }
+    for (let offset = 0; offset < rows.length; offset += ELO_INSERT_BATCH_SIZE) {
+      const batch = rows.slice(offset, offset + ELO_INSERT_BATCH_SIZE);
+      await sql.execute(
+        `INSERT INTO ${this.table("ranking_snapshots")}
+         (season_id, tournament_id, player_id, ranking_type, scope_type, points, position, context_json, calculated_at)
+         VALUES ${batch.map(() => '(?, ?, ?, "elo", "season", ?, NULL, ?, ?)').join(", ")}`,
+        batch.flat(),
+      );
     }
   }
 
