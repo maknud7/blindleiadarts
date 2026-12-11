@@ -89,6 +89,30 @@ function executed(sessions, fragment) {
   return sessions.operations.filter((operation) => operation.kind === "execute" && operation.sql.includes(fragment));
 }
 
+function insertedRows(sessions, fragment, width) {
+  return executed(sessions, fragment).flatMap(({ params }) => {
+    assert.equal(params.length % width, 0);
+    return Array.from({ length: params.length / width }, (_, i) => ({ params: params.slice(i * width, (i + 1) * width) }));
+  });
+}
+
+function eventCalculations(sessions) {
+  return executed(sessions, "SET rating_a_before=CASE").flatMap(({ sql, params }) => {
+    const count = params.length / 21;
+    assert.ok(Number.isInteger(count));
+    assert.equal((sql.match(/\?/g) || []).length, params.length);
+    const ids = params.slice(-count);
+    return ids.map((id, index) => {
+      const values = Array.from({ length: 10 }, (_, column) => {
+        const offset = column * count * 2 + index * 2;
+        assert.equal(params[offset], id);
+        return params[offset + 1];
+      });
+      return { params: [...values, id] };
+    });
+  });
+}
+
 test("eligible completed match is applied and season replay rebuilt atomically", async () => {
   const sessions = new FakeSessions(handler());
   const ledger = new MySqlCanonicalEloLedger(sessions, asTablePrefix("bd_test_"));
@@ -99,7 +123,7 @@ test("eligible completed match is applied and season replay rebuilt atomically",
   assert.equal(executed(sessions, "INSERT INTO `bd_test_elo_match_events`").length, 1);
   assert.equal(executed(sessions, "UPDATE `bd_test_elo_match_events`").length, 1);
   assert.equal(executed(sessions, "DELETE FROM `bd_test_elo_current_ratings`").length, 1);
-  const ratings = executed(sessions, "INSERT INTO `bd_test_elo_current_ratings`");
+  const ratings = insertedRows(sessions, "INSERT INTO `bd_test_elo_current_ratings`", 5);
   assert.equal(ratings.length, 2);
   assert.deepEqual(ratings.map((operation) => operation.params[1]), [
     "9007199254741100",
@@ -107,7 +131,7 @@ test("eligible completed match is applied and season replay rebuilt atomically",
   ]);
   assert.equal(ratings[0].params[2], 1012.5);
   assert.equal(ratings[1].params[2], 987.5);
-  const snapshots = executed(sessions, "INSERT INTO `bd_test_ranking_snapshots`");
+  const snapshots = insertedRows(sessions, "INSERT INTO `bd_test_ranking_snapshots`", 6);
   assert.equal(snapshots.length, 2);
   assert.match(snapshots[0].params[4], /"source":"elo_ledger"/);
   assert.equal(typeof snapshots[0].params[0], "string");
@@ -180,14 +204,45 @@ test("historical player aliases sharing one member identity share replay state",
 
   await ledger.applyCompletedMatch(asDbId("9007199254740993"));
 
-  const calculations = executed(sessions, "UPDATE `bd_test_elo_match_events`");
+  const calculations = eventCalculations(sessions);
   assert.equal(calculations.length, 2);
   assert.equal(calculations[0].params[2], 1012.5);
   assert.ok(calculations[1].params[0] > 1000, "alias starts second match from first player's post-match rating");
 
-  const ratings = executed(sessions, "INSERT INTO `bd_test_elo_current_ratings`");
+  const ratings = insertedRows(sessions, "INSERT INTO `bd_test_elo_current_ratings`", 5);
   const aliceRows = ratings.filter((operation) => ["9007199254741100", "9007199254741101"].includes(operation.params[1]));
   assert.equal(aliceRows.length, 2);
   assert.equal(aliceRows[0].params[2], aliceRows[1].params[2]);
   assert.equal(aliceRows[0].params[3], 2);
+});
+
+test("large season replay preserves every calculated event and snapshot with bounded SQL round trips", async () => {
+  const events = Array.from({ length: 250 }, (_, i) => event({
+    id: (9007199254741700n + BigInt(i)).toString(),
+    match_id: (9007199254742000n + BigInt(i)).toString(),
+    score_a: i % 2 ? "0.0000" : "1.0000",
+    score_b: i % 2 ? "1.0000" : "0.0000",
+  }));
+  const sessions = new FakeSessions(handler({ applied: events }));
+  const ledger = new MySqlCanonicalEloLedger(sessions, asTablePrefix("bd_test_"));
+  await ledger.applyCompletedMatch(asDbId("9007199254740993"));
+  const calculations = eventCalculations(sessions);
+  const snapshots = insertedRows(sessions, "INSERT INTO `bd_test_ranking_snapshots`", 6);
+  assert.equal(calculations.length, 250);
+  assert.deepEqual(calculations.map(row => row.params[10]), events.map(row => row.id));
+  assert.equal(snapshots.length, 500);
+  assert.equal(executed(sessions, "SET rating_a_before=CASE").length, 3);
+  assert.equal(executed(sessions, "INSERT INTO `bd_test_ranking_snapshots`").length, 3);
+  assert.equal(executed(sessions, "INSERT INTO `bd_test_elo_current_ratings`").length, 1);
+  assert.equal(sessions.transactions, 1);
+  for (let i = 0; i < calculations.length; i++) {
+    const values = calculations[i].params;
+    assert.equal(snapshots[i * 2].params[3], values[2]);
+    assert.equal(snapshots[i * 2 + 1].params[3], values[3]);
+    assert.equal(JSON.parse(snapshots[i * 2].params[4]).event_id, events[i].id);
+    if (i > 0) {
+      assert.equal(values[0], calculations[i - 1].params[2]);
+      assert.equal(values[1], calculations[i - 1].params[3]);
+    }
+  }
 });

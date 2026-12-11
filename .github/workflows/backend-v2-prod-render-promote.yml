@@ -20,6 +20,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: backend-v2-prod-render-promote
@@ -52,7 +53,8 @@ jobs:
           node --test \
             apps/backend-v2/test/account-read-side-effects.test.mjs \
             apps/backend-v2/test/player-live-read-only.test.mjs \
-            apps/backend-v2/test/system-status.test.mjs
+            apps/backend-v2/test/system-status.test.mjs \
+            apps/backend-v2/test/canonical-elo-ledger.test.mjs
 
   promote:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
@@ -100,6 +102,41 @@ jobs:
           npm install --no-package-lock --ignore-scripts
           npm run backend-v2:typecheck
           npm run backend-v2:build
+
+      - name: Gate ELO batching hotfix on exact TEST evidence
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, 'Batch ELO replay hotfix')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TEST_SHA: c800f2e173a10a99c85b5615c18709d9341765e8
+        run: |
+          set -Eeuo pipefail
+          for path in apps/backend-v2/src/mysql/canonical-elo-ledger.ts apps/backend-v2/test/canonical-elo-ledger.test.mjs; do
+            expected="$(gh api "repos/$REPO/contents/$path?ref=$TEST_SHA" --jq '.sha')"
+            actual="$(git hash-object "$path")"
+            test "$expected" = "$actual"
+          done
+          for attempt in {1..100}; do
+            pending=no
+            for id in 48859138084 48859137828 48859137839; do
+              run="$(gh api "repos/$REPO/actions/runs/$id")"
+              jq -e --arg sha "$TEST_SHA" '.head_sha == $sha' <<<"$run" >/dev/null
+              status="$(jq -r '.status' <<<"$run")"
+              conclusion="$(jq -r '.conclusion' <<<"$run")"
+              if [[ "$status" == completed && "$conclusion" != success ]]; then
+                echo "::error::TEST gate run $id concluded $conclusion; production unchanged."
+                exit 1
+              fi
+              if [[ "$status" != completed ]]; then pending=yes; fi
+            done
+            if [[ "$pending" == no ]]; then
+              echo "Exact TEST release, Render readiness and MySQL scoring E2E passed."
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::TEST verification did not finish; production unchanged."
+          exit 1
 
       - name: Read-only preflight against canonical PROD schema
         env:
