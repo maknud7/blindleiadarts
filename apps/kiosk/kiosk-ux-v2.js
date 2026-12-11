@@ -203,7 +203,7 @@
           ? currentMatch()?.player_b
           : null;
       if (winner && (next.aLegs + next.bLegs) > (before.aLegs + before.bLegs)) {
-        showLegWin(winner, next.aLegs, next.bLegs, next.starterId, next.status === "completed");
+        showLegWin(winner, next.aLegs, next.bLegs, next.starterId, next.status === "completed" || state.visitFinalPending);
       }
     } else if (!next && before && pendingThrow?.checkout && pendingThrow.matchId === before.id) {
       const aLegs = before.aLegs + (pendingThrow.playerId === pendingThrow.playerAId ? 1 : 0);
@@ -261,7 +261,7 @@
     overlay.querySelector("#legWinPlayer").textContent = winnerName;
     overlay.querySelector("#legWinScore").textContent = `${Number(aLegs || 0)} – ${Number(bLegs || 0)}`;
     overlay.querySelector("#legWinNext").textContent = matchCompleted
-      ? "Kampen er ferdig."
+      ? (state.visitFinalPending ? "Kampen er ferdig · bekrefter resultatet." : "Kampen er ferdig.")
       : starter
         ? `Neste leg: ${starter.display_name} starter.`
         : "Neste leg er klart.";

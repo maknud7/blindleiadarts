@@ -382,15 +382,15 @@ function optimisticVisitSnapshot(snapshot, body) {
     if (checkout && body.darts_used < minimumCheckoutDarts(before)) return null;
     bust = after < 0 || after === 1 || (after === 0 && !checkout);
   } else {
-    for (const dart of body.darts) {
+    for (const [index, dart] of body.darts.entries()) {
       const value = dartScore(dart);
       recorded += value;
       after -= value;
-      if (after === 0 && dart.multiplier === "D") { checkout = true; break; }
+      if (after === 0 && dart.multiplier === "D") { if (index !== body.darts.length - 1) return null; checkout = true; break; }
       if (after < 0 || after === 1 || after === 0) { bust = true; break; }
     }
   }
-  if (bust) { after = before; recorded = 0; }
+  if (bust) after = before;
   active.remaining = after;
   const leg = match.current_leg || {};
   const legNumber = Number(leg.leg_number || 1);
@@ -437,11 +437,11 @@ function renderVisitQueueStatus() {
       retry.type = "button";
       retry.textContent = "Prøv å bekrefte kastet igjen";
       retry.disabled = state.visitQueueRunning;
-      retry.onclick = () => { state.visitQueueError = ""; renderVisitQueueStatus(); void drainVisitQueue(); };
+      retry.onclick = () => void retryPendingVisit();
       node.append(retry);
     }
   }
-  const blocked = visitInputBlocked();
+  const blocked = state.visitFinalPending || Boolean(state.visitQueueError);
   document.querySelectorAll('[data-key], [data-number], [data-special], [data-multiplier]').forEach(button => { button.disabled = blocked; });
   el.dartSubmitButton.disabled = blocked;
   el.undoButton.disabled = state.mutating || hasPendingVisits();
@@ -452,11 +452,36 @@ function enqueueOptimisticVisit(body) {
   if (!optimistic) { showToast("Ugyldig checkout for valgt antall piler."); return; }
   state.visitEpoch++;
   const requestId = `manual:${Date.now()}:${newDeviceToken()}`.slice(0, 80);
-  state.visitQueue.push({ body: { ...body, request_id: requestId }, expected: optimistic, code: state.kioskCode });
+  state.visitQueue.push({ body: { ...body, request_id: requestId }, before: { final: false, snapshot: state.snapshot }, expected: optimistic, code: state.kioskCode });
   state.snapshot = optimistic.snapshot;
   state.visitFinalPending = optimistic.final;
   resetInput(); render(); renderVisitQueueStatus();
   void drainVisitQueue();
+}
+async function retryPendingVisit() {
+  if (state.visitQueueRunning || state.visitQueueConflict || !state.visitQueue.length) return;
+  state.visitQueueRunning = true;
+  renderVisitQueueStatus();
+  try {
+    const item = state.visitQueue[0];
+    if (item.code !== state.kioskCode) throw new Error("Skiva er endret.");
+    const current = await api(`/kiosks/${encodeURIComponent(item.code)}/state`);
+    // Never retry a scoring write against an unrelated/new match. For a final
+    // checkout with no active match, require manual reconciliation rather than
+    // risk applying an old request to a newly assigned match.
+    if (!current?.match || String(current.match.id) !== String(item.before.snapshot.match.id)
+      || (!visitSnapshotMatches(current, item.before) && !visitSnapshotMatches(current, item.expected))) {
+      state.visitQueueConflict = true;
+      throw new Error("Kampstatus er endret. Ubekreftede kast må avstemmes manuelt.");
+    }
+    state.visitQueueError = "";
+  } catch (error) {
+    state.visitQueueError = error.message || "Kastet kunne ikke avstemmes.";
+  } finally {
+    state.visitQueueRunning = false;
+    renderVisitQueueStatus();
+  }
+  if (!state.visitQueueError) void drainVisitQueue();
 }
 async function drainVisitQueue() {
   if (state.visitQueueRunning || state.visitQueueError || !state.visitQueue.length) return;
@@ -509,6 +534,7 @@ async function submitDarts() {
   if (!isManual() || visitInputBlocked()) return;
   const score = totalDarts(), checkout = state.darts.length > 0 && currentRemaining() - score === 0 && isDoubleOut();
   const darts = state.darts.slice();
+  if (!darts.length) { showToast("Registrer minst én pil."); return; }
   while (!checkout && darts.length < 3) darts.push({ multiplier: "S", value: 0 });
   enqueueOptimisticVisit({ input_mode: "per_dart", darts_used: checkout ? state.darts.length : 3, darts });
 }

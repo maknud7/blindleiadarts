@@ -19,6 +19,7 @@ test("optimistic turn, bust, checkout and next-leg starter agree with canonical 
   const bust = context.optimisticVisitSnapshot(snapshot(40), sum(60));
   assert.equal(bust.snapshot.match.player_a.remaining, 40);
   assert.equal(bust.snapshot.match.recent_visits[0].is_bust, 1);
+  assert.equal(bust.snapshot.match.recent_visits[0].score, 60);
   const leg = context.optimisticVisitSnapshot(snapshot(40), sum(40, 1));
   assert.equal(leg.snapshot.match.player_a.legs_won, 1);
   assert.equal(leg.snapshot.match.player_a.remaining, 501);
@@ -26,6 +27,7 @@ test("optimistic turn, bust, checkout and next-leg starter agree with canonical 
   assert.equal(leg.final, false);
   assert.equal(context.optimisticVisitSnapshot(snapshot(40, 50, 1), sum(40, 1)).final, true);
   assert.equal(context.optimisticVisitSnapshot(snapshot(150), sum(150, 1)), null);
+  assert.equal(context.optimisticVisitSnapshot(snapshot(40), { input_mode: "per_dart", darts_used: 2, darts: [{ multiplier: "D", value: 20 }, { multiplier: "S", value: 0 }] }), null);
 });
 test("next player can score while the first write is pending; late response never rolls back display", async () => {
   state.snapshot = snapshot();
