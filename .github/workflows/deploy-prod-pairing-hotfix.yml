@@ -1,0 +1,133 @@
+name: Deploy Production Pairing Hotfix
+on:
+  push:
+    branches: [develop]
+    paths: ['.github/prod-pairing-hotfix-request']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: deploy-production-pairing-hotfix
+  cancel-in-progress: false
+jobs:
+  pairing-hotfix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate single-file release request
+        run: |
+          set -Eeuo pipefail
+          grep -Fxq 'scope=api/kiosk-pairing.php' .github/prod-pairing-hotfix-request
+          grep -Fxq 'source_sha=2a74dfa02ab10fdcd060de125466f7978501ccb8' .github/prod-pairing-hotfix-request
+          git diff --exit-code 2a74dfa02ab10fdcd060de125466f7978501ccb8 HEAD -- apps/api/kiosk-pairing.php
+          git diff --name-only HEAD^ HEAD | grep -Fxq '.github/prod-pairing-hotfix-request'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mysqli, mbstring, curl
+          coverage: none
+      - name: Lint hotfix and wait for successful exact TEST release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          php -l apps/api/kiosk-pairing.php
+          for attempt in {1..100}; do
+            result="$(gh api "repos/$REPO/actions/workflows/deploy-test.yml/runs?head_sha=$SHA&per_page=5" --jq '.workflow_runs[0] | [.status,.conclusion] | @tsv')"
+            if [[ "$result" == $'completed\tsuccess' ]]; then exit 0; fi
+            if [[ "$result" == completed* ]]; then echo "::error::Exact TEST deployment did not succeed: $result"; exit 1; fi
+            sleep 15
+          done
+          echo "::error::Exact TEST deployment not verified"
+          exit 1
+      - name: Install SFTP client
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Verify deployed TEST hotfix and authorization boundary
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
+          TEST_BASE_URL: ${{ vars.TEST_BASE_URL || 'https://test.blindleiadarts.ingenting.org' }}
+        run: |
+          set -Eeuo pipefail
+          printf 'get /www/blindleiadarts/test/api/kiosk-pairing.php /tmp/test-pairing.php\nquit\n' >/tmp/test-pairing.sftp
+          sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b /tmp/test-pairing.sftp "$SFTP_USERNAME@$SFTP_HOST"
+          cmp apps/api/kiosk-pairing.php /tmp/test-pairing.php
+          for action in admin-info claim; do
+            status="$(curl -sS --max-time 30 -o /tmp/test-pairing-response.json -w '%{http_code}' "${TEST_BASE_URL%/}/api/kiosk-pairing.php?action=$action&club_id=1&code=ABCDEF")"
+            test "$status" = 401
+            php -r '$x=json_decode(file_get_contents("/tmp/test-pairing-response.json"),true); exit(($x["error"]["code"]??null)==="missing_bearer_token"?0:1);'
+          done
+      - name: Read-only PROD preflight and fresh verified database snapshot
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_TABLE_PREFIX: bd_prod_
+          HARDWARE_TABLE_PREFIX: bd_prod_
+          ALLOW_PROD_SNAPSHOT_BACKUP: yes
+        run: |
+          set -Eeuo pipefail
+          set +e
+          php infra/sql/prod_preflight.php | tee /tmp/pairing-preflight.txt
+          status=${PIPESTATUS[0]}
+          set -e
+          if [[ "$status" -ne 0 && "$status" -ne 2 ]]; then exit "$status"; fi
+          backup_prefix="bd_backup_$(date -u +%Y%m%d_%H%M%S)_"
+          BACKUP_TABLE_PREFIX="$backup_prefix" php infra/sql/prod_snapshot_backup.php | tee /tmp/pairing-backup.txt
+          grep -Fq 'PROD_SNAPSHOT_BACKUP_OK=yes' /tmp/pairing-backup.txt
+      - name: Save current production endpoint for rollback
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p /tmp/pairing-rollback
+          printf 'get /www/blindleiadarts/prod/api/kiosk-pairing.php /tmp/pairing-rollback/kiosk-pairing.php\nquit\n' >/tmp/pairing-backup.sftp
+          sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b /tmp/pairing-backup.sftp "$SFTP_USERNAME@$SFTP_HOST"
+          test -s /tmp/pairing-rollback/kiosk-pairing.php
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prod-pairing-endpoint-before-${{ github.sha }}
+          path: /tmp/pairing-rollback/kiosk-pairing.php
+          if-no-files-found: error
+          retention-days: 30
+      - name: Deploy only pairing endpoint, verify, and roll back on failure
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
+          PROD_BASE_URL: https://blindleiadarts.ingenting.org
+        run: |
+          set -Eeuo pipefail
+          sftp_run() { sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b "$1" "$SFTP_USERNAME@$SFTP_HOST"; }
+          rollback() {
+            trap - ERR
+            echo "::error::Pairing verification failed; restoring previous endpoint"
+            printf 'put /tmp/pairing-rollback/kiosk-pairing.php /www/blindleiadarts/prod/api/kiosk-pairing.php\nquit\n' >/tmp/pairing-restore.sftp
+            sftp_run /tmp/pairing-restore.sftp
+            exit 1
+          }
+          trap rollback ERR
+          printf 'put apps/api/kiosk-pairing.php /www/blindleiadarts/prod/api/kiosk-pairing.php\nget /www/blindleiadarts/prod/api/kiosk-pairing.php /tmp/prod-pairing.php\nquit\n' >/tmp/pairing-deploy.sftp
+          sftp_run /tmp/pairing-deploy.sftp
+          cmp apps/api/kiosk-pairing.php /tmp/prod-pairing.php
+          for action in admin-info claim; do
+            matched=no
+            for attempt in {1..10}; do
+              status="$(curl -sS --max-time 30 -o /tmp/prod-pairing-response.json -w '%{http_code}' "${PROD_BASE_URL%/}/api/kiosk-pairing.php?action=$action&club_id=1&code=ABCDEF&cb=$RANDOM" || true)"
+              if [[ "$status" == 401 ]] && php -r '$x=json_decode(file_get_contents("/tmp/prod-pairing-response.json"),true); exit(($x["error"]["code"]??null)==="missing_bearer_token"?0:1);'; then matched=yes; break; fi
+              sleep 5
+            done
+            test "$matched" = yes
+          done
+          trap - ERR
+          echo "PROD_PAIRING_HOTFIX_OK=yes"
