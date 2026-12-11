@@ -257,7 +257,7 @@ final class TournamentOperationsApplication
             }
 
             if ($method === 'POST' && $action === 'next-match') {
-                $assignment = $engine->assignNextToKiosk($kioskId);
+                $assignment = $engine->assignNextToKiosk($kioskId, ($request->jsonBody()['advance_now'] ?? false) === true);
                 $after = $kiosks->findKioskStateByCode($code, $pairingToken);
                 $club = is_array($kiosk['club'] ?? null) ? $kiosk['club'] : [];
                 $clubId = (int) ($club['id'] ?? 0);

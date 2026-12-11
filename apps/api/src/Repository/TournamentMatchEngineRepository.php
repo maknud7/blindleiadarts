@@ -213,7 +213,7 @@ final class TournamentMatchEngineRepository
     }
 
     /** @return array<string,mixed> */
-    public function assignNextToKiosk(int $kioskId): array
+    public function assignNextToKiosk(int $kioskId, bool $advanceNow = false): array
     {
         $retryWithoutReservation = false;
         $this->connection->begin_transaction();
@@ -231,7 +231,13 @@ final class TournamentMatchEngineRepository
             $reservation = $this->reservationForKiosk($kioskId, true);
             if ($reservation !== null) {
                 $remaining = max(0, (int) ($reservation['remaining_seconds'] ?? 0));
-                if ($remaining > 0) {
+                $canAdvance = false;
+                if ($remaining > 0 && $advanceNow) {
+                    $stmt = $this->connection->prepare(sprintf('SELECT id FROM `%1$smatches` WHERE kiosk_id=? AND status="completed" AND finished_at>=DATE_SUB(NOW(),INTERVAL 2 MINUTE) ORDER BY finished_at DESC,id DESC LIMIT 1 FOR UPDATE', $this->tablePrefix));
+                    $stmt->bind_param('i', $kioskId); $stmt->execute();
+                    $canAdvance = $stmt->get_result()->num_rows > 0; $stmt->close();
+                }
+                if ($remaining > 0 && !$canAdvance) {
                     $this->connection->commit();
                     return [
                         'assigned' => false,
@@ -284,7 +290,7 @@ final class TournamentMatchEngineRepository
             throw $error;
         }
 
-        return $this->assignNextToKiosk($kioskId);
+        return $this->assignNextToKiosk($kioskId, $advanceNow);
     }
 
     public function releaseReservationForKiosk(int $kioskId): void
