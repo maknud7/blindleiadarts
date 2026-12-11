@@ -1,0 +1,34 @@
+name: Inspect PROD tournament 27 queue read only
+on:
+  push:
+    branches: [diagnostics/prod-elo-status-20261211]
+    paths: [.github/workflows/diagnostic-prod-queue-27.yml]
+permissions:
+  contents: read
+jobs:
+  read-queue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read production tournament queue
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT || '3306' }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: |
+          php <<'PHP'
+          <?php
+          mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+          $db=new mysqli(getenv('DB_HOST'),getenv('DB_USERNAME'),getenv('DB_PASSWORD'),getenv('DB_NAME'),(int)getenv('DB_PORT'));
+          $db->query('START TRANSACTION READ ONLY');
+          foreach ([
+            'tournament'=>"SELECT id,name,status,auto_assign_enabled,elo_enabled FROM bd_prod_tournaments WHERE id=27",
+            'boards'=>"SELECT k.id,k.board_number,k.is_active,k.last_seen_at,tk.tournament_id FROM bd_prod_kiosks k JOIN bd_prod_tournament_kiosks tk ON tk.kiosk_id=k.id WHERE tk.tournament_id=27",
+            'matches'=>"SELECT id,kiosk_id,status,round_label,bracket_label,player_a_id,player_b_id,starts_at,finished_at FROM bd_prod_matches WHERE tournament_id=27 ORDER BY id",
+            'reservations'=>"SELECT kiosk_id,match_id,reserved_at,activates_at,TIMESTAMPDIFF(SECOND,NOW(),activates_at) remaining FROM bd_prod_tournament_board_reservations WHERE tournament_id=27",
+            'now'=>"SELECT NOW() AS db_time"
+          ] as $key=>$sql) {echo $key.'='.json_encode($db->query($sql)->fetch_all(MYSQLI_ASSOC)).PHP_EOL;}
+          $db->rollback();
+          PHP
