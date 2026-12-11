@@ -1,3 +1,4 @@
-release_sha=a5d406863eb49ba9213e97159687dfd25110822f
-scope=kiosk-static-only
-reason=Quiet queue status and immediate local match completion with independent statistics loading
+release_sha=3185a8d2190b30856325864f29d52538d480b384
+scope=kiosk-start-flow
+backend_sha=62f824b593cf14ba0f85540b1d7b68601151dcd7
+reason=Choose starter, skip countdown and quiet checkout
