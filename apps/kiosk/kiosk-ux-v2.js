@@ -262,7 +262,7 @@
     overlay.querySelector("#legWinPlayer").textContent = winnerName;
     overlay.querySelector("#legWinScore").textContent = `${Number(aLegs || 0)} – ${Number(bLegs || 0)}`;
     overlay.querySelector("#legWinNext").textContent = matchCompleted
-      ? (state.visitFinalPending ? "Kampen er ferdig · bekrefter resultatet." : "Kampen er ferdig.")
+      ? ("Kampen er ferdig.")
       : starter
         ? `Neste leg: ${starter.display_name} starter.`
         : "Neste leg er klart.";

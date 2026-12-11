@@ -168,3 +168,5 @@
 
 /* Small, non-blocking local queue status. Critical state is still accessible. */
 .queue-status-indicator{display:inline-grid;place-items:center;min-width:24px;height:24px;border:1px solid #c68a18;border-radius:50%;background:transparent;color:#a66b00;font-size:15px;font-weight:800;line-height:1;padding:0;cursor:pointer}.queue-status-indicator.critical{color:#b42318;border-color:#b42318}.queue-status-indicator.hidden{display:none}
+
+.starting-player-picker{display:grid;gap:8px;margin:12px 0;text-align:center;font-weight:700}.starting-player-picker>div{display:grid;grid-template-columns:1fr 1fr;gap:10px}.starting-player-picker button{padding:12px;border:1px solid #a1a9b8;border-radius:10px;background:transparent;color:inherit;font-size:inherit}.starting-player-picker button[aria-pressed=true]{border:2px solid #2273bd;background:#dbeafe;color:#12365f}

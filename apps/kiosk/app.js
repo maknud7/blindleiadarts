@@ -28,6 +28,8 @@ const state = {
   stateReadInFlight: null,
   toastHandle: null,
   renderedView: "",
+  selectedStarter: null,
+  starterMatchId: null,
 };
 
 const el = {
@@ -219,7 +221,9 @@ function renderIdle() {
 }
 function renderAssigned() {
   const kiosk = currentKiosk(), match = currentMatch(); showState("assigned", el.assignedState); applyBranding(); setConnection(`Board ${kiosk.board_number} · kamp klar`, "good");
-  el.assignedBoard.textContent = `Board ${kiosk.board_number}`; el.assignedRound.textContent = roundLabel(match); el.assignedBestOf.textContent = `Best of ${match.best_of_legs}`; el.assignedPlayerA.textContent = match.player_a.display_name; el.assignedPlayerB.textContent = match.player_b.display_name; el.startMatchButton.disabled = state.mutating; renderSettings();
+  el.assignedBoard.textContent = `Board ${kiosk.board_number}`; el.assignedRound.textContent = roundLabel(match); el.assignedBestOf.textContent = `Best of ${match.best_of_legs}`; el.assignedPlayerA.textContent = match.player_a.display_name; el.assignedPlayerB.textContent = match.player_b.display_name; if (String(state.starterMatchId) !== String(match.id)) { state.starterMatchId = match.id; state.selectedStarter = String(match.player_a.id); }
+  document.querySelectorAll("[data-starting-player]").forEach(button => { const player = button.dataset.startingPlayer === "a" ? match.player_a : match.player_b; button.textContent = player.display_name; button.setAttribute("aria-pressed", String(String(player.id) === state.selectedStarter)); button.disabled = state.mutating; });
+  el.startMatchButton.disabled = state.mutating; renderSettings();
 }
 function renderVisits() {
   const visits = currentMatch()?.recent_visits || [];
@@ -346,7 +350,18 @@ async function loadState() {
   state.stateReadInFlight = read;
   try { return await read; } finally { if (state.stateReadInFlight === read) state.stateReadInFlight = null; }
 }
-async function startMatch() { if (hasPendingVisits() || state.mutating) return; state.visitEpoch++; state.mutating = true; el.startMatchButton.disabled = true; try { state.snapshot = await api(`/kiosks/${encodeURIComponent(state.kioskCode)}/start-match`, { method: "POST" }); resetInput(); render(); } finally { state.mutating = false; } }
+async function startMatch() {
+  if (hasPendingVisits() || state.mutating) return;
+  const match = currentMatch();
+  if (!match || match.status !== "assigned") return;
+  const starter = state.selectedStarter || String(match.player_a.id);
+  state.visitEpoch++; state.mutating = true; el.startMatchButton.disabled = true;
+  try {
+    state.snapshot = await api(`/kiosks/${encodeURIComponent(state.kioskCode)}/start-match`, { method: "POST", body: { starting_player_id: starter, expected_match_id: String(match.id) } });
+    resetInput();
+    if (String(state.snapshot?.match?.current_leg?.starting_player_id ?? state.snapshot?.match?.current_player_id) !== starter) showToast("Startspiller avviker fra valget. Kontroller før første kast.");
+  } finally { state.mutating = false; render(); }
+}
 async function undo() { if (hasPendingVisits() || state.mutating) { showToast("Vent til kastene er bekreftet før du angrer."); return; } state.visitEpoch++; state.mutating = true; try { state.snapshot = await api(`/kiosks/${encodeURIComponent(state.kioskCode)}/undo`, { method: "POST" }); resetInput(); render(); } finally { state.mutating = false; } }
 
 function requestCheckoutDarts() {
@@ -732,6 +747,7 @@ function bindEvents() {
   window.addEventListener("online", () => { if (state.visitQueueError) scheduleVisitRetry(true); });
   window.addEventListener("beforeunload", event => { if (state.visitStorageFailed) { event.preventDefault(); event.returnValue = ""; } });
   el.newPairingButton.addEventListener("click", () => ensurePairingRequest({ forceNew: true }).then(() => startPolling()).catch((error) => showToast(error.message)));
+  document.querySelectorAll("[data-starting-player]").forEach(button => button.addEventListener("click", () => { const match = currentMatch(); if (!match || state.mutating) return; state.selectedStarter = String((button.dataset.startingPlayer === "a" ? match.player_a : match.player_b).id); renderAssigned(); }));
   el.startMatchButton.addEventListener("click", () => startMatch().catch((error) => showToast(error.message)));
   el.undoButton.addEventListener("click", () => undo().catch((error) => showToast(error.message)));
   el.sumModeButton.addEventListener("click", () => { state.inputMode = "sum"; localStorage.setItem("bd:kioskInputMode", state.inputMode); renderInput(); });

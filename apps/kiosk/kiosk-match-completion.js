@@ -53,7 +53,7 @@
       const message = event.currentTarget.title;
       if (message) overlay.querySelector("#kioskMatchCountdown").textContent = message;
     });
-    overlay.querySelector("#kioskMatchCompletionSkip")?.addEventListener("click", () => finishTransition());
+    overlay.querySelector("#kioskMatchCompletionSkip")?.addEventListener("click", () => { if (finalPending()) return; void finishTransition(); if (typeof window.advanceKioskMatchNow === "function") void window.advanceKioskMatchNow(); });
     return overlay;
   }
 
@@ -94,7 +94,7 @@
     const overlay = ensureOverlay();
     overlay.classList.remove("hidden");
     document.body.classList.add("kiosk-match-transition-active");
-    overlay.querySelector("#kioskMatchCompletionKicker").textContent = "Resultat · lagres i bakgrunnen";
+    overlay.querySelector("#kioskMatchCompletionKicker").textContent = "Kamp ferdig";
     overlay.querySelector("#kioskMatchWinner").textContent = localWinner(previous) + " vinner";
     overlay.querySelector("#kioskMatchFinalScore").innerHTML = `<strong>${previous.playerALegs}</strong><span>–</span><strong>${previous.playerBLegs}</strong>`;
     overlay.querySelector("#kioskMatchCompletionMeta").textContent = previous.round;
@@ -204,7 +204,7 @@
         showOptimisticCompletion(next);
         const overlay = ensureOverlay();
         const problem = state.visitQueueConflict || state.visitStorageFailed;
-        overlay.querySelector("#kioskMatchCompletionKicker").textContent = problem ? "Resultat · ! krever kontroll" : "Resultat · lagres i bakgrunnen";
+        overlay.querySelector("#kioskMatchCompletionKicker").textContent = "Kamp ferdig";
       } else if (completedTransition) {
         showCompletion(before, next).catch((error) => console.error("Klarte ikke vise kamp ferdig", error));
       } else if (pendingId && next?.id === pendingId && next.status === "in_progress") {

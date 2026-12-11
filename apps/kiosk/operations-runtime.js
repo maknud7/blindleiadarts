@@ -23,6 +23,7 @@
       <p class="post-match-hint">Resultatet kan korrigeres mens nedtellingen pågår.</p>
     </div>
     <div class="post-match-actions">
+      <button id="opsAdvance" type="button" class="ghost-button hidden">Vis neste kamp nå</button>
       <button id="opsUndo" type="button" class="ghost-button hidden">Angre siste</button>
     </div>
     <p id="opsStatus" class="muted post-match-status"></p>`;
@@ -36,6 +37,7 @@
   const upcomingRound = document.getElementById("opsUpcomingRound");
   const countdown = document.getElementById("opsCountdown");
   const undo = document.getElementById("opsUndo");
+  const advance = document.getElementById("opsAdvance");
   const status = document.getElementById("opsStatus");
   let mutating = false;
   let lastMatchId = 0;
@@ -65,6 +67,7 @@
   function showIdleQueueStatus(text = IDLE_QUEUE_STATUS) {
     result.classList.add("hidden");
     undo.classList.add("hidden");
+    advance.classList.add("hidden");
     upcoming.classList.add("hidden");
     status.textContent = text;
   }
@@ -79,22 +82,22 @@
     upcomingRound.textContent = reservation.round_label || reservation.bracket_label || "Kamp";
   }
 
-  async function promoteNext({ quiet = false } = {}) {
-    if (mutating) return;
+  async function promoteNext({ quiet = false, advanceNow = false } = {}) {
+    if (mutating || (typeof hasPendingVisits === "function" && hasPendingVisits())) return false;
     const now = Date.now();
     if (quiet && now - lastAutoAttempt < 1800) return;
     lastAutoAttempt = now;
     const code = kioskCode();
     if (!code) return;
     mutating = true;
-    undo.disabled = true;
+    undo.disabled = true; advance.disabled = true;
     if (!quiet) status.textContent = "Gjør neste kamp klar …";
     try {
-      const data = await request(`/kiosks/${encodeURIComponent(code)}/next-match`, { method: "POST" });
+      const data = await request(`/kiosks/${encodeURIComponent(code)}/next-match`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ advance_now: advanceNow }) });
       if (data.assignment?.assigned) {
         status.textContent = "Neste kamp er klar.";
-        window.location.reload();
-        return;
+        if (data.state && typeof state !== "undefined") { state.visitEpoch++; state.snapshot = data.state; render(); } else window.location.reload();
+        return true;
       }
       const reason = data.assignment?.reason;
       if (reason === "reservation_wait") {
@@ -113,9 +116,11 @@
       if (!quiet) status.textContent = error.message;
     } finally {
       mutating = false;
-      undo.disabled = false;
+      undo.disabled = false; advance.disabled = false;
     }
+    return false;
   }
+  window.advanceKioskMatchNow = () => promoteNext({ advanceNow: true });
 
   async function refreshPostMatch() {
     const code = kioskCode();
@@ -143,6 +148,7 @@
 
       result.classList.remove("hidden");
       undo.classList.toggle("hidden", remaining <= 0);
+      advance.classList.toggle("hidden", remaining <= 0);
       winner.textContent = `${match.winner_name || "Resultat"} vant`;
       score.textContent = `${match.player_a_name} ${Number(match.legs_a || 0)}–${Number(match.legs_b || 0)} ${match.player_b_name} · ${match.round_label || match.bracket_label || match.tournament_name}`;
       countdown.textContent = String(remaining);
@@ -182,6 +188,7 @@
     }
   }
 
+  advance.addEventListener("click", () => void promoteNext({ advanceNow: true }));
   undo.addEventListener("click", undoLast);
   window.setInterval(() => refreshPostMatch().catch(() => undefined), 2000);
   refreshPostMatch().catch(() => undefined);
