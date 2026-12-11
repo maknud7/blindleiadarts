@@ -36,7 +36,7 @@
     overlay.className = "kiosk-match-completion-overlay hidden";
     overlay.innerHTML = `
       <section class="kiosk-match-completion-card" role="dialog" aria-modal="true" aria-labelledby="kioskMatchCompletionTitle">
-        <p id="kioskMatchCompletionKicker" class="kiosk-match-completion-kicker">Resultat registrert</p>
+        <p class="kiosk-match-completion-kicker"><span id="kioskMatchCompletionKicker">Resultat registrert</span> <button id="completionQueueIndicator" class="queue-status-indicator hidden" type="button" aria-label="Lagringsstatus">!</button></p>
         <h2 id="kioskMatchCompletionTitle">KAMP FERDIG</h2>
         <div id="kioskMatchWinner" class="kiosk-match-winner">Henter kampstatistikk …</div>
         <div id="kioskMatchFinalScore" class="kiosk-match-final-score"><strong>–</strong><span>–</span><strong>–</strong></div>
@@ -49,6 +49,10 @@
         <button id="kioskMatchCompletionSkip" class="kiosk-match-completion-skip" type="button">Vis neste kamp nå</button>
       </section>`;
     document.body.appendChild(overlay);
+    overlay.querySelector("#completionQueueIndicator")?.addEventListener("click", event => {
+      const message = event.currentTarget.title;
+      if (message) overlay.querySelector("#kioskMatchCountdown").textContent = message;
+    });
     overlay.querySelector("#kioskMatchCompletionSkip")?.addEventListener("click", () => finishTransition());
     return overlay;
   }
@@ -98,6 +102,7 @@
     overlay.querySelector("#kioskMatchNextTitle").textContent = "Neste kamp klargjøres";
     overlay.querySelector("#kioskMatchCountdown").textContent = "";
     overlay.querySelector("#kioskMatchCompletionSkip").disabled = true;
+    if (typeof renderVisitQueueStatus === "function") renderVisitQueueStatus();
   }
   window.showOptimisticMatchCompletion = showOptimisticCompletion;
   async function showCompletion(previous, nextMatch) {
@@ -212,4 +217,5 @@
   }
 
   ensureOverlay();
+  if (finalPending() && lastMatch) showOptimisticCompletion(lastMatch);
 })();

@@ -489,6 +489,13 @@ function renderVisitQueueStatus() {
   node.setAttribute("aria-label", text || "Lagringsstatus");
   node.classList.toggle("hidden", !text);
   node.classList.toggle("critical", Boolean(problem));
+  const overlayBadge = document.getElementById("completionQueueIndicator");
+  if (overlayBadge) {
+    overlayBadge.classList.toggle("hidden", !text);
+    overlayBadge.classList.toggle("critical", Boolean(problem));
+    overlayBadge.title = text;
+    overlayBadge.setAttribute("aria-label", text || "Lagringsstatus");
+  }
   const details = document.getElementById("queueStatusDetails");
   if (details) details.textContent = text;
   const blocked = state.visitFinalPending || state.visitQueueConflict || state.visitStorageFailed;
