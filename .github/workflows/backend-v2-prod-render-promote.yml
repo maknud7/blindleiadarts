@@ -54,6 +54,8 @@ jobs:
             apps/backend-v2/test/account-read-side-effects.test.mjs \
             apps/backend-v2/test/player-live-read-only.test.mjs \
             apps/backend-v2/test/system-status.test.mjs \
+            apps/backend-v2/test/canonical-scoring-repository.test.mjs \
+            apps/backend-v2/test/tournament-operations-repository.test.mjs \
             apps/backend-v2/test/canonical-elo-ledger.test.mjs
 
   promote:

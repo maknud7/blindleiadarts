@@ -5,6 +5,8 @@ export type ScoringSource = "manual" | "scolia" | "import" | "api";
 export interface StartMatchCommand {
   kiosk_id: DbId;
   source: ScoringSource;
+  starting_player_id?: DbId;
+  expected_match_id?: DbId;
 }
 
 export interface RecordVisitCommand {

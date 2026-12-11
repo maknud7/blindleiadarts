@@ -456,8 +456,9 @@ async function dispatch(request: IncomingMessage, response: ServerResponse): Pro
   }
 
   if (method === "POST" && url.pathname === "/internal/v1/scoring/start-match") {
-    const { kioskId, source } = await scoringCommandContext(request);
-    const result = await scoring.startMatch({ kiosk_id: kioskId, source });
+    const { kioskId, source, body } = await scoringCommandContext(request);
+    const starter = body.starting_player_id == null ? {} : { starting_player_id: asDbId(requiredString(body, "starting_player_id")), expected_match_id: asDbId(requiredString(body, "expected_match_id")) };
+    const result = await scoring.startMatch({ kiosk_id: kioskId, source, ...starter });
     sendJson(response, 200, { ok: true, result });
     return;
   }
@@ -495,13 +496,14 @@ async function dispatch(request: IncomingMessage, response: ServerResponse): Pro
   });
 }
 
-async function scoringCommandContext(request: IncomingMessage): Promise<{ kioskId: DbId; source: ScoringSource }> {
+async function scoringCommandContext(request: IncomingMessage): Promise<{ kioskId: DbId; source: ScoringSource; body: Record<string, unknown> }> {
   assertInternalToken(config, header(request, "x-bd-backend-v2-token"));
   assertMutationAllowed(config);
   const body = await readJsonObject(request);
   return {
     kioskId: asDbId(requiredString(body, "kiosk_id")),
     source: scoringSource(body.source),
+    body,
   };
 }
 
