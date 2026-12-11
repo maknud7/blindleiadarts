@@ -469,6 +469,21 @@ async function retryPendingVisit() {
     // Never retry a scoring write against an unrelated/new match. For a final
     // checkout with no active match, require manual reconciliation rather than
     // risk applying an old request to a newly assigned match.
+    if (item.expected.final && (!current?.match || String(current.match.id) !== String(item.before.snapshot.match.id))) {
+      const result = await api(`/kiosks/${encodeURIComponent(item.code)}/post-match`);
+      const completed = result?.last_completed_match;
+      const expected = item.expected.snapshot.match;
+      if (completed && String(completed.id) === String(expected.id)
+        && Number(completed.legs_a) === Number(expected.player_a.legs_won)
+        && Number(completed.legs_b) === Number(expected.player_b.legs_won)) {
+        state.visitQueue.shift();
+        state.visitFinalPending = false;
+        state.visitQueueError = "";
+        state.snapshot = current;
+        render();
+        return;
+      }
+    }
     if (!current?.match || String(current.match.id) !== String(item.before.snapshot.match.id)
       || (!visitSnapshotMatches(current, item.before) && !visitSnapshotMatches(current, item.expected))) {
       state.visitQueueConflict = true;
