@@ -15,6 +15,7 @@
   }
 
   async function hardRefresh() {
+    if (typeof hasPendingVisits === "function" && hasPendingVisits()) { showToast("Bekreft ventende kast før terminalen lastes på nytt."); return; }
     if (button.dataset.refreshing === "1") return;
     button.dataset.refreshing = "1";
     button.disabled = true;

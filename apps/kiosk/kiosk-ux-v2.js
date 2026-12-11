@@ -316,7 +316,7 @@
   }
 
   function openVisitEditor(index) {
-    if (!isManual() || state.mutating) return;
+    if (!isManual() || state.mutating || hasPendingVisits()) return;
     const visits = (currentMatch()?.recent_visits || []).slice(0, 4);
     const visit = visits[index];
     if (!visit) return;
@@ -332,7 +332,7 @@
   }
 
   async function saveEditedVisit() {
-    if (editBusy || !editSelection) return;
+    if (editBusy || !editSelection || hasPendingVisits()) return;
     const score = Number(editValue || 0);
     const error = document.getElementById("visitEditError");
     if (!POSSIBLE.has(score)) {

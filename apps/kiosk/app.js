@@ -16,6 +16,13 @@ const state = {
   darts: [],
   multiplier: "S",
   mutating: false,
+  visitQueue: [],
+  visitQueueRunning: false,
+  visitQueueError: "",
+  visitQueueConflict: false,
+  visitFinalPending: false,
+  visitEpoch: 0,
+  stateReadInFlight: null,
   toastHandle: null,
   renderedView: "",
 };
@@ -108,7 +115,7 @@ function clearTestBoardSelection() {
 
 function currentKiosk() { return state.snapshot?.kiosk || null; }
 function currentMatch() { return state.snapshot?.match || null; }
-function currentPlayer() { const m = currentMatch(); if (!m) return null; return m.current_player_id === m.player_a.id ? m.player_a : m.player_b; }
+function currentPlayer() { const m = currentMatch(); if (!m) return null; return String(m.current_player_id) === String(m.player_a.id) ? m.player_a : m.player_b; }
 function currentRemaining() { return Number(currentPlayer()?.remaining || 0); }
 function isManual() { return (currentKiosk()?.scoring_mode || "manual") === "manual"; }
 function roundLabel(match) { return match?.round_label || match?.bracket_label || "Kamp"; }
@@ -214,9 +221,9 @@ function renderVisits() {
 function renderMatch() {
   const kiosk = currentKiosk(), match = currentMatch(), player = currentPlayer(); showState("match", el.matchState); applyBranding(); setConnection(`Board ${kiosk.board_number} · live`, "good");
   el.playerAName.textContent = match.player_a.display_name; el.playerBName.textContent = match.player_b.display_name; el.playerARemaining.textContent = match.player_a.remaining; el.playerBRemaining.textContent = match.player_b.remaining; el.playerALegs.textContent = `${match.player_a.legs_won} legs`; el.playerBLegs.textContent = `${match.player_b.legs_won} legs`;
-  const aTurn = match.current_player_id === match.player_a.id; el.playerABox.classList.toggle("active", aTurn); el.playerBBox.classList.toggle("active", !aTurn); el.playerATurn.classList.toggle("hidden", !aTurn); el.playerBTurn.classList.toggle("hidden", aTurn);
-  el.matchBoard.textContent = `Board ${kiosk.board_number}`; el.currentLeg.textContent = `Leg ${match.current_leg?.leg_number || 1}`; el.matchRound.textContent = roundLabel(match); el.throwingPlayer.textContent = player?.display_name || "—"; el.undoButton.disabled = state.mutating;
-  el.manualScoring.classList.toggle("hidden", !isManual()); el.scoliaScoring.classList.toggle("hidden", isManual()); renderInput(); renderVisits(); renderSettings();
+  const aTurn = String(match.current_player_id) === String(match.player_a.id); el.playerABox.classList.toggle("active", aTurn); el.playerBBox.classList.toggle("active", !aTurn); el.playerATurn.classList.toggle("hidden", !aTurn); el.playerBTurn.classList.toggle("hidden", aTurn);
+  el.matchBoard.textContent = `Board ${kiosk.board_number}`; el.currentLeg.textContent = `Leg ${match.current_leg?.leg_number || 1}`; el.matchRound.textContent = roundLabel(match); el.throwingPlayer.textContent = player?.display_name || "—"; el.undoButton.disabled = state.mutating || hasPendingVisits();
+  el.manualScoring.classList.toggle("hidden", !isManual()); el.scoliaScoring.classList.toggle("hidden", isManual()); renderInput(); renderVisits(); renderSettings(); renderVisitQueueStatus();
 }
 function render() {
   if (!state.kioskCode || !state.snapshot) {
@@ -303,9 +310,14 @@ async function checkPairing() {
   }
 }
 async function loadState() {
-  if (!state.kioskCode) return;
-  try { state.snapshot = await api(`/kiosks/${encodeURIComponent(state.kioskCode)}/state`); render(); }
+  if (!state.kioskCode || hasPendingVisits()) return;
+  if (state.stateReadInFlight) return state.stateReadInFlight;
+  const code = state.kioskCode, epoch = state.visitEpoch;
+  const isCurrent = () => code === state.kioskCode && epoch === state.visitEpoch && !hasPendingVisits();
+  const read = (async () => {
+  try { const data = await api(`/kiosks/${encodeURIComponent(code)}/state`); if (isCurrent()) { state.snapshot = data; render(); } }
   catch (error) {
+    if (!isCurrent()) return;
     const status = Number(error.status);
     if (isKioskTestMode() && [401, 403, 404, 409].includes(status)) {
       clearTestBoardSelection();
@@ -323,9 +335,12 @@ async function loadState() {
     }
     throw error;
   }
+  })();
+  state.stateReadInFlight = read;
+  try { return await read; } finally { if (state.stateReadInFlight === read) state.stateReadInFlight = null; }
 }
-async function startMatch() { state.mutating = true; el.startMatchButton.disabled = true; try { state.snapshot = await api(`/kiosks/${encodeURIComponent(state.kioskCode)}/start-match`, { method: "POST" }); resetInput(); render(); } finally { state.mutating = false; } }
-async function undo() { state.mutating = true; try { state.snapshot = await api(`/kiosks/${encodeURIComponent(state.kioskCode)}/undo`, { method: "POST" }); resetInput(); render(); } finally { state.mutating = false; } }
+async function startMatch() { if (hasPendingVisits() || state.mutating) return; state.visitEpoch++; state.mutating = true; el.startMatchButton.disabled = true; try { state.snapshot = await api(`/kiosks/${encodeURIComponent(state.kioskCode)}/start-match`, { method: "POST" }); resetInput(); render(); } finally { state.mutating = false; } }
+async function undo() { if (hasPendingVisits() || state.mutating) { showToast("Vent til kastene er bekreftet før du angrer."); return; } state.visitEpoch++; state.mutating = true; try { state.snapshot = await api(`/kiosks/${encodeURIComponent(state.kioskCode)}/undo`, { method: "POST" }); resetInput(); render(); } finally { state.mutating = false; } }
 
 function requestCheckoutDarts() {
   return new Promise((resolve) => {
@@ -334,38 +349,174 @@ function requestCheckoutDarts() {
     el.checkoutDialog.addEventListener("click", handler);
   });
 }
+// Manual scoring is optimistic locally. Writes are serialized and use stable
+// request IDs; a failed or ambiguous write freezes the queue instead of losing
+// a throw or applying the next one to the wrong player.
+function hasPendingVisits() {
+  return state.visitQueue.length > 0 || state.visitQueueRunning || Boolean(state.visitQueueError);
+}
+function visitInputBlocked() {
+  return state.mutating || state.visitFinalPending || Boolean(state.visitQueueError);
+}
+function minimumCheckoutDarts(score) {
+  const doubles = [50, ...Array.from({ length: 20 }, (_, i) => (i + 1) * 2)];
+  const singles = new Set([0, 25, 50]);
+  for (let i = 1; i <= 20; i++) { singles.add(i); singles.add(i * 2); singles.add(i * 3); }
+  if (doubles.includes(score)) return 1;
+  if (doubles.some(d => singles.has(score - d))) return 2;
+  if (doubles.some(d => [...singles].some(x => singles.has(score - d - x)))) return 3;
+  return 4;
+}
+function optimisticVisitSnapshot(snapshot, body) {
+  const match = snapshot?.match;
+  if (!match || match.status !== "in_progress") return null;
+  const a = { ...match.player_a }, b = { ...match.player_b };
+  const active = String(match.current_player_id) === String(a.id) ? a : b;
+  const other = active === a ? b : a;
+  const before = Number(active.remaining);
+  let after = before, recorded = 0, bust = false, checkout = false;
+  if (body.input_mode === "sum") {
+    recorded = Number(body.score);
+    after = before - recorded;
+    checkout = after === 0 && isCheckoutNumber(before);
+    if (checkout && body.darts_used < minimumCheckoutDarts(before)) return null;
+    bust = after < 0 || after === 1 || (after === 0 && !checkout);
+  } else {
+    for (const dart of body.darts) {
+      const value = dartScore(dart);
+      recorded += value;
+      after -= value;
+      if (after === 0 && dart.multiplier === "D") { checkout = true; break; }
+      if (after < 0 || after === 1 || after === 0) { bust = true; break; }
+    }
+  }
+  if (bust) { after = before; recorded = 0; }
+  active.remaining = after;
+  const leg = match.current_leg || {};
+  const legNumber = Number(leg.leg_number || 1);
+  let nextLeg = leg, nextPlayer = other.id, final = false;
+  if (checkout) {
+    active.legs_won = Number(active.legs_won || 0) + 1;
+    final = active.legs_won >= Number(match.legs_to_win || Math.floor(Number(match.best_of_legs || 1) / 2) + 1);
+    if (final) nextPlayer = active.id;
+    else {
+      const starter = String(leg.starting_player_id ?? (legNumber % 2 ? a.id : b.id)) === String(a.id) ? b.id : a.id;
+      nextLeg = { id: null, leg_number: legNumber + 1, starting_player_id: starter, status: "in_progress" };
+      a.remaining = 501; b.remaining = 501; nextPlayer = starter;
+    }
+  }
+  const recent = match.recent_visits || [];
+  const visitNumber = recent.filter(v => String(v.player_id) === String(active.id) && (leg.id == null || String(v.leg_id) === String(leg.id))).reduce((max, v) => Math.max(max, Number(v.visit_number || 0)), 0) + 1;
+  const visit = { id: null, leg_id: leg.id, player_id: active.id, player_name: active.display_name, visit_number: visitNumber, score: recorded, darts_used: body.darts_used, input_mode: body.input_mode, is_bust: bust ? 1 : 0, remaining_after: after };
+  return { final, snapshot: { ...snapshot, match: { ...match, player_a: a, player_b: b, current_leg: nextLeg, current_player_id: nextPlayer, recent_visits: [visit, ...recent].slice(0, 8) } } };
+}
+function visitSnapshotMatches(actual, expected) {
+  const a = actual?.match, b = expected.snapshot.match;
+  if (expected.final) return !a || String(a.id) !== String(b.id) || a.status === "completed";
+  return Boolean(a && String(a.id) === String(b.id) && String(a.current_player_id) === String(b.current_player_id)
+    && Number(a.current_leg?.leg_number || 1) === Number(b.current_leg?.leg_number || 1)
+    && ["player_a", "player_b"].every(key => Number(a[key]?.remaining) === Number(b[key]?.remaining) && Number(a[key]?.legs_won) === Number(b[key]?.legs_won)));
+}
+function renderVisitQueueStatus() {
+  let node = document.getElementById("visitQueueStatus");
+  if (!node) {
+    node = document.createElement("div");
+    node.id = "visitQueueStatus";
+    node.setAttribute("role", "status");
+    node.className = "hidden";
+    el.manualScoring.prepend(node);
+  }
+  node.replaceChildren();
+  node.classList.toggle("hidden", !state.visitQueueError && !state.visitFinalPending);
+  if (state.visitQueueError || state.visitFinalPending) {
+    const copy = document.createElement("p");
+    copy.textContent = state.visitQueueError || "Kamp ferdig · bekrefter resultatet …";
+    node.append(copy);
+    if (state.visitQueueError && !state.visitQueueConflict) {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.textContent = "Prøv å bekrefte kastet igjen";
+      retry.disabled = state.visitQueueRunning;
+      retry.onclick = () => { state.visitQueueError = ""; renderVisitQueueStatus(); void drainVisitQueue(); };
+      node.append(retry);
+    }
+  }
+  const blocked = visitInputBlocked();
+  document.querySelectorAll('[data-key], [data-number], [data-special], [data-multiplier]').forEach(button => { button.disabled = blocked; });
+  el.dartSubmitButton.disabled = blocked;
+  el.undoButton.disabled = state.mutating || hasPendingVisits();
+}
+function enqueueOptimisticVisit(body) {
+  if (!isManual() || visitInputBlocked() || !currentMatch()) return;
+  const optimistic = optimisticVisitSnapshot(state.snapshot, body);
+  if (!optimistic) { showToast("Ugyldig checkout for valgt antall piler."); return; }
+  state.visitEpoch++;
+  const requestId = `manual:${Date.now()}:${newDeviceToken()}`.slice(0, 80);
+  state.visitQueue.push({ body: { ...body, request_id: requestId }, expected: optimistic, code: state.kioskCode });
+  state.snapshot = optimistic.snapshot;
+  state.visitFinalPending = optimistic.final;
+  resetInput(); render(); renderVisitQueueStatus();
+  void drainVisitQueue();
+}
+async function drainVisitQueue() {
+  if (state.visitQueueRunning || state.visitQueueError || !state.visitQueue.length) return;
+  state.visitQueueRunning = true;
+  try {
+    while (state.visitQueue.length && !state.visitQueueError) {
+      const item = state.visitQueue[0];
+      if (item.code !== state.kioskCode) {
+        state.visitQueueConflict = true;
+        state.visitQueueError = "Skiva er endret. Ubekreftede kast må avstemmes.";
+        break;
+      }
+      try {
+        const data = await api(`/kiosks/${encodeURIComponent(item.code)}/visit`, { method: "POST", body: item.body });
+        state.visitQueue.shift();
+        if (!visitSnapshotMatches(data, item.expected)) {
+          if (state.visitQueue.length) {
+            state.visitQueueConflict = true;
+            state.visitQueueError = "Serverens kampstatus avviker. Ikke registrer flere kast før køen er avstemt.";
+            break;
+          }
+          showToast("Kampstatus er avstemt mot server.");
+        }
+        // Never replace a newer local score with an older write response.
+        if (!state.visitQueue.length) {
+          state.visitFinalPending = false;
+          state.snapshot = data;
+          render();
+        }
+      } catch (error) {
+        state.visitQueueError = "Kastet er ikke bekreftet. " + (error.message || "Tilkoblingsfeil") + " · Kastene beholdes i køen.";
+        showToast(state.visitQueueError);
+      }
+    }
+  } finally {
+    state.visitQueueRunning = false;
+    renderVisitQueueStatus();
+  }
+}
 async function submitSum() {
-  if (!isManual() || state.mutating) return;
+  if (!isManual() || visitInputBlocked()) return;
   const score = Number(state.sumValue || 0);
   if (!Number.isFinite(score) || score < 0 || !POSSIBLE.has(score)) { showToast("Ugyldig score."); return; }
   const checkout = currentRemaining() - score === 0 && isCheckoutNumber(currentRemaining());
   const dartsUsed = checkout ? await requestCheckoutDarts() : 3;
-  state.mutating = true;
-  try { state.snapshot = await api(`/kiosks/${encodeURIComponent(state.kioskCode)}/visit`, { method: "POST", body: { score, darts_used: dartsUsed, input_mode: "sum" } }); resetInput(); render(); }
-  catch (error) {
-    if (error.code === "match_not_available") await loadState().catch(() => undefined);
-    showToast(error.message);
-  }
-  finally { state.mutating = false; }
+  if (checkout && dartsUsed < minimumCheckoutDarts(score)) { showToast("Ugyldig antall checkout-piler."); return; }
+  enqueueOptimisticVisit({ score, darts_used: dartsUsed, input_mode: "sum" });
 }
 async function submitDarts() {
-  if (!isManual() || state.mutating) return;
+  if (!isManual() || visitInputBlocked()) return;
   const score = totalDarts(), checkout = state.darts.length > 0 && currentRemaining() - score === 0 && isDoubleOut();
   const darts = state.darts.slice();
   while (!checkout && darts.length < 3) darts.push({ multiplier: "S", value: 0 });
-  state.mutating = true;
-  try { state.snapshot = await api(`/kiosks/${encodeURIComponent(state.kioskCode)}/visit`, { method: "POST", body: { input_mode: "per_dart", darts_used: checkout ? state.darts.length : 3, darts } }); resetInput(); render(); }
-  catch (error) {
-    if (error.code === "match_not_available") await loadState().catch(() => undefined);
-    showToast(error.message);
-  }
-  finally { state.mutating = false; }
+  enqueueOptimisticVisit({ input_mode: "per_dart", darts_used: checkout ? state.darts.length : 3, darts });
 }
 
 function startPolling() {
   clearInterval(state.pollHandle);
   state.pollHandle = setInterval(() => {
-    if (state.mutating) return;
+    if (state.mutating || hasPendingVisits()) return;
     if (state.kioskCode) loadState().catch(() => undefined);
     else if (!isKioskTestMode() && state.pairingRequestCode) checkPairing().catch(() => undefined);
   }, 1500);
@@ -398,7 +549,7 @@ async function startLive() {
       socket.send(JSON.stringify({ type: "subscribe", channels }));
     });
     socket.addEventListener("message", (event) => {
-      if (state.mutating) return;
+      if (state.mutating || hasPendingVisits()) return;
       try {
         const message = JSON.parse(event.data);
         if (message?.type === "event" && message?.event === "snapshot" && message?.payload) {
@@ -435,6 +586,7 @@ function renderSettings() {
 function openSettings() { renderSettings(); el.settingsOverlay.classList.remove("hidden"); el.settingsDialog.classList.remove("hidden"); }
 function closeSettings() { el.settingsOverlay.classList.add("hidden"); el.settingsDialog.classList.add("hidden"); }
 async function resetTerminal() {
+  if (hasPendingVisits()) { showToast("Bekreft ventende kast før terminalen nullstilles."); return; }
   if (isKioskTestMode()) {
     if (state.kioskCode) {
       try { await api(`/kiosks/${encodeURIComponent(state.kioskCode)}/unpair`, { method: "POST" }); } catch {}
@@ -460,6 +612,7 @@ async function resetTerminal() {
 
 function renderNumberGrid() { el.numberGrid.innerHTML = Array.from({ length: 20 }, (_, i) => 20 - i).map((value) => `<button type="button" data-number="${value}">${value}</button>`).join(""); }
 function bindEvents() {
+  window.addEventListener("beforeunload", event => { if (hasPendingVisits()) { event.preventDefault(); event.returnValue = ""; } });
   el.newPairingButton.addEventListener("click", () => ensurePairingRequest({ forceNew: true }).then(() => startPolling()).catch((error) => showToast(error.message)));
   el.startMatchButton.addEventListener("click", () => startMatch().catch((error) => showToast(error.message)));
   el.undoButton.addEventListener("click", () => undo().catch((error) => showToast(error.message)));
