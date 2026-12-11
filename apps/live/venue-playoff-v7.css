@@ -561,3 +561,21 @@
     height:164px !important;
   }
 }
+
+/* Decisive tournament scenes take precedence over adaptive wall rotation. */
+#tournamentStage.hidden{display:none!important}
+body.phase-live #liveDashboard[data-tournament-stage]:not([data-tournament-stage="normal"]){display:grid!important;grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr)!important;gap:12px!important;overflow:auto!important}
+body.phase-live #liveDashboard[data-tournament-stage]:not([data-tournament-stage="normal"]) > :not(#tournamentStage):not(#playoffSection){display:none!important}
+body.phase-live #liveDashboard[data-tournament-stage="final"] > #playoffSection,body.phase-live #liveDashboard[data-tournament-stage="winner"] > #playoffSection{display:none!important}
+body.phase-live #liveDashboard[data-tournament-stage="playoff"]{grid-template-rows:auto minmax(0,1fr)!important}
+body.phase-live #liveDashboard[data-tournament-stage="playoff"] > #tournamentStage{grid-area:1/1/2/2!important}
+body.phase-live #liveDashboard[data-tournament-stage="playoff"] > #playoffSection{display:grid!important;grid-area:2/1/3/2!important;min-height:0!important;overflow:auto!important}
+body.phase-live #liveDashboard[data-tournament-stage="playoff"] #playoff{min-height:0;overflow:auto!important;grid-auto-columns:minmax(230px,1fr)!important}
+body.phase-live #liveDashboard[data-tournament-stage="final"] > #tournamentStage,body.phase-live #liveDashboard[data-tournament-stage="winner"] > #tournamentStage{grid-area:1/1/2/2!important;min-height:0!important;align-self:stretch!important}
+.tournament-stage{color:#fff;background:radial-gradient(ellipse at top,#225a87,#091b30 75%);border-radius:20px;padding:clamp(18px,3vw,56px);text-align:center;display:grid;place-items:center;min-width:0;overflow:auto;box-shadow:0 8px 28px #081b3028}
+.tournament-stage h2{color:#fff!important;font-size:clamp(30px,5vw,90px)!important;line-height:1.03!important;letter-spacing:.08em!important;font-weight:950!important;margin:0!important}
+.stage-kicker{color:#b8d8f6!important;font-size:clamp(14px,1.8vw,28px);font-weight:800;letter-spacing:.06em;margin:0 0 12px}
+.stage-playoff-head{display:flex;align-items:center;justify-content:space-between;width:100%;gap:16px;text-align:left}.stage-playoff-head h2{font-size:clamp(24px,3vw,52px)!important}.stage-playoff-head .stage-kicker{margin:0 0 4px}.stage-playoff-head>span{font-weight:800;color:#b8d8f6;font-size:clamp(14px,1.7vw,25px)}
+.stage-winner,.stage-final{display:grid;align-content:center;justify-items:center;gap:clamp(12px,2vw,30px);width:100%;min-height:0}.stage-trophy{font-size:clamp(54px,10vw,160px);line-height:1}.stage-winner-name{font-size:clamp(34px,6.5vw,112px);font-weight:950;color:#f6d27d;line-height:1.08;overflow-wrap:anywhere}.stage-winner-copy{font-size:clamp(20px,3vw,42px);color:#e4eef8;font-weight:800;margin:0}.stage-final-result{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:20px;width:min(100%,950px);font-size:clamp(14px,2vw,28px);font-weight:700}.stage-final-result strong{font-size:clamp(30px,5vw,68px);color:#fff;white-space:nowrap}
+.stage-final-meta{font-size:clamp(17px,2.4vw,38px);font-weight:800;color:#c1dcf2}.stage-final-players{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:clamp(8px,2vw,32px);align-items:center;width:100%}.stage-final-player{background:#ffffff0c;border:2px solid #8fb7db66;border-radius:20px;display:grid;justify-items:center;padding:clamp(12px,2vw,36px);gap:7px;min-width:0}.stage-final-player.throwing{border-color:#6be4a3;box-shadow:inset 0 0 0 2px #6be4a3}.stage-final-player>strong{font-size:clamp(18px,3.2vw,56px);color:#fff;overflow-wrap:anywhere;line-height:1.1}.stage-remaining{font-size:clamp(44px,9vw,150px);font-weight:950;line-height:1;color:#fff;font-variant-numeric:tabular-nums}.stage-legs{font-size:clamp(27px,4vw,65px);color:#f6d27d;font-variant-numeric:tabular-nums}.stage-final-player small{font-size:clamp(12px,1.6vw,22px);font-weight:800;color:#bad6ee}.stage-versus{font-size:clamp(22px,4vw,60px);font-weight:900;color:#b8d8f6}
+@media(max-width:650px){.tournament-stage{padding:14px;border-radius:12px}.stage-final-player{border-radius:12px}.stage-final-result{gap:8px}.stage-playoff-head{flex-wrap:wrap}.stage-final-players{gap:6px}}

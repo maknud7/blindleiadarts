@@ -137,6 +137,7 @@ function canShowFullWall(payload = state.payload) {
 
 function syncWallAutoLayout() {
   if (state.phase !== "live") return;
+  if (el.liveDashboard?.dataset.tournamentStage && el.liveDashboard.dataset.tournamentStage !== "normal") return;
   const full = canShowFullWall();
   if (el.liveDashboard) el.liveDashboard.dataset.wallFullAvailable = full ? "true" : "false";
   if (!full && wallSceneState.current === "all") {
@@ -196,6 +197,7 @@ document.getElementById("wallScenes")?.addEventListener("click", (event) => {
 
 window.setInterval(() => {
   if (state.phase !== "live" || el.liveDashboard?.classList.contains("hidden")) return;
+  if (el.liveDashboard?.dataset.tournamentStage && el.liveDashboard.dataset.tournamentStage !== "normal") return;
   if (wallSceneState.current === "all") return;
   if (!wallSceneState.paused && Date.now() >= wallSceneState.nextAt) {
     const index = WALL_SCENES.indexOf(wallSceneState.current);

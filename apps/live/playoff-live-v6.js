@@ -195,6 +195,63 @@
     el.boards.innerHTML = "";
   };
 
+  // Only canonical playoff data may declare a champion. A completed group
+  // match, bye or most recent winner is never enough.
+  function decideTournamentStage(payload) {
+    const bracket = payload?.playoff;
+    const meta = bracket?.playoff;
+    if (!meta) return { kind: "normal" };
+    const rounds = (Array.isArray(bracket.rounds) ? bracket.rounds : []).slice().sort((a,b) => Number(a.round_number || 0)-Number(b.round_number || 0));
+    const lastRound = rounds[rounds.length - 1];
+    const lastNodes = Array.isArray(lastRound?.nodes) ? lastRound.nodes : [];
+    const final = lastNodes.length === 1 ? lastNodes[0] : null;
+    const prior = rounds.slice(0,-1).flatMap(r => Array.isArray(r.nodes) ? r.nodes : []);
+    const completedFinal = final && final.status === "completed" && final.winner_player_id;
+    const winner = meta.champion_name || (completedFinal ? final.winner_name || (String(final.winner_player_id) === String(final.player_a_id) ? final.player_a_name : final.player_b_name) : "");
+    if (winner && (meta.champion_player_id || completedFinal) && (meta.status === "completed" || completedFinal || payload?.tournament?.status === "completed")) return {kind:"winner", winner, final, rounds};
+    const earlierFinished = prior.every(n => ["completed","bye","cancelled"].includes(String(n.status)));
+    if (final && final.player_a_id && final.player_b_id && (["assigned","in_progress"].includes(String(final.status)) || earlierFinished && !["completed","bye","cancelled"].includes(String(final.status)))) return {kind:"final",final,rounds};
+    return {kind:"playoff",rounds};
+  }
+
+  function drawTournamentStage(payload) {
+    const stage = decideTournamentStage(payload);
+    const root = document.getElementById("tournamentStage");
+    if (!root || !el.liveDashboard) return;
+    const before = el.liveDashboard.dataset.tournamentStage || "normal";
+    el.liveDashboard.dataset.tournamentStage = stage.kind;
+    if (stage.kind === "normal") {
+      root.classList.add("hidden");
+      root.replaceChildren();
+      if (before !== "normal") { wallSceneState.manualSelection = false; showWallScene(canShowFullWall(payload) ? "all" : "arena"); }
+      return;
+    }
+    const eventName = esc(payload.tournament?.name || "Turnering");
+    const final = stage.final;
+    let markup;
+    if (stage.kind === "winner") {
+      const a = final?.player_a_name || "";
+      const b = final?.player_b_name || "";
+      const score = final && final.status === "completed" ? `<div class="stage-final-result"><span>${esc(a)}</span><strong>${Number(final.legs_a || 0)} – ${Number(final.legs_b || 0)}</strong><span>${esc(b)}</span></div>` : "";
+      markup = `<div class="stage-winner"><div class="stage-trophy" aria-hidden="true">🏆</div><p class="stage-kicker">${eventName}</p><h2>TURNERINGSVINNER</h2><strong class="stage-winner-name">${esc(stage.winner)}</strong>${score}<p class="stage-winner-copy">Gratulerer!</p></div>`;
+      if (el.tournamentMeta) el.tournamentMeta.textContent = "Turnering ferdig · vinner kåret";
+    } else if (stage.kind === "final") {
+      const info = liveBoardForNode(final);
+      const match = info?.match;
+      const bestOf = Number(match?.best_of_legs || final.best_of_legs || payload.playoff?.playoff?.best_of_legs || 0);
+      const a = livePlayer(match,final.player_a_id), b = livePlayer(match,final.player_b_id);
+      const inProgress = final.status === "in_progress";
+      const score = (player,nodeLegs) => Number(player?.legs_won ?? nodeLegs ?? 0);
+      const side = (name, player, id, legs) => `<div class="stage-final-player ${inProgress && String(match?.current_player_id) === String(id) ? "throwing" : ""}"><strong>${esc(name)}</strong>${inProgress && player?.remaining != null ? `<span class="stage-remaining">${Number(player.remaining)}</span><small>Gjenstår</small>` : ""}<b class="stage-legs">${score(player,legs)}</b><small>Legs</small></div>`;
+      markup = `<div class="stage-final"><p class="stage-kicker">${eventName}</p><h2>FINALE</h2><div class="stage-final-meta">${bestOf > 0 ? `Best av ${bestOf} · ` : ""}${boardNumber(final,info) > 0 ? `Skive ${boardNumber(final,info)} · ` : ""}${inProgress ? "Live" : "Klar til finale"}</div><div class="stage-final-players">${side(final.player_a_name,a,final.player_a_id,final.legs_a)}<span class="stage-versus">–</span>${side(final.player_b_name,b,final.player_b_id,final.legs_b)}</div></div>`;
+      if (el.tournamentMeta) el.tournamentMeta.textContent = inProgress ? "Finale · Live" : "Finale · Klar";
+    } else {
+      markup = `<div class="stage-playoff-head"><div><p class="stage-kicker">${eventName}</p><h2>SLUTTSPILL</h2></div><span>${Number(payload.playoff?.entries?.length || 0)} kvalifiserte</span></div>`;
+    }
+    if (root.innerHTML !== markup) root.innerHTML = markup;
+    root.classList.remove("hidden");
+  }
+
   render = function renderWithPlayoffMode(payload) {
     baseRender(payload);
     const active = Boolean(payload?.playoff?.playoff);
@@ -205,5 +262,8 @@
       const when = payload?.tournament?.start_at ? ` · ${formatDateTime(payload.tournament.start_at)}` : "";
       el.tournamentMeta.textContent = `Sluttspill · ${statusText}${when}`;
     }
+    drawTournamentStage(payload);
   };
+  // The first fetch can finish while scripts are still booting.
+  if (state?.payload && state.phase === "live") render(state.payload);
 })();
