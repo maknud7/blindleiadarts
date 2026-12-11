@@ -42,7 +42,7 @@
       const label = document.createElement("span");
       label.id = "matchLegsLabel";
       label.className = "match-legs-label";
-      label.textContent = "LEGS";
+      label.textContent = bestOfLabel(currentMatch());
 
       const score = document.createElement("strong");
       score.id = "matchLegsScore";
@@ -92,6 +92,8 @@
     const match = currentMatch();
     if (!match) return;
 
+    const label = document.getElementById("matchLegsLabel");
+    if (label) { const format = bestOfLabel(match); if (label.textContent !== format) label.textContent = format; }
     const score = document.getElementById("matchLegsScore");
     if (score) score.textContent = `${Number(match.player_a?.legs_won || 0)} – ${Number(match.player_b?.legs_won || 0)}`;
 

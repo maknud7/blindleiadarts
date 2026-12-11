@@ -128,6 +128,13 @@ function currentPlayer() { const m = currentMatch(); if (!m) return null; return
 function currentRemaining() { return Number(currentPlayer()?.remaining || 0); }
 function isManual() { return (currentKiosk()?.scoring_mode || "manual") === "manual"; }
 function roundLabel(match) { return match?.round_label || match?.bracket_label || "Kamp"; }
+function bestOfLabel(match) {
+  const legs = Number(match?.legs_to_win);
+  const bestOf = Number(match?.best_of_legs);
+  if (Number.isSafeInteger(bestOf) && bestOf > 0) return `Best av ${bestOf}`;
+  if (Number.isSafeInteger(legs) && legs > 0) return `Best av ${legs * 2 - 1}`;
+  return "Legs";
+}
 function escapeHtml(value) { return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;"); }
 
 function setConnection(text, tone = "neutral") {
@@ -221,7 +228,7 @@ function renderIdle() {
 }
 function renderAssigned() {
   const kiosk = currentKiosk(), match = currentMatch(); showState("assigned", el.assignedState); applyBranding(); setConnection(`Board ${kiosk.board_number} · kamp klar`, "good");
-  el.assignedBoard.textContent = `Board ${kiosk.board_number}`; el.assignedRound.textContent = roundLabel(match); el.assignedBestOf.textContent = `Best of ${match.best_of_legs}`; el.assignedPlayerA.textContent = match.player_a.display_name; el.assignedPlayerB.textContent = match.player_b.display_name; if (String(state.starterMatchId) !== String(match.id)) { state.starterMatchId = match.id; state.selectedStarter = String(match.player_a.id); }
+  el.assignedBoard.textContent = `Board ${kiosk.board_number}`; el.assignedRound.textContent = roundLabel(match); el.assignedBestOf.textContent = bestOfLabel(match); el.assignedPlayerA.textContent = match.player_a.display_name; el.assignedPlayerB.textContent = match.player_b.display_name; if (String(state.starterMatchId) !== String(match.id)) { state.starterMatchId = match.id; state.selectedStarter = String(match.player_a.id); }
   document.querySelectorAll("[data-starting-player]").forEach(button => { const player = button.dataset.startingPlayer === "a" ? match.player_a : match.player_b; button.textContent = player.display_name; button.setAttribute("aria-pressed", String(String(player.id) === state.selectedStarter)); button.disabled = state.mutating; });
   el.startMatchButton.disabled = state.mutating; renderSettings();
 }

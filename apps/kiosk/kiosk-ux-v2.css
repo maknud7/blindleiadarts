@@ -418,3 +418,7 @@
     gap: 6px;
   }
 }
+
+/* Match format belongs directly above the leg score on every tablet. */
+.kiosk-ux-v2 .match-center #matchLegsLabel{display:block!important;font-size:clamp(13px,2.3vw,20px)!important;line-height:1.15!important;letter-spacing:0!important;text-transform:none!important;color:#123c67!important;font-weight:900!important;white-space:nowrap!important;text-align:center!important;margin:2px 0!important}
+#assignedBestOf{font-size:clamp(16px,2.8vw,23px)!important;font-weight:900!important;color:#123c67!important;background:#dbeafe!important;border:1px solid #9ebfe6!important;padding:6px 12px!important;white-space:nowrap!important}
