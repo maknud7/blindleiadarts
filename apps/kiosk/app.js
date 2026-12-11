@@ -20,6 +20,9 @@ const state = {
   visitQueueRunning: false,
   visitQueueError: "",
   visitQueueConflict: false,
+  visitRetryTimer: null,
+  visitRetryAttempts: 0,
+  visitStorageFailed: false,
   visitFinalPending: false,
   visitEpoch: 0,
   stateReadInFlight: null,
@@ -40,15 +43,19 @@ const el = {
   checkoutDialog: document.getElementById("checkoutDialog"), toast: document.getElementById("toast"),
 };
 
-async function requestJson(url, { method = "GET", body, pairing = false } = {}) {
+async function requestJson(url, { method = "GET", body, pairing = false, timeoutMs = 0 } = {}) {
   const headers = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if ((pairing || String(url).includes("/kiosks/") || String(url).includes("kiosk-pairing-requests")) && state.pairingToken) {
     headers["X-Kiosk-Pairing-Token"] = state.pairingToken;
   }
-  const response = await fetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, cache: "no-store" });
-  let payload = null;
-  try { payload = await response.json(); } catch { payload = null; }
+  const controller = timeoutMs ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  let response, payload = null;
+  try {
+    response = await fetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, cache: "no-store", signal: controller?.signal });
+    try { payload = await response.json(); } catch { payload = null; }
+  } finally { if (timer !== null) clearTimeout(timer); }
   if (!response.ok || !payload?.ok) {
     const error = new Error(payload?.error?.message || `Forespørselen feilet (${response.status})`);
     error.status = response.status;
@@ -356,7 +363,7 @@ function hasPendingVisits() {
   return state.visitQueue.length > 0 || state.visitQueueRunning || Boolean(state.visitQueueError);
 }
 function visitInputBlocked() {
-  return state.mutating || state.visitFinalPending || Boolean(state.visitQueueError);
+  return state.mutating || state.visitFinalPending || state.visitQueueConflict || state.visitStorageFailed;
 }
 function minimumCheckoutDarts(score) {
   const doubles = [50, ...Array.from({ length: 20 }, (_, i) => (i + 1) * 2)];
@@ -417,6 +424,54 @@ function visitSnapshotMatches(actual, expected) {
     && Number(a.current_leg?.leg_number || 1) === Number(b.current_leg?.leg_number || 1)
     && ["player_a", "player_b"].every(key => Number(a[key]?.remaining) === Number(b[key]?.remaining) && Number(a[key]?.legs_won) === Number(b[key]?.legs_won)));
 }
+function visitQueueStorageKey() {
+  return "bd:pendingVisits:v1:" + state.kioskCode;
+}
+function persistVisitQueue(queue = state.visitQueue) {
+  // The queue is written before advancing the UI, and kept until the server
+  // acknowledges the exact same request ID. No scoring secrets are stored here.
+  try {
+    if (queue.length) localStorage.setItem(visitQueueStorageKey(), JSON.stringify(queue));
+    else localStorage.removeItem(visitQueueStorageKey());
+    return true;
+  } catch {
+    state.visitStorageFailed = true;
+    state.visitQueueError = "Kunne ikke lagre køen lokalt. Ikke lukk terminalen.";
+    return false;
+  }
+}
+function restoreVisitQueue() {
+  if (!state.kioskCode) return false;
+  try {
+    const raw = localStorage.getItem(visitQueueStorageKey());
+    if (!raw) return false;
+    const queue = JSON.parse(raw);
+    if (!Array.isArray(queue) || !queue.length || !queue.every(item => item.code === state.kioskCode && item.body?.request_id && item.before?.snapshot?.match?.id && item.expected?.snapshot?.match?.id)) throw Error("Ugyldig lokal kastkø");
+    state.visitQueue = queue;
+    const last = queue[queue.length - 1].expected;
+    state.snapshot = last.snapshot;
+    state.visitFinalPending = last.final;
+    state.visitQueueError = "Synkroniserer kast i bakgrunnen";
+    return true;
+  } catch {
+    state.visitStorageFailed = true;
+    state.visitQueueError = "Lokal kastkø må avstemmes. Ikke nullstill terminalen.";
+    return false;
+  }
+}
+function scheduleVisitRetry(immediate = false) {
+  if (state.visitQueueConflict || state.visitStorageFailed || !state.visitQueue.length) return;
+  if (state.visitRetryTimer != null) clearTimeout(state.visitRetryTimer);
+  const delay = immediate ? 0 : Math.min(15000, 1000 * 2 ** Math.min(4, state.visitRetryAttempts++)) + Math.floor(Math.random() * 250);
+  state.visitRetryTimer = setTimeout(() => {
+    state.visitRetryTimer = null;
+    void retryPendingVisit();
+  }, delay);
+}
+function isTransientVisitError(error) {
+  const status = Number(error?.status || 0);
+  return !status || status === 408 || status === 425 || status === 429 || status >= 500 || (status === 409 && error?.code === "match_not_available");
+}
 function renderVisitQueueStatus() {
   let node = document.getElementById("visitQueueStatus");
   if (!node) {
@@ -426,22 +481,12 @@ function renderVisitQueueStatus() {
     node.className = "hidden";
     el.manualScoring.prepend(node);
   }
-  node.replaceChildren();
-  node.classList.toggle("hidden", !state.visitQueueError && !state.visitFinalPending);
-  if (state.visitQueueError || state.visitFinalPending) {
-    const copy = document.createElement("p");
-    copy.textContent = state.visitQueueError || "Kamp ferdig · bekrefter resultatet …";
-    node.append(copy);
-    if (state.visitQueueError && !state.visitQueueConflict) {
-      const retry = document.createElement("button");
-      retry.type = "button";
-      retry.textContent = "Prøv å bekrefte kastet igjen";
-      retry.disabled = state.visitQueueRunning;
-      retry.onclick = () => void retryPendingVisit();
-      node.append(retry);
-    }
-  }
-  const blocked = state.visitFinalPending || Boolean(state.visitQueueError);
+  const text = state.visitQueueConflict || state.visitStorageFailed ? state.visitQueueError
+    : state.visitFinalPending ? "Kamp ferdig · synkroniserer resultatet"
+    : state.visitQueueError && state.visitQueue.length ? `Synkroniserer ${state.visitQueue.length} kast i bakgrunnen` : "";
+  if (node.textContent !== text) node.textContent = text;
+  node.classList.toggle("hidden", !text);
+  const blocked = state.visitFinalPending || state.visitQueueConflict || state.visitStorageFailed;
   document.querySelectorAll('[data-key], [data-number], [data-special], [data-multiplier]').forEach(button => { button.disabled = blocked; });
   el.dartSubmitButton.disabled = blocked;
   el.undoButton.disabled = state.mutating || hasPendingVisits();
@@ -452,31 +497,35 @@ function enqueueOptimisticVisit(body) {
   if (!optimistic) { showToast("Ugyldig checkout for valgt antall piler."); return; }
   state.visitEpoch++;
   const requestId = `manual:${Date.now()}:${newDeviceToken()}`.slice(0, 80);
-  state.visitQueue.push({ body: { ...body, request_id: requestId }, before: { final: false, snapshot: state.snapshot }, expected: optimistic, code: state.kioskCode });
+  const nextQueue = [...state.visitQueue, { body: { ...body, request_id: requestId }, before: { final: false, snapshot: state.snapshot }, expected: optimistic, code: state.kioskCode }];
+  if (!persistVisitQueue(nextQueue)) { renderVisitQueueStatus(); return; }
+  state.visitQueue = nextQueue;
   state.snapshot = optimistic.snapshot;
   state.visitFinalPending = optimistic.final;
   resetInput(); render(); renderVisitQueueStatus();
   void drainVisitQueue();
 }
 async function retryPendingVisit() {
-  if (state.visitQueueRunning || state.visitQueueConflict || !state.visitQueue.length) return;
+  if (state.visitQueueRunning || state.visitQueueConflict || state.visitStorageFailed || !state.visitQueue.length) return;
   state.visitQueueRunning = true;
   renderVisitQueueStatus();
   try {
     const item = state.visitQueue[0];
     if (item.code !== state.kioskCode) throw new Error("Skiva er endret.");
-    const current = await api(`/kiosks/${encodeURIComponent(item.code)}/state`);
+    const current = await api(`/kiosks/${encodeURIComponent(item.code)}/state`, { timeoutMs: 12000 });
     // Never retry a scoring write against an unrelated/new match. For a final
     // checkout with no active match, require manual reconciliation rather than
     // risk applying an old request to a newly assigned match.
     if (item.expected.final && (!current?.match || String(current.match.id) !== String(item.before.snapshot.match.id))) {
-      const result = await api(`/kiosks/${encodeURIComponent(item.code)}/post-match`);
+      const result = await api(`/kiosks/${encodeURIComponent(item.code)}/post-match`, { timeoutMs: 12000 });
       const completed = result?.last_completed_match;
       const expected = item.expected.snapshot.match;
       if (completed && String(completed.id) === String(expected.id)
         && Number(completed.legs_a) === Number(expected.player_a.legs_won)
         && Number(completed.legs_b) === Number(expected.player_b.legs_won)) {
+        if (!persistVisitQueue(state.visitQueue.slice(1))) return;
         state.visitQueue.shift();
+        state.visitRetryAttempts = 0;
         state.visitFinalPending = false;
         state.visitQueueError = "";
         state.snapshot = current;
@@ -492,14 +541,16 @@ async function retryPendingVisit() {
     state.visitQueueError = "";
   } catch (error) {
     state.visitQueueError = error.message || "Kastet kunne ikke avstemmes.";
+    if (!isTransientVisitError(error)) state.visitQueueConflict = true;
   } finally {
     state.visitQueueRunning = false;
     renderVisitQueueStatus();
   }
   if (!state.visitQueueError) void drainVisitQueue();
+  else scheduleVisitRetry();
 }
 async function drainVisitQueue() {
-  if (state.visitQueueRunning || state.visitQueueError || !state.visitQueue.length) return;
+  if (state.visitQueueRunning || state.visitQueueError || state.visitQueueConflict || state.visitStorageFailed || !state.visitQueue.length) return;
   state.visitQueueRunning = true;
   try {
     while (state.visitQueue.length && !state.visitQueueError) {
@@ -510,8 +561,10 @@ async function drainVisitQueue() {
         break;
       }
       try {
-        const data = await api(`/kiosks/${encodeURIComponent(item.code)}/visit`, { method: "POST", body: item.body });
+        const data = await api(`/kiosks/${encodeURIComponent(item.code)}/visit`, { method: "POST", body: item.body, timeoutMs: 20000 });
+        if (!persistVisitQueue(state.visitQueue.slice(1))) break;
         state.visitQueue.shift();
+        state.visitRetryAttempts = 0;
         if (!visitSnapshotMatches(data, item.expected)) {
           if (state.visitQueue.length) {
             state.visitQueueConflict = true;
@@ -527,13 +580,14 @@ async function drainVisitQueue() {
           render();
         }
       } catch (error) {
-        state.visitQueueError = "Kastet er ikke bekreftet. " + (error.message || "Tilkoblingsfeil") + " · Kastene beholdes i køen.";
-        showToast(state.visitQueueError);
+        state.visitQueueError = isTransientVisitError(error) ? "Synkroniserer kast i bakgrunnen" : "Kastet må avstemmes: " + (error.message || "Ukjent feil");
+        if (!isTransientVisitError(error)) state.visitQueueConflict = true;
       }
     }
   } finally {
     state.visitQueueRunning = false;
     renderVisitQueueStatus();
+    if (state.visitQueueError) scheduleVisitRetry();
   }
 }
 async function submitSum() {
@@ -653,7 +707,8 @@ async function resetTerminal() {
 
 function renderNumberGrid() { el.numberGrid.innerHTML = Array.from({ length: 20 }, (_, i) => 20 - i).map((value) => `<button type="button" data-number="${value}">${value}</button>`).join(""); }
 function bindEvents() {
-  window.addEventListener("beforeunload", event => { if (hasPendingVisits()) { event.preventDefault(); event.returnValue = ""; } });
+  window.addEventListener("online", () => { if (state.visitQueueError) scheduleVisitRetry(true); });
+  window.addEventListener("beforeunload", event => { if (state.visitStorageFailed) { event.preventDefault(); event.returnValue = ""; } });
   el.newPairingButton.addEventListener("click", () => ensurePairingRequest({ forceNew: true }).then(() => startPolling()).catch((error) => showToast(error.message)));
   el.startMatchButton.addEventListener("click", () => startMatch().catch((error) => showToast(error.message)));
   el.undoButton.addEventListener("click", () => undo().catch((error) => showToast(error.message)));
@@ -695,6 +750,8 @@ async function boot() {
     return;
   }
 
+  if (restoreVisitQueue()) { render(); startPolling(); scheduleVisitRetry(true); return; }
+  if (state.visitStorageFailed) { render(); showToast(state.visitQueueError); return; }
   try { await loadState(); await startLive(); }
   catch (error) {
     render();

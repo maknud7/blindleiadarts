@@ -6,7 +6,9 @@ import test from "node:test";
 const src = fs.readFileSync("apps/kiosk/app.js", "utf8");
 const extract = (start, end) => src.slice(src.indexOf(start), src.indexOf(end, src.indexOf(start)));
 const state = { visitQueue: [], visitQueueRunning: false, visitQueueError: "", visitFinalPending: false, kioskCode: "board", visitEpoch: 0 };
-const context = vm.createContext({ state, isManual: () => true, currentMatch: () => state.snapshot?.match, resetInput: () => {}, render: () => {}, renderVisitQueueStatus: () => {}, showToast: () => {}, newDeviceToken: () => String(Math.random()), api: () => { throw Error("stub"); }, console });
+const stored = new Map();
+const timers = [];
+const context = vm.createContext({ localStorage: { setItem: (k,v) => stored.set(k,v), getItem: k => stored.get(k), removeItem: k => stored.delete(k) }, setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout: () => {}, state, isManual: () => true, currentMatch: () => state.snapshot?.match, resetInput: () => {}, render: () => {}, renderVisitQueueStatus: () => {}, showToast: () => {}, newDeviceToken: () => String(Math.random()), api: () => { throw Error("stub"); }, console });
 vm.runInContext(extract("function isCheckoutNumber", "function totalDarts") + extract("function hasPendingVisits", "function renderVisitQueueStatus") + extract("function enqueueOptimisticVisit", "async function submitSum"), context);
 function snapshot(a = 501, b = 501, legs = 0) {
   return { match: { id: "10", status: "in_progress", best_of_legs: 3, legs_to_win: 2, player_a: { id: "1", remaining: a, legs_won: legs }, player_b: { id: "2", remaining: b, legs_won: 0 }, current_player_id: "1", current_leg: { id: "8", leg_number: 1, starting_player_id: "1" }, recent_visits: [] } };
@@ -48,4 +50,33 @@ test("next player can score while the first write is pending; late response neve
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(state.visitQueue.length, 0);
   assert.equal(state.visitQueueRunning, false);
+});
+
+test("temporary error retains FIFO queue durably, allows next turn and retries same request automatically", async () => {
+  Object.assign(state,{snapshot:snapshot(),visitQueue:[],visitQueueError:"",visitQueueConflict:false,visitStorageFailed:false,visitFinalPending:false,visitQueueRunning:false,visitRetryAttempts:0});
+  const calls = [];
+  context.api = (url,options) => {
+    if (url.endsWith("/state")) return Promise.resolve(state.visitQueue[0].before.snapshot);
+    return new Promise((resolve,reject) => calls.push({options,resolve,reject}));
+  };
+  context.enqueueOptimisticVisit(sum(60));
+  const id = calls[0].options.body.request_id;
+  calls[0].reject(Object.assign(new Error("busy"),{status:503}));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(state.visitQueue.length,1);
+  assert.equal(context.visitInputBlocked(),false);
+  context.enqueueOptimisticVisit(sum(100));
+  assert.equal(state.visitQueue.length,2);
+  assert.equal(JSON.parse(stored.get("bd:pendingVisits:v1:board")).length,2);
+  assert.equal(state.snapshot.match.player_b.remaining,401);
+  assert.ok(timers.length);
+  timers.pop()();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls[1].options.body.request_id,id);
+  calls[1].resolve(state.visitQueue[0].expected.snapshot);
+  await new Promise(resolve=>setImmediate(resolve));
+  calls[2].resolve(state.visitQueue[0].expected.snapshot);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(state.visitQueue.length,0);
+  assert.equal(stored.has("bd:pendingVisits:v1:board"),false);
 });
