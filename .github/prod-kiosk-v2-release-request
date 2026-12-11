@@ -1,4 +1,3 @@
-release_sha=3185a8d2190b30856325864f29d52538d480b384
-scope=kiosk-start-flow
-backend_sha=62f824b593cf14ba0f85540b1d7b68601151dcd7
-reason=Choose starter, skip countdown and quiet checkout
+release_sha=a34afdcced08326e9cd2ff6307aca96d4ba760c4
+scope=kiosk-static-only
+reason=Prominent best-of label above current leg score
