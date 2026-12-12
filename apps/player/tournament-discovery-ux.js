@@ -122,6 +122,24 @@ style.textContent=`
   .tdx-actions button{min-height:50px;border-radius:14px;font-size:17px;font-weight:850}.tdx-actions .ghost{background:#fff;color:#0b2b50;border:1px solid #d7e1e9}
   @media(min-width:760px){.tdx-detail{height:min(900px,92vh);margin:auto;border-radius:24px;overflow:hidden}.tdx-actions{position:sticky;bottom:0}.tdx-page-head{top:0}}
 `;
+style.textContent += `
+  /* One scroll container; tabs live beside it, not inside it. */
+  body dialog.tdx-detail .tdx-page{height:100%;min-height:0!important;overflow:hidden;display:flex;flex-direction:column}
+  body dialog.tdx-detail .tdx-page>.tdx-page-head{position:relative!important;top:auto!important;flex:0 0 auto;min-width:0}
+  body dialog.tdx-detail .tdx-page>.tdx-content{flex:1 1 auto;min-height:0!important;overflow-y:auto!important;overflow-x:hidden!important;overscroll-behavior:contain;align-content:start!important;grid-auto-rows:max-content}
+  body dialog.tdx-detail .tdx-page>.tdx-detail-tabs{position:relative!important;top:auto!important;inset:auto!important;flex:0 0 auto;align-self:stretch!important;display:flex!important;flex-wrap:wrap!important;gap:4px!important;box-sizing:border-box;min-width:0!important;min-height:0!important;max-height:none!important;overflow:visible!important;padding:5px!important;margin:0 12px!important;border:1px solid #dce5ed!important;border-radius:12px!important;background:#edf2f7!important;box-shadow:none!important;z-index:1}
+  body dialog.tdx-detail .tdx-page>.tdx-detail-tabs>button{flex:1 1 0!important;width:auto!important;min-width:0!important;min-height:44px!important;height:auto!important;max-height:none!important;padding:7px 3px!important;border:0!important;border-radius:8px!important;background:transparent!important;background-image:none!important;color:#526b82!important;box-shadow:none!important;font-size:clamp(11px,3.1vw,14px)!important;font-weight:750!important;white-space:normal!important;overflow-wrap:anywhere;text-overflow:clip!important;line-height:1.15!important}
+  body dialog.tdx-detail .tdx-page>.tdx-detail-tabs>button.active{background:#174f91!important;color:#fff!important;font-weight:850!important}
+  body dialog.tdx-detail .tdx-page>.tdx-detail-tabs>button:focus-visible{outline:2px solid #174f91!important;outline-offset:1px}
+  body dialog.tdx-detail .tdx-page>.tdx-detail-tabs>.tdx-admin-tab{flex:0 0 100%!important;min-height:36px!important}
+  body dialog.tdx-detail .tdx-page:has(>.tdx-detail-tabs>[data-tab="results"].active)>.tdx-content>.tdx-hero{display:none!important}
+  body dialog.tdx-detail .tdx-page .tdx-results{padding:12px!important}
+  body dialog.tdx-detail .tdx-page .tdx-result-switch>button{min-width:0!important;min-height:44px!important;background:#fff!important;color:#174f91!important;border:1px solid #c9d8e6!important;box-shadow:none!important;font-size:14px!important;padding:8px 5px!important}
+  body dialog.tdx-detail .tdx-page .tdx-result-switch>button[aria-pressed="true"]{background:#174f91!important;color:#fff!important}
+  body dialog.tdx-detail .tdx-page .tdx-result-match{font-size:14px!important;white-space:normal!important}
+  body dialog.tdx-detail .tdx-page>.tdx-actions{flex:0 0 auto}
+  @media(max-width:759px){body dialog.tdx-detail .tdx-page>.tdx-content{padding:12px 12px calc(16px + env(safe-area-inset-bottom))!important}body dialog.tdx-detail .tdx-page>.tdx-page-head{padding:10px 12px!important;gap:10px!important}body dialog.tdx-detail .tdx-page>.tdx-page-head>.tdx-back{flex:0 0 44px;width:44px!important;min-height:44px!important;height:44px!important;padding:0!important;background:#edf2f6!important;color:#174f91!important;box-shadow:none!important}body dialog.tdx-detail .tdx-page-title h2{font-size:18px!important}}
+`;
 document.head.appendChild(style);
 
 if(signupSection) signupSection.classList.add("hidden");
@@ -208,10 +226,12 @@ function renderDetail(t,players,matches,reg,tab){
   const preservedAdminTab=dialog.querySelector(".tdx-admin-tab");
   if(preservedAdminTab) preservedAdminTab.classList.remove("active");
   dialog.innerHTML=`<div class="tdx-page"><div class="tdx-page-head"><button class="tdx-back">‹</button><div class="tdx-page-title"><h2>${esc(t.name)}</h2><p>${esc(fmtDate(t.start_at))}${fmtTime(t.start_at)?` · ${esc(fmtTime(t.start_at))}`:""}</p></div></div>
+    <nav class="tdx-detail-tabs" aria-label="Turneringsvisning">${["completed","archived"].includes(String(t.status))?`<button class="${tab==="results"?"active":""}" data-tab="results">Resultater</button>`:""}<button class="${tab==="overview"?"active":""}" data-tab="overview">Oversikt</button><button data-tab="groups">Grupper</button><button class="${tab==="players"?"active":""}" data-tab="players">Deltakere</button></nav>
     <div class="tdx-content"><div class="tdx-hero"><div class="tdx-status-row"><span class="tdx-pill">${esc(publicStatus(t))}</span>${reg&&!finished?`<span class="tdx-pill">${esc(statusLabel(reg.status))}</span>`:""}</div><h1>${esc(t.name)}</h1><div class="tdx-facts"><div class="tdx-fact"><small>Når</small><strong>${esc(fmtLong(t.start_at))}</strong></div><div class="tdx-fact"><small>Deltakere</small><strong>${participantCount}</strong></div><div class="tdx-fact"><small>Kamper</small><strong>${matches.length}</strong></div><div class="tdx-fact"><small>Ferdige</small><strong>${completed.length}</strong></div></div></div>
-    <div class="tdx-detail-tabs">${["completed","archived"].includes(String(t.status))?`<button class="${tab==="results"?"active":""}" data-tab="results">Resultater</button>`:""}<button class="${tab==="overview"?"active":""}" data-tab="overview">Oversikt</button><button data-tab="groups">Grupper</button><button class="${tab==="players"?"active":""}" data-tab="players">Deltakere</button></div>${tab==="results"?`<section class="tdx-section tdx-results"><p class="muted">Henter resultater …</p></section>`:tab==="players"?playersHtml(players):overviewHtml(t,players,matches)}</div>${actionsHtml(t,reg)}</div>`;
+    ${tab==="results"?`<section class="tdx-section tdx-results"><p class="muted">Henter resultater …</p></section>`:tab==="players"?playersHtml(players):overviewHtml(t,players,matches)}</div>${actionsHtml(t,reg)}</div>`;
   const detailTabs=dialog.querySelector(".tdx-detail-tabs");
   if(preservedAdminTab&&detailTabs) detailTabs.appendChild(preservedAdminTab);
+  detailTabs?.querySelectorAll("[data-tab]").forEach(b=>b.setAttribute("aria-pressed",String(b.classList.contains("active"))));
   dialog.querySelector('.tdx-back')?.addEventListener('click',()=>dialog.close());
   dialog.querySelectorAll('[data-tab]').forEach(b=>{
     if(b.dataset.tab==="groups") return;

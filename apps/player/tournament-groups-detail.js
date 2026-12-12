@@ -117,7 +117,8 @@ async function openGroups(id,button){
   const content=dialog?.querySelector(".tdx-content");
   const tabs=dialog?.querySelector(".tdx-detail-tabs");
   if(!dialog||!content||!tabs) return;
-  tabs.querySelectorAll("button").forEach(node=>node.classList.toggle("active",node===button));
+  tabs.querySelectorAll("button").forEach(node=>{node.classList.toggle("active",node===button);if(node.dataset.tab)node.setAttribute("aria-pressed",String(node===button));});
+  content.scrollTop=0;
   content.querySelectorAll(":scope > .tdx-section,:scope > .tdx-groups-panel,:scope > .tdx-inline-admin").forEach(node=>node.remove());
   const panel=document.createElement("div"); panel.className="tdx-groups-panel"; panel.innerHTML=`<div class="tdx-section"><p class="muted">Henter grupper …</p></div>`; content.appendChild(panel);
   try{
