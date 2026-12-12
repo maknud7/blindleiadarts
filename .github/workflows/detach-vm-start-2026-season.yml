@@ -1,0 +1,64 @@
+name: Detach VM start 2026 from season
+on:
+  push:
+    branches: [diagnostics/prod-elo-status-20261211]
+    paths: [.github/workflows/detach-vm-start-2026-season.yml]
+permissions:
+  contents: read
+jobs:
+  detach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Guard and detach only tournament 27 in PROD
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT || '3306' }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: |
+          php <<'PHP'
+          <?php
+          mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+          $db=new mysqli(getenv('DB_HOST'),getenv('DB_USERNAME'),getenv('DB_PASSWORD'),getenv('DB_NAME'),(int)getenv('DB_PORT'));
+          function one($db,$sql){return $db->query($sql)->fetch_assoc();}
+          function fingerprint($db,$sql){return hash('sha256',json_encode($db->query($sql)->fetch_all(MYSQLI_ASSOC)));}
+          $db->begin_transaction();
+          try {
+            $t=one($db,"SELECT id,name,club_id,season_id,status,elo_enabled FROM bd_prod_tournaments WHERE id=27 FOR UPDATE");
+            if (!$t || $t['name']!=='VM start 2026' || (int)$t['club_id']!==1 || $t['status']!=='completed' || (int)$t['elo_enabled']!==0 || ($t['season_id']!==null && (int)$t['season_id']!==3)) throw new RuntimeException('Unexpected tournament identity or state');
+            $season=one($db,"SELECT id,name,club_id FROM bd_prod_seasons WHERE id=3 FOR UPDATE");
+            if (!$season || (int)$season['club_id']!==1) throw new RuntimeException('Unexpected season');
+            $guard=[
+              'active_elo'=>"SELECT COUNT(*) c FROM bd_prod_elo_match_events WHERE tournament_id=27 AND status='applied'",
+              'elo_snapshots'=>"SELECT COUNT(*) c FROM bd_prod_tournament_elo_snapshots WHERE tournament_id=27",
+              'ranking_snapshots'=>"SELECT COUNT(*) c FROM bd_prod_ranking_snapshots WHERE tournament_id=27 AND season_id=3",
+              'active_season_ranking'=>"SELECT COUNT(*) c FROM bd_prod_season_ranking_events WHERE tournament_id=27 AND status='applied'"
+            ];
+            foreach($guard as $key=>$sql){$n=(int)one($db,$sql)['c'];echo "$key=$n\n";if($n!==0)throw new RuntimeException('Unresolved projection: '.$key);}
+            $queries=[
+              'matches'=>"SELECT * FROM bd_prod_matches WHERE tournament_id=27 ORDER BY id",
+              'legs'=>"SELECT l.* FROM bd_prod_legs l JOIN bd_prod_matches m ON m.id=l.match_id WHERE m.tournament_id=27 ORDER BY l.id",
+              'visits'=>"SELECT v.* FROM bd_prod_visits v JOIN bd_prod_matches m ON m.id=v.match_id WHERE m.tournament_id=27 ORDER BY v.id",
+              'statistics'=>"SELECT ms.* FROM bd_prod_match_statistics ms JOIN bd_prod_matches m ON m.id=ms.match_id WHERE m.tournament_id=27 ORDER BY ms.id",
+              'elo_audit'=>"SELECT * FROM bd_prod_elo_match_events WHERE tournament_id=27 ORDER BY id",
+              'ratings'=>"SELECT * FROM bd_prod_elo_current_ratings WHERE season_id=3 ORDER BY player_id"
+            ];
+            $before=[];foreach($queries as $key=>$sql)$before[$key]=fingerprint($db,$sql);
+            echo 'before='.json_encode($t).PHP_EOL;
+            if($t['season_id']!==null){
+              $db->query("UPDATE bd_prod_tournaments SET season_id=NULL WHERE id=27 AND season_id=3 AND elo_enabled=0 AND status='completed'");
+              if($db->affected_rows!==1)throw new RuntimeException('Wrong update count');
+            }
+            foreach($queries as $key=>$sql)if($before[$key]!==fingerprint($db,$sql))throw new RuntimeException('Unexpected change: '.$key);
+            $after=one($db,"SELECT id,name,season_id,status,elo_enabled FROM bd_prod_tournaments WHERE id=27");
+            if($after['season_id']!==null || (int)$after['elo_enabled']!==0)throw new RuntimeException('Detach failed');
+            $db->commit();
+            echo 'after='.json_encode($after).PHP_EOL;
+            echo 'player_totals='.json_encode(one($db,"SELECT COUNT(*) total,SUM(t.season_id=3) season_matches,SUM(t.id=27) vm_matches FROM bd_prod_matches m JOIN bd_prod_tournaments t ON t.id=m.tournament_id WHERE 17 IN(m.player_a_id,m.player_b_id) AND m.status='completed'")).PHP_EOL;
+            echo 'ELO_matches='.json_encode(one($db,"SELECT COUNT(*) c FROM bd_prod_elo_match_events WHERE season_id=3 AND status='applied' AND 17 IN(player_a_id,player_b_id)")).PHP_EOL;
+            echo 'preserved='.json_encode(array_keys($before)).PHP_EOL;
+            echo "DETACH_VM_START_OK\n";
+          } catch(Throwable $e){$db->rollback();throw $e;}
+          PHP
