@@ -1,3 +1,4 @@
-release_sha=a34afdcced08326e9cd2ff6307aca96d4ba760c4
-scope=kiosk-static-only
-reason=Prominent best-of label above current leg score
+release_sha=8cc4c21abb186d43fa09aa6439a0146181a6e034
+scope=kiosk-start-flow
+backend_sha=0ffe2c6b5854c27ded9caec8b368d00064138d2b
+reason=Quiet match-end spinner, starter methods, and quicker match start with guarded first visit
