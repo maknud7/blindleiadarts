@@ -1,0 +1,38 @@
+name: Read-only PROD ELO verification tournament 27
+on:
+  push:
+    branches: [diagnostics/prod-elo-status-20261211]
+    paths: [.github/workflows/diagnostic-prod-elo-recheck-27.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inspect canonical tournament and ELO audit
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT || '3306' }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: |
+          php <<'PHP'
+          <?php
+          mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+          $db=new mysqli(getenv('DB_HOST'),getenv('DB_USERNAME'),getenv('DB_PASSWORD'),getenv('DB_NAME'),(int)getenv('DB_PORT'));
+          $db->query('START TRANSACTION READ ONLY');
+          foreach ([
+          'tournament'=>"SELECT id,name,season_id,status,elo_enabled,start_at,end_at FROM bd_prod_tournaments WHERE id=27",
+          'match_counts'=>"SELECT status,COUNT(*) c FROM bd_prod_matches WHERE tournament_id=27 GROUP BY status",
+          'elo_events'=>"SELECT status,COUNT(*) c FROM bd_prod_elo_match_events WHERE tournament_id=27 GROUP BY status",
+          'elo_snapshots'=>"SELECT COUNT(*) c FROM bd_prod_tournament_elo_snapshots WHERE tournament_id=27",
+          'ledger_rankings'=>"SELECT COUNT(*) c FROM bd_prod_ranking_snapshots WHERE tournament_id=27 AND ranking_type='elo' AND JSON_UNQUOTE(JSON_EXTRACT(context_json,'$.source'))='elo_ledger'",
+          'season_other_events'=>"SELECT COUNT(*) c FROM bd_prod_elo_match_events WHERE season_id=3 AND tournament_id<>27 AND status='applied'",
+          'players'=>"SELECT DISTINCT p.id,p.display_name FROM bd_prod_players p JOIN bd_prod_matches m ON p.id IN(m.player_a_id,m.player_b_id) WHERE m.tournament_id=27 ORDER BY p.display_name",
+          'recent_tournaments'=>"SELECT id,name,status,elo_enabled,start_at,end_at FROM bd_prod_tournaments WHERE DATE(start_at)='2026-12-11' ORDER BY id",
+          'event_schema'=>"SHOW COLUMNS FROM bd_prod_elo_match_events"
+          ] as $key=>$sql) {echo $key.'='.json_encode($db->query($sql)->fetch_all(MYSQLI_ASSOC)).PHP_EOL;}
+          $db->rollback();
+          PHP
