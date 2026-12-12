@@ -168,7 +168,6 @@ const equipmentRuntime = new EquipmentAdminRouter(
   equipment,
   scoliaAdmin,
   scoliaDashboard,
-  projectionJobs,
 );
 const tournaments = new MySqlTournamentRuntimeRepository(sessions, config.prefixes.runtime);
 const tournamentCatalogReads = new MySqlTournamentCatalogReadRepository(sessions, config.prefixes.runtime);
@@ -179,6 +178,7 @@ const systemStatusRuntime = new SystemStatusRouter(
   tournamentCatalogReads,
   equipment,
   scoliaDashboard,
+  projectionJobs,
 );
 const tournamentAttendance = new MySqlTournamentAttendanceRepository(sessions, config.prefixes.runtime);
 const tournamentFlow = new MySqlTournamentFlowRepository(sessions, config.prefixes.runtime);
