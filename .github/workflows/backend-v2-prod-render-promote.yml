@@ -56,7 +56,8 @@ jobs:
             apps/backend-v2/test/system-status.test.mjs \
             apps/backend-v2/test/canonical-scoring-repository.test.mjs \
             apps/backend-v2/test/tournament-operations-repository.test.mjs \
-            apps/backend-v2/test/canonical-elo-ledger.test.mjs
+            apps/backend-v2/test/canonical-elo-ledger.test.mjs \
+            apps/backend-v2/test/canonical-scoring-service.test.mjs
 
   promote:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'

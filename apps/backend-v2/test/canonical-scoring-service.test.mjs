@@ -35,7 +35,7 @@ function fixture(overrides = {}) {
           is_checkout: false,
           remaining_after: 441,
         },
-        match_completed: false,
+        match_completed: overrides.completed ?? false,
       };
     },
     undoLastVisit: async () => {
@@ -116,8 +116,9 @@ test("repeated start on an in-progress open leg stops after the canonical idempo
   assert.deepEqual(calls, ["state.startState", "repository.startMatch"]);
 });
 
-test("recordVisit applies completed-match ELO before playoff and explicit projections exactly like PHP", async () => {
+test("recordVisit applies completed-match ELO before playoff and explicit projections", async () => {
   const { service, calls } = fixture({
+    completed: true,
     state: {
       matchIsCompleted: async () => {
         calls.push("state.matchIsCompleted");
@@ -171,4 +172,15 @@ test("a rejected undo never reaches canonical state mutation", async () => {
     (error) => error === rejection,
   );
   assert.deepEqual(calls, ["playoffs.assertUndoAllowed"]);
+});
+
+test("explicit start does not wait for full playoff reconciliation", async () => {
+  const {service,calls}=fixture();
+  await service.startMatch({kiosk_id:ids.kiosk,source:"manual",starting_player_id:ids.player,expected_match_id:ids.match});
+  assert.deepEqual(calls,["state.startState","repository.startMatch","realtime.publishRefresh:match_started"]);
+});
+test("ordinary visits keep live scoring and ELO baseline without rebuilding the bracket or placement", async () => {
+  const {service,calls}=fixture();
+  await service.recordVisit({kiosk_id:ids.kiosk,source:"manual",payload:{score:60}});
+  assert.deepEqual(calls,["state.targetMatchIdForKiosk","repository.recordVisit","tournamentElo.syncTournamentElo","realtime.publishRefresh:visit_recorded"]);
 });
