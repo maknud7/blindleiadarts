@@ -1,0 +1,25 @@
+name: Verify DB priority and checkout regression
+on:
+  push:
+    branches: [diagnostics/prod-elo-status-20261211]
+    paths: [.github/workflows/test-db-priority-20261212.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d8d2d1bba0ca6b4d5a2ee12df7206a18a79a4a0c
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-package-lock --ignore-scripts
+      - run: npm run backend-v2:typecheck
+      - run: npm run backend-v2:build
+      - run: |
+          node --test apps/backend-v2/test/db-priority.test.mjs apps/backend-v2/test/canonical-scoring-service.test.mjs apps/backend-v2/test/legacy-kiosk-optimistic-queue.test.mjs apps/backend-v2/test/tournament-runtime-repository.test.mjs
+          node --check apps/kiosk/app.js
+          node --check apps/kiosk/kiosk-match-completion.js
