@@ -1,0 +1,120 @@
+name: BD Production Readiness (read-only)
+on:
+  push:
+    branches:
+      - 'ops/prod-readiness-*'
+    paths:
+      - '.github/workflows/prod-readiness.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bd-prod-readiness
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [prod, test]
+    env:
+      CHECK_ENV: ${{ matrix.environment }}
+    steps:
+      - name: Verify canonical release markers and application health
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          environment="$CHECK_ENV"
+          if [[ "$environment" == prod ]]; then
+            root=https://blindleiadarts.ingenting.org
+          else
+            root=https://test.blindleiadarts.ingenting.org
+            # TEST is a Free Render instance. Wake and validate Node directly
+            # before asking the PHP proxy to perform its short health request.
+            node="$(curl --fail --silent --show-error --connect-timeout 8 --max-time 120 https://blindleia-backend-v2-test.onrender.com/health)"
+            jq -e '.ok == true and .environment == "test" and .runtime_prefix == "bd_test_"' <<<"$node" >/dev/null
+          fi
+          release="$(curl --fail --silent --show-error --connect-timeout 8 --max-time 90 "$root/release.json?cb=$RANDOM")"
+          sha="$(jq -er --arg env "$environment" 'select(.environment == $env) | .sha | select(test("^[0-9a-f]{40}$"))' <<<"$release")"
+          echo "$environment release: $sha"
+          health="$(curl --fail --silent --show-error --connect-timeout 8 --max-time 90 "$root/api/health.php?cb=$RANDOM")"
+          jq -c '{ok, mode, checks, release}' <<<"$health"
+          jq -e --arg sha "$sha" '.ok == true and .release.sha == $sha' <<<"$health" >/dev/null
+          for path in / /player/ /admin/ /kiosk/ /live/; do
+            curl --fail --silent --show-error --location --connect-timeout 8 --max-time 30 "$root$path" -o /dev/null
+            echo "$environment $path OK"
+          done
+
+      - name: Verify public production data API
+        if: always() && matrix.environment == 'prod'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          root=https://blindleiadarts.ingenting.org
+          clubs="$(curl --fail --silent --show-error --connect-timeout 8 --max-time 30 "$root/api/v1/clubs")"
+          jq -e '.ok == true and any(.data.items[]; .slug == "blindleia-dartklubb")' <<<"$clubs" >/dev/null
+          club="$(jq -er '.data.items[] | select(.slug == "blindleia-dartklubb") | .id' <<<"$clubs")"
+          for path in "/api/v1/clubs/$club/registration-tournaments" "/api/v1/clubs/$club/elo" "/api/v1/public/clubs/blindleia-dartklubb/live"; do
+            result="$(curl --fail --silent --show-error --connect-timeout 8 --max-time 30 "$root$path")"
+            jq -e '.ok == true' <<<"$result" >/dev/null
+            echo "$path OK"
+          done
+
+  node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify Node production routing mode and database readiness
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          root=https://blindleia-backend-v2-readonly.onrender.com
+          health="$(curl --fail --silent --show-error --connect-timeout 8 --max-time 120 "$root/health")"
+          jq -c '{ok,environment,mode,writes_armed,canonical_side_effects_ready,realtime_publish_enabled,release_sha,runtime_prefix,identity_prefix,hardware_prefix,max_connections}' <<<"$health"
+          jq -e '.ok == true and .environment == "prod" and .runtime_prefix == "bd_prod_" and .identity_prefix == "bd_prod_" and .hardware_prefix == "bd_prod_"' <<<"$health" >/dev/null
+          failed=0
+          for attempt in 1 2 3; do
+            if ready="$(curl --fail --silent --show-error --connect-timeout 8 --max-time 30 "$root/ready")" && jq -e '.ok == true and .runtime_prefix == "bd_prod_" and (.checked_tables | length >= 4)' <<<"$ready" >/dev/null; then
+              echo "Database readiness probe $attempt OK"
+            else
+              echo "::error::Database readiness probe $attempt failed"
+              failed=1
+            fi
+            sleep 2
+          done
+          test "$failed" = 0
+          jq -e '.mode == "prod-canary" and .writes_armed == true and .canonical_side_effects_ready == true' <<<"$health" >/dev/null || { echo "::error::PROD Node scoring writes not armed; verify actual routing before tournament"; exit 1; }
+
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mysqli
+          coverage: none
+      - name: Read-only production preflight (no migrations)
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_TABLE_PREFIX: bd_prod_
+          HARDWARE_TABLE_PREFIX: bd_prod_
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          php infra/sql/prod_preflight.php | tee /tmp/preflight.txt
+          report="$(sed -n 's/^PROD_PREFLIGHT_JSON=//p' /tmp/preflight.txt)"
+          jq -e '.read_only == true and (.migrations_pending_effective_prod | length == 0) and (.runtime_counts | all(.[]; . != null)) and (.shared_hardware_counts.physical_boards > 0)' <<<"$report" >/dev/null
+          echo "PROD schema and hardware registry verified (read-only)"
