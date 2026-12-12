@@ -57,7 +57,10 @@ jobs:
             apps/backend-v2/test/canonical-scoring-repository.test.mjs \
             apps/backend-v2/test/tournament-operations-repository.test.mjs \
             apps/backend-v2/test/canonical-elo-ledger.test.mjs \
-            apps/backend-v2/test/canonical-scoring-service.test.mjs
+            apps/backend-v2/test/canonical-scoring-service.test.mjs \
+            apps/backend-v2/test/db-priority.test.mjs \
+            apps/backend-v2/test/prod-admission.test.mjs \
+            apps/backend-v2/test/runtime-config.test.mjs
 
   promote:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
