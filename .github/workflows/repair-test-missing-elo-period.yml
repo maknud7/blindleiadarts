@@ -1,0 +1,49 @@
+name: Repair missing TEST club ELO periods
+on:
+  push:
+    branches: [diagnostics/prod-elo-status-20261211]
+    paths: [.github/workflows/repair-test-missing-elo-period.yml]
+permissions:
+  contents: read
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 89ac3d37bbffe886617b7327253b16d78cf51754
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mysqli
+          coverage: none
+      - name: Initialize missing periods using existing migration semantics in TEST only
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_TABLE_PREFIX: bd_test_
+        run: |
+          php <<'PHP'
+          <?php
+          mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+          if(getenv('DB_TABLE_PREFIX')!=='bd_test_')throw new RuntimeException('TEST only');
+          $db=new mysqli(getenv('DB_HOST'),getenv('DB_USERNAME'),getenv('DB_PASSWORD'),getenv('DB_NAME'),(int)(getenv('DB_PORT')?:3306));
+          $db->begin_transaction();
+          try {
+            $missing=$db->query("SELECT c.id,c.name FROM bd_test_clubs c WHERE NOT EXISTS (SELECT 1 FROM bd_test_club_elo_periods p WHERE p.club_id=c.id) ORDER BY c.id")->fetch_all(MYSQLI_ASSOC);
+            echo 'missing_before='.json_encode($missing).PHP_EOL;
+            if(count($missing)>20)throw new RuntimeException('Unexpected missing club count');
+            $db->query("INSERT INTO bd_test_club_elo_periods (club_id,name,starts_on,ends_on,open_slot)
+              SELECT c.id,LEFT(CONCAT(c.name,' ELO'),150),
+              LEAST(COALESCE((SELECT s.starts_on FROM bd_test_seasons s WHERE s.club_id=c.id AND s.is_active=1 AND s.starts_on IS NOT NULL ORDER BY s.starts_on DESC,s.id DESC LIMIT 1),
+              (SELECT DATE(MIN(t.start_at)) FROM bd_test_tournaments t WHERE t.club_id=c.id AND t.elo_enabled=1 AND t.start_at IS NOT NULL),CURRENT_DATE),CURRENT_DATE),NULL,1
+              FROM bd_test_clubs c WHERE NOT EXISTS (SELECT 1 FROM bd_test_club_elo_periods ep WHERE ep.club_id=c.id)");
+            echo 'created='.$db->affected_rows.PHP_EOL;
+            $db->commit();
+          } catch(Throwable $e){$db->rollback();throw $e;}
+          PHP
+          php infra/sql/club_elo_smoke.php
