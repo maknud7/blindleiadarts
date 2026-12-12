@@ -34,6 +34,7 @@ const state = {
   starterSpinning: false,
   starterSpinAngle: 0,
   matchStartPending: false,
+  checkoutSelecting: false,
 };
 
 const el = {
@@ -282,16 +283,27 @@ function totalDarts() { return state.darts.reduce((sum, dart) => sum + dartScore
 function dartLabel(dart) { if (!dart) return "—"; if (dart.value === 0) return "MISS"; if (dart.value === "BULL") return dart.multiplier === "D" ? "BULL" : "25"; return `${dart.multiplier === "S" ? "" : dart.multiplier}${dart.value}`; }
 function isDoubleOut() { const last = [...state.darts].reverse().find((dart) => dart.value !== 0); return Boolean(last && last.multiplier === "D"); }
 function renderInput() {
-  el.sumModeButton.classList.toggle("active", state.inputMode === "sum"); el.dartModeButton.classList.toggle("active", state.inputMode === "per_dart"); el.sumMode.classList.toggle("hidden", state.inputMode !== "sum"); el.dartMode.classList.toggle("hidden", state.inputMode !== "per_dart");
-  const score = Number(state.sumValue || 0), after = currentRemaining() - score; el.sumDisplay.textContent = state.sumValue || "—";
-  if (!state.sumValue) el.sumHint.textContent = "Trykk Lagre kast for 0";
-  else if (!POSSIBLE.has(score)) el.sumHint.textContent = "Ugyldig sum med tre piler";
-  else if (after === 0 && isCheckoutNumber(currentRemaining())) el.sumHint.textContent = "Checkout";
-  else if (score > 180 || after < 0 || after === 1 || after === 0) el.sumHint.textContent = "Bust";
-  else el.sumHint.textContent = `Gjenstår ${after}`;
-  el.dart1.textContent = `Pil 1: ${dartLabel(state.darts[0])}`; el.dart2.textContent = `Pil 2: ${dartLabel(state.darts[1])}`; el.dart3.textContent = `Pil 3: ${dartLabel(state.darts[2])}`; el.dartTotal.textContent = String(totalDarts());
-  el.dartSubmitButton.textContent = state.darts.length ? "Lagre kast" : "Lagre kast · 0";
-  document.querySelectorAll("[data-multiplier]").forEach((button) => button.classList.toggle("active", button.dataset.multiplier === state.multiplier));
+  const setText = (node, value) => { if (node && node.textContent !== value) node.textContent = value; };
+  const sumMode = state.inputMode === "sum";
+  el.sumModeButton.classList.toggle("active", sumMode);
+  el.dartModeButton.classList.toggle("active", !sumMode);
+  el.sumMode.classList.toggle("hidden", !sumMode);
+  el.dartMode.classList.toggle("hidden", sumMode);
+  const score = Number(state.sumValue || 0), after = currentRemaining() - score;
+  setText(el.sumDisplay, state.sumValue || "—");
+  let hint;
+  if (!state.sumValue) hint = "Trykk Lagre kast for 0";
+  else if (!POSSIBLE.has(score)) hint = "Ugyldig sum med tre piler";
+  else if (after === 0 && isCheckoutNumber(currentRemaining())) hint = "Checkout";
+  else if (score > 180 || after < 0 || after === 1 || after === 0) hint = "Bust";
+  else hint = `Gjenstår ${after}`;
+  setText(el.sumHint, hint);
+  setText(el.dart1, `Pil 1: ${dartLabel(state.darts[0])}`);
+  setText(el.dart2, `Pil 2: ${dartLabel(state.darts[1])}`);
+  setText(el.dart3, `Pil 3: ${dartLabel(state.darts[2])}`);
+  setText(el.dartTotal, String(totalDarts()));
+  setText(el.dartSubmitButton, document.body.classList.contains("kiosk-ux-v2") ? "✓" : state.darts.length ? "Lagre kast" : "Lagre kast · 0");
+  document.querySelectorAll("[data-multiplier]").forEach(button => button.classList.toggle("active", button.dataset.multiplier === state.multiplier));
 }
 function resetInput() { state.sumValue = ""; state.darts = []; state.multiplier = "S"; renderInput(); }
 
@@ -438,9 +450,26 @@ async function undo() { if (hasPendingVisits() || state.mutating) { showToast("V
 
 function requestCheckoutDarts() {
   return new Promise((resolve) => {
-    el.checkoutDialog.showModal();
-    const handler = (event) => { const button = event.target.closest("[data-darts-used]"); if (!button) return; el.checkoutDialog.close(); el.checkoutDialog.removeEventListener("click", handler); resolve(Number(button.dataset.dartsUsed)); };
-    el.checkoutDialog.addEventListener("click", handler);
+    const dialog = el.checkoutDialog;
+    let done = false;
+    const finish = value => {
+      if (done) return;
+      done = true;
+      dialog.removeEventListener("click", handler);
+      dialog.removeEventListener("close", closed);
+      if (dialog.open) dialog.close();
+      resolve(value);
+    };
+    const handler = event => {
+      const button = event.target.closest("[data-darts-used]");
+      if (!button || button.disabled) return;
+      const value = Number(button.dataset.dartsUsed);
+      if ([1,2,3].includes(value)) finish(value);
+    };
+    const closed = () => finish(null);
+    dialog.addEventListener("click", handler);
+    dialog.addEventListener("close", closed);
+    try { dialog.showModal(); } catch { finish(null); }
   });
 }
 // Manual scoring is optimistic locally. Writes are serialized and use stable
@@ -450,7 +479,7 @@ function hasPendingVisits() {
   return state.visitQueue.length > 0 || state.visitQueueRunning || Boolean(state.visitQueueError);
 }
 function visitInputBlocked() {
-  return state.mutating || state.visitFinalPending || state.visitQueueConflict || state.visitStorageFailed;
+  return state.mutating || state.checkoutSelecting || state.visitFinalPending || state.visitQueueConflict || state.visitStorageFailed;
 }
 function minimumCheckoutDarts(score) {
   const doubles = [50, ...Array.from({ length: 20 }, (_, i) => (i + 1) * 2)];
@@ -698,8 +727,19 @@ async function submitSum() {
   const score = Number(state.sumValue || 0);
   if (!Number.isFinite(score) || score < 0 || !POSSIBLE.has(score)) { showToast("Ugyldig score."); return; }
   const checkout = currentRemaining() - score === 0 && isCheckoutNumber(currentRemaining());
-  const dartsUsed = checkout ? await requestCheckoutDarts() : 3;
-  if (checkout && dartsUsed < minimumCheckoutDarts(score)) { showToast("Ugyldig antall checkout-piler."); return; }
+  let dartsUsed = 3;
+  if (checkout) {
+    const match = currentMatch();
+    const context = [String(match?.id), String(match?.current_leg?.leg_number), String(match?.current_player_id), currentRemaining(), state.kioskCode];
+    state.checkoutSelecting = true;
+    try { dartsUsed = await requestCheckoutDarts(); }
+    finally { state.checkoutSelecting = false; }
+    if (dartsUsed === null) return;
+    const current = currentMatch();
+    const actual = [String(current?.id), String(current?.current_leg?.leg_number), String(current?.current_player_id), currentRemaining(), state.kioskCode];
+    if (context.some((value,index) => value !== actual[index])) { showToast("Kampen er oppdatert. Velg kastet på nytt."); return; }
+    if (dartsUsed < minimumCheckoutDarts(score)) { showToast("Ugyldig antall checkout-piler."); return; }
+  }
   enqueueOptimisticVisit({ score, darts_used: dartsUsed, input_mode: "sum" });
 }
 async function submitDarts() {

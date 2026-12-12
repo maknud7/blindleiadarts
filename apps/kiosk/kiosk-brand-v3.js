@@ -243,7 +243,13 @@
     };
   }
 
-  const languageObserver = new MutationObserver(() => localizeSkiveTerms());
+  function inputOnlyMutations(records) {
+    return records.length > 0 && records.every(record => {
+      const node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      return Boolean(node?.closest("#sumDisplay,#sumHint,#dart1,#dart2,#dart3,#dartTotal,#kioskLiveRemaining,#dartSubmitButton"));
+    });
+  }
+  const languageObserver = new MutationObserver(records => { if (!inputOnlyMutations(records)) localizeSkiveTerms(); });
   languageObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
 
   document.body.classList.add("kiosk-brand-v3");

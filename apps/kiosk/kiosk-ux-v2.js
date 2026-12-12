@@ -140,8 +140,8 @@
     const preview = previewResult();
     const strong = live.querySelector("strong");
     const small = live.querySelector("small");
-    if (strong) strong.textContent = String(preview.remaining);
-    if (small) small.textContent = preview.label;
+    if (strong && strong.textContent !== String(preview.remaining)) strong.textContent = String(preview.remaining);
+    if (small && small.textContent !== preview.label) small.textContent = preview.label;
     live.classList.toggle("is-bust", preview.bust);
     live.classList.toggle("is-checkout", preview.checkout);
   }
@@ -180,11 +180,8 @@
   const baseRenderInput = renderInput;
   renderInput = function renderInputUxV2() {
     baseRenderInput();
-    ensureUi();
+    // The fixed controls are installed at boot/full render, not on every key.
     updateLiveRemaining();
-    if (el?.dartSubmitButton) el.dartSubmitButton.textContent = "✓";
-    const sumConfirm = document.querySelector('[data-key="ok"]');
-    if (sumConfirm) sumConfirm.textContent = "✓";
   };
 
   const baseRender = render;

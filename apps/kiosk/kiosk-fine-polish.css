@@ -232,3 +232,16 @@ body.kiosk-fine-polish.kiosk-ux-v2 .visit-list {
     padding-left: 7px;
   }
 }
+
+/* Fast touch feedback. Keep native click semantics (including keyboard and
+   cancellation when the finger leaves the key), rather than submit on touchstart. */
+body.kiosk-ux-v2 button,
+body.kiosk-ux-v2 [role="button"] { touch-action: manipulation; }
+body.kiosk-ux-v2 :is(#manualScoring,#assignedState,#checkoutDialog,#kioskMatchCompletionOverlay) button {
+  -webkit-tap-highlight-color: rgba(37,99,235,.17);
+  transition: none !important;
+}
+body.kiosk-ux-v2 :is(#manualScoring,#assignedState,#checkoutDialog,#kioskMatchCompletionOverlay) button:not(:disabled):active {
+  filter: brightness(.87);
+  transform: translateY(1px);
+}

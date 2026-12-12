@@ -259,12 +259,20 @@
     const previousRenderInput = renderInput;
     renderInput = function renderInputFinePolish() {
       const result = previousRenderInput();
-      applyFinePolish();
+      // Only feedback depends on a typed score. Layout belongs to full render.
+      preserveScoringFeedback();
       return result;
     };
   }
 
-  const observer = new MutationObserver(() => {
+  function inputOnlyMutations(records) {
+    return records.length > 0 && records.every(record => {
+      const node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      return Boolean(node?.closest("#sumDisplay,#sumHint,#dart1,#dart2,#dart3,#dartTotal,#kioskLiveRemaining,#dartSubmitButton"));
+    });
+  }
+  const observer = new MutationObserver(records => {
+    if (inputOnlyMutations(records)) return;
     compactLiveStatus();
     ensureMatchContext();
     ensureFallbackLayout();
