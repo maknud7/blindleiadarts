@@ -293,7 +293,7 @@ async function showFinishedResults(t,players){
     section.querySelectorAll("[data-result-filter]").forEach(b=>b.onclick=()=>{resultSelection=b.dataset.resultFilter;paint();});
     section.querySelectorAll("[data-result-match]").forEach(b=>b.onclick=async()=>{
       if(b.disabled)return;b.disabled=true;
-      try{const {openSharedMatchCard}=await import("../../packages/ui-assets/match-detail-card.js?v=20261212-leg-starter-01");await openSharedMatchCard(Number(b.dataset.resultMatch));}
+      try{const {openSharedMatchCard}=await import("../../packages/ui-assets/match-detail-card.js?v=20261212-leg-starter-inference-02");await openSharedMatchCard(Number(b.dataset.resultMatch));}
       catch(error){b.title=error.message||"Kunne ikke åpne kampkort";const note=document.createElement("p");note.className="muted";note.textContent=b.title;b.after(note);}
       finally{b.disabled=false;}
     });

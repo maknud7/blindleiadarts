@@ -39,8 +39,48 @@ function winningCheckout(match,legs,visits){
   if(winnerId===Number(match.player_b_id))return {a:null,b:checkout};
   return {a:null,b:null};
 }
+// Imported Atlas legs intentionally lack a stored starting player. Infer only
+// from a completed leg with consistent score accounting and visit sequences.
+function resolveLegStarterId(leg,match,visits=[]){
+  const a=Number(match?.player_a_id||0),b=Number(match?.player_b_id||0);
+  const valid=id=>id>0&&(id===a||id===b);
+  const stored=Number(leg?.starting_player_id||0);
+  if(valid(stored))return stored;
+  const winner=Number(leg?.winner_player_id||0);
+  const start=Number(leg?.start_score||0);
+  if(leg?.status!=="completed"||!valid(winner)||!a||!b||a===b||!Number.isInteger(start)||start<2||!Array.isArray(visits)||!visits.length)return 0;
+  const groups=new Map([[a,[]],[b,[]]]);
+  for(const visit of visits){
+    const id=Number(visit.player_id||0);
+    if(!valid(id))return 0;
+    groups.get(id).push(visit);
+  }
+  const loser=winner===a?b:a;
+  const win=groups.get(winner),lose=groups.get(loser);
+  if(!win.length||(win.length!==lose.length&&win.length!==lose.length+1))return 0;
+  const inferred=win.length===lose.length?loser:winner;
+  for(const [id,rows] of groups){
+    rows.sort((x,y)=>Number(x.visit_number)-Number(y.visit_number));
+    let remaining=start,last=0;
+    for(let i=0;i<rows.length;i++){
+      const v=rows[i],no=Number(v.visit_number),score=Number(v.score),after=Number(v.remaining_after);
+      if(v.score==null||v.remaining_after==null||!Number.isInteger(no)||no<=last||!Number.isInteger(score)||score<0||score>180||!Number.isInteger(after)||after<0||after===1||remaining===0)return 0;
+      const bust=v.is_bust===true||Number(v.is_bust)===1;
+      if(after!==(bust?remaining:remaining-score))return 0;
+      if(after===0&&(id!==winner||i!==rows.length-1))return 0;
+      remaining=after;last=no;
+    }
+    if(id===winner?remaining!==0:remaining===0)return 0;
+  }
+  // Atlas counts each player's visits independently; native global numbering
+  // is also accepted when its order confirms the alternating sequence.
+  const perPlayer=[win,lose].every(rows=>rows.every((v,i)=>Number(v.visit_number)===i+1));
+  const global=[...visits].sort((x,y)=>Number(x.visit_number)-Number(y.visit_number));
+  const globalValid=global.every((v,i)=>Number(v.visit_number)===i+1&&Number(v.player_id)===(i%2===0?inferred:inferred===a?b:a));
+  return perPlayer||globalValid?inferred:0;
+}
 function orderedLegVisits(leg,visits,match){
-  const startId=Number(leg?.starting_player_id||0);
+  const startId=resolveLegStarterId(leg,match,visits);
   const aId=Number(match?.player_a_id||0),bId=Number(match?.player_b_id||0);
   const otherId=startId===aId?bId:startId===bId?aId:0;
   return [...visits].sort((x,y)=>{
@@ -53,19 +93,19 @@ function orderedLegVisits(leg,visits,match){
     return Number(x.id||0)-Number(y.id||0);
   });
 }
-function legStarterSide(leg,match){
-  const id=Number(leg?.starting_player_id||0);
+function legStarterSide(leg,match,visits=[]){
+  const id=resolveLegStarterId(leg,match,visits);
   if(id>0&&id===Number(match?.player_a_id))return "a";
   if(id>0&&id===Number(match?.player_b_id))return "b";
   return "";
 }
-function legStarterName(leg,match){
-  const side=legStarterSide(leg,match);
+function legStarterName(leg,match,visits=[]){
+  const side=legStarterSide(leg,match,visits);
   return side==="a"?(match.player_a_name||"Spiller A"):side==="b"?(match.player_b_name||"Spiller B"):"";
 }
-function legVisitHeader(leg,match){
-  const side=legStarterSide(leg,match);
-  return `<div class="bd-shared-visit-heading"><span><b>${esc(match.player_a_name||"Spiller A")}</b>${side==="a"?'<small class="bd-shared-start-label">Starter</small>':""}</span><span class="bd-shared-visit-heading-center">Kast</span><span><b>${esc(match.player_b_name||"Spiller B")}</b>${side==="b"?'<small class="bd-shared-start-label">Starter</small>':""}</span></div>${side?"":'<p class="bd-shared-starter-missing">Startspiller ikke registrert</p>'}`;
+function legVisitHeader(leg,match,visits=[]){
+  const side=legStarterSide(leg,match,visits);
+  return `<div class="bd-shared-visit-heading"><span><b>${esc(match.player_a_name||"Spiller A")}</b>${side==="a"?'<small class="bd-shared-start-label">Starter</small>':""}</span><span class="bd-shared-visit-heading-center">Kast</span><span><b>${esc(match.player_b_name||"Spiller B")}</b>${side==="b"?'<small class="bd-shared-start-label">Starter</small>':""}</span></div>${side?"":'<p class="bd-shared-starter-missing">Startrekkefølgen kan ikke fastslås fra tilgjengelige kast.</p>'}`;
 }
 function visitSide(visit){return `<span class="bd-shared-visit-side"><strong>${Number(visit.score)}</strong><small>${visit.is_bust?"Bust":`${Number(visit.remaining_after)} igjen`}</small></span>`;}
 function visitRow(visit,match){const isA=Number(visit.player_id)===Number(match.player_a_id);return `<div class="bd-shared-visit">${isA?visitSide(visit):'<span class="bd-shared-visit-empty"></span>'}<span class="bd-shared-visit-index">K${Number(visit.visit_number||0)}</span>${isA?'<span class="bd-shared-visit-empty"></span>':visitSide(visit).replace('bd-shared-visit-side','bd-shared-visit-side right')}</div>`;}
@@ -82,7 +122,7 @@ export async function openSharedMatchCard(matchId){
     root.innerHTML=`<div class="bd-shared-match-head"><p>${esc(match.tournament_name||"")}</p><h2 class="bd-shared-match-title">${playerLink(match.player_a_id,nameA)}<span class="bd-shared-match-title-score">${val(aLegs)}–${val(bLegs)}</span>${playerLink(match.player_b_id,nameB)}</h2><p>${esc(match.round_label||match.bracket_label||match.group_name||"Kamp")}${match.board_number?` · Skive ${Number(match.board_number)}`:""}</p><button type="button" class="bd-shared-match-close" aria-label="Lukk">×</button></div>
     <div class="bd-shared-match-meta">${match.best_of_legs?`<span>Best av ${Number(match.best_of_legs)}</span>`:""}<span>${esc(({completed:"Ferdig",in_progress:"Pågår",assigned:"Tildelt",pending:"Ikke startet"})[String(match.status||"")]||String(match.status||""))}</span></div>
     <div class="bd-shared-match-board">${eloRow(eloEvent)}${row("3DA",a.average,b.average,2,"primary")}${row("First 9",a.first_nine_average,b.first_nine_average,2)}${row("Vinnende checkout",checkout.a,checkout.b,0,"checkout")}${row("100+",a.score_100_plus,b.score_100_plus)}${row("140+",a.score_140_plus,b.score_140_plus)}${row("180",a.score_180,b.score_180)}</div>
-    <div class="bd-shared-match-legs"><strong>Legs</strong>${legs.length?legs.map(leg=>{const raw=visitsByLeg.get(Number(leg.leg_number))||[];const lv=orderedLegVisits(leg,raw,match);const winnerId=Number(leg.winner_player_id||0);const winnerSide=winnerId===Number(match.player_a_id)?"left":winnerId===Number(match.player_b_id)?"right":"";const winnerLabel=winnerSide==="left"?"← vant":winnerSide==="right"?"vant →":"";return `<article class="bd-shared-match-leg"><button type="button" data-shared-leg="${Number(leg.leg_number)}"><span class="bd-shared-leg-caption"><span class="bd-shared-leg-title"><strong>Leg ${Number(leg.leg_number)}</strong>${winnerLabel?`<small class="bd-shared-leg-winner ${winnerSide}">${winnerLabel}</small>`:""}</span><small class="bd-shared-leg-start">${legStarterName(leg,match)?`Starter: ${esc(legStarterName(leg,match))}`:"Startspiller ikke registrert"}</small></span><span>3DA ${val(leg.player_a_average,2)} / ${val(leg.player_b_average,2)}</span></button><div class="bd-shared-match-visits hidden" data-shared-visits="${Number(leg.leg_number)}">${legVisitHeader(leg,match)}${lv.length?lv.map(v=>visitRow(v,match)).join(""):'<p class="muted">Ingen kastdetaljer lagret.</p>'}</div></article>`;}).join(""):'<p class="muted">Ingen leg-detaljer lagret.</p>'}</div>`;
+    <div class="bd-shared-match-legs"><strong>Legs</strong>${legs.length?legs.map(leg=>{const raw=visitsByLeg.get(Number(leg.leg_number))||[];const lv=orderedLegVisits(leg,raw,match);const winnerId=Number(leg.winner_player_id||0);const winnerSide=winnerId===Number(match.player_a_id)?"left":winnerId===Number(match.player_b_id)?"right":"";const winnerLabel=winnerSide==="left"?"← vant":winnerSide==="right"?"vant →":"";return `<article class="bd-shared-match-leg"><button type="button" data-shared-leg="${Number(leg.leg_number)}"><span class="bd-shared-leg-caption"><span class="bd-shared-leg-title"><strong>Leg ${Number(leg.leg_number)}</strong>${winnerLabel?`<small class="bd-shared-leg-winner ${winnerSide}">${winnerLabel}</small>`:""}</span>${legStarterName(leg,match,raw)?`<small class="bd-shared-leg-start">Starter: ${esc(legStarterName(leg,match,raw))}</small>`:""}</span><span>3DA ${val(leg.player_a_average,2)} / ${val(leg.player_b_average,2)}</span></button><div class="bd-shared-match-visits hidden" data-shared-visits="${Number(leg.leg_number)}">${legVisitHeader(leg,match,raw)}${lv.length?lv.map(v=>visitRow(v,match)).join(""):'<p class="muted">Ingen kastdetaljer lagret.</p>'}</div></article>`;}).join(""):'<p class="muted">Ingen leg-detaljer lagret.</p>'}</div>`;
     root.querySelector(".bd-shared-match-close")?.addEventListener("click",()=>dialog.close());
     root.querySelectorAll("[data-shared-player-id]").forEach(btn=>btn.addEventListener("click",()=>{const playerId=Number(btn.dataset.sharedPlayerId||0);if(playerId)document.dispatchEvent(new CustomEvent("bd:open-player-profile",{detail:{playerId}}));}));
     root.querySelectorAll("[data-shared-leg]").forEach(btn=>btn.addEventListener("click",()=>root.querySelector(`[data-shared-visits="${btn.dataset.sharedLeg}"]`)?.classList.toggle("hidden")));
@@ -90,3 +130,4 @@ export async function openSharedMatchCard(matchId){
 }
 
 if(!window.BlindleiaMatchCard){window.BlindleiaMatchCard={open:openSharedMatchCard};}
+export { resolveLegStarterId };

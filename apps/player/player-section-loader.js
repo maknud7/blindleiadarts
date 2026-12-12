@@ -1,4 +1,4 @@
-const VERSION = "20261212-leg-starter-01";
+const VERSION = "20261212-leg-starter-inference-02";
 const loaded = new Map();
 const deferredLoaded = new Set();
 
