@@ -1,0 +1,129 @@
+name: Publish Native Tournament Summary To Production
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'infra/native-summaries/*.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-native-tournament-summary-production
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PROD_BASE_URL: https://blindleiadarts.ingenting.org
+      PROD_ADMIN_BEARER_TOKEN: ${{ secrets.PROD_ADMIN_BEARER_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Resolve one new native fixture
+        id: fixture
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mapfile -t fixtures < <(git diff-tree --no-commit-id --name-only -r "$GITHUB_SHA" -- 'infra/native-summaries/*.json')
+          if [ "${#fixtures[@]}" -ne 1 ]; then
+            echo "Expected exactly one changed native summary fixture; got ${#fixtures[@]}." >&2
+            exit 1
+          fi
+          fixture="${fixtures[0]}"
+          test -f "$fixture"
+          echo "path=$fixture" >> "$GITHUB_OUTPUT"
+
+      - name: Validate canonical completed native tournament
+        shell: bash
+        env:
+          FIXTURE: ${{ steps.fixture.outputs.path }}
+        run: |
+          set -Eeuo pipefail
+          test -n "${PROD_ADMIN_BEARER_TOKEN:-}" || {
+            echo "NATIVE_SUMMARY_BLOCKED_MISSING_ADMIN_TOKEN=yes" >&2
+            exit 1
+          }
+
+          tournament_id="$(jq -er '.tournament_id | numbers' "$FIXTURE")"
+          expected_name="$(jq -er '.tournament_name | strings' "$FIXTURE")"
+          expected_elo="$(jq -er '.elo_enabled | booleans' "$FIXTURE")"
+          jq -e '.status=="published" and (.title|type=="string" and length>0) and (.body_text|type=="string" and length>0)' "$FIXTURE" >/dev/null
+
+          detail="$(curl -fsS --connect-timeout 10 --max-time 60 "${PROD_BASE_URL%/}/api/v1/tournaments/$tournament_id")"
+          tables="$(curl -fsS --connect-timeout 10 --max-time 60 "${PROD_BASE_URL%/}/api/v1/tournaments/$tournament_id/tables")"
+          results="$(curl -fsS --connect-timeout 10 --max-time 60 "${PROD_BASE_URL%/}/api/v1/tournaments/$tournament_id/results")"
+          elo="$(curl -fsS --connect-timeout 10 --max-time 60 "${PROD_BASE_URL%/}/api/v1/tournaments/$tournament_id/elo-settings")"
+
+          jq -e --arg name "$expected_name" '
+            .ok==true and .data.tournament.name==$name
+            and .data.tournament.provider_system=="local"
+            and .data.tournament.status=="completed"
+            and (.data.tournament.end_at|type=="string" and length>0)
+            and (.data.tournament.start_at >= "2026-12-11 00:00:00")
+            and ([.data.tournament.matches[] | select(.status=="completed")]|length) > 0
+            and ([.data.tournament.matches[] | select(.status!="completed")]|length) == 0
+          ' <<<"$detail" >/dev/null
+          jq -e '.ok==true and .data.tournament.status=="completed" and (.data.groups|length)>0' <<<"$tables" >/dev/null
+          jq -e '.ok==true and .data.tournament.status=="completed" and (.data.items|length)>0 and ([.data.items[]|select(.status!="completed")]|length)==0' <<<"$results" >/dev/null
+          jq -e --argjson expected "$expected_elo" '.ok==true and .data.tournament.elo_enabled==$expected' <<<"$elo" >/dev/null
+
+          echo "NATIVE_SUMMARY_CANONICAL_GUARD_OK=yes tournament_id=$tournament_id"
+
+      - name: Refuse overwrite and publish through admin API
+        id: publish
+        shell: bash
+        env:
+          FIXTURE: ${{ steps.fixture.outputs.path }}
+        run: |
+          set -Eeuo pipefail
+          tournament_id="$(jq -er '.tournament_id | numbers' "$FIXTURE")"
+          endpoint="${PROD_BASE_URL%/}/api/v1/tournaments/$tournament_id/summary/admin"
+          existing="$(curl -fsS --connect-timeout 10 --max-time 60 -H "Authorization: Bearer $PROD_ADMIN_BEARER_TOKEN" "$endpoint")"
+
+          if jq -e '.ok==true and .data.summary!=null' <<<"$existing" >/dev/null; then
+            echo "NATIVE_SUMMARY_SKIPPED_EXISTING=yes tournament_id=$tournament_id"
+            echo "skipped=yes" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          jq -e '.ok==true and .data.summary==null' <<<"$existing" >/dev/null
+
+          payload="$(jq -c '{title,body_text,status}' "$FIXTURE")"
+          saved="$(curl -fsS --connect-timeout 10 --max-time 60 -X PUT             -H "Authorization: Bearer $PROD_ADMIN_BEARER_TOKEN"             -H "Content-Type: application/json"             --data "$payload" "$endpoint")"
+          jq -e --argjson expected "$payload" '
+            .ok==true and .data.summary.title==$expected.title
+            and .data.summary.body_text==$expected.body_text
+            and .data.summary.status=="published"
+            and (.data.summary.published_at|type=="string" and length>0)
+          ' <<<"$saved" >/dev/null
+          echo "NATIVE_SUMMARY_PUBLISHED_VIA_ADMIN_API=yes tournament_id=$tournament_id"
+          echo "skipped=no" >> "$GITHUB_OUTPUT"
+
+      - name: Verify public readback
+        if: steps.publish.outputs.skipped != 'yes'
+        shell: bash
+        env:
+          FIXTURE: ${{ steps.fixture.outputs.path }}
+        run: |
+          set -Eeuo pipefail
+          tournament_id="$(jq -er '.tournament_id | numbers' "$FIXTURE")"
+          for attempt in $(seq 1 12); do
+            public="$(curl -fsS --connect-timeout 10 --max-time 60 "${PROD_BASE_URL%/}/api/v1/tournaments/$tournament_id/summary?cb=$RANDOM" || true)"
+            if jq -e --slurpfile expected "$FIXTURE" '
+              .ok==true and .data.summary.title==$expected[0].title
+              and .data.summary.body_text==$expected[0].body_text
+              and .data.summary.status=="published"
+              and (.data.summary.published_at|type=="string" and length>0)
+            ' <<<"$public" >/dev/null; then
+              echo "NATIVE_SUMMARY_PUBLIC_READBACK_OK=yes tournament_id=$tournament_id"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "NATIVE_SUMMARY_PUBLIC_READBACK_FAILED=yes tournament_id=$tournament_id" >&2
+          exit 1
