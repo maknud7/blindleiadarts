@@ -105,3 +105,15 @@ test("coexistence hard caps backend-v2 at two database connections", () => {
     /may not exceed 2/,
   );
 });
+
+test("hosted runtimes keep exactly one DB connection per environment", () => {
+  assert.throws(() => loadRuntimeConfig(baseEnv({ BD_BACKEND_V2_MAX_CONNECTIONS: "2" })), /exactly one/);
+  assert.throws(() => loadRuntimeConfig(baseEnv({ BD_APP_ENV: "prod", DB_TABLE_PREFIX: "bd_prod_", BD_BACKEND_V2_MAX_CONNECTIONS: "2" })), /exactly one/);
+});
+test("PROD backpressure is explicitly configured and TEST-only", () => {
+  const url = "https://prod.example.test/health/db-admission";
+  assert.equal(loadRuntimeConfig(baseEnv()).mysql.prodAdmissionUrl, null);
+  assert.equal(loadRuntimeConfig(baseEnv({ BD_BACKEND_V2_PROD_ADMISSION_URL: url })).mysql.prodAdmissionUrl, url);
+  assert.throws(() => loadRuntimeConfig(baseEnv({ BD_APP_ENV: "prod", DB_TABLE_PREFIX: "bd_prod_", BD_BACKEND_V2_PROD_ADMISSION_URL: url })), /TEST-only/);
+  assert.throws(() => loadRuntimeConfig(baseEnv({ BD_BACKEND_V2_PROD_ADMISSION_URL: "http://prod.example.test/health/db-admission" })), /HTTPS/);
+});

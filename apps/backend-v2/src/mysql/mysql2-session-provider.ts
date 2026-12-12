@@ -5,6 +5,7 @@ import {
 } from "mysql2/promise";
 
 import { asDbId } from "../contracts/scoring.js";
+import { ConnectionAdmission } from "./db-priority.js";
 import type {
   MySqlConnectionBudget,
   MySqlSessionProvider,
@@ -26,6 +27,7 @@ export interface MySql2SessionOptions {
   writable: boolean;
   connectionReuse?: MySqlConnectionReuse;
   idleConnectionTimeoutMs?: number;
+  beforeWork?: () => Promise<void>;
 }
 
 /**
@@ -47,6 +49,7 @@ export class MySql2SessionProvider implements MySqlSessionProvider {
   private readonly idleConnectionTimeoutMs: number;
   private reusableConnection: PromiseConnection | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
+  private closingConnection: Promise<void> | null = null;
 
   constructor(private readonly options: MySql2SessionOptions) {
     this.admission = new ConnectionAdmission(
@@ -93,9 +96,12 @@ export class MySql2SessionProvider implements MySqlSessionProvider {
     });
   }
 
+  queueMetrics() { return this.admission.snapshot(); }
+
   /** Close any reused physical connection, normally during graceful shutdown. */
   async close(): Promise<void> {
     this.clearIdleTimer();
+    if (this.closingConnection !== null) await this.closingConnection;
     const connection = this.reusableConnection;
     this.reusableConnection = null;
     if (connection !== null) {
@@ -107,6 +113,7 @@ export class MySql2SessionProvider implements MySqlSessionProvider {
     const release = await this.admission.acquire();
     let connection: PromiseConnection | null = null;
     try {
+      if (this.options.beforeWork) await this.options.beforeWork();
       this.clearIdleTimer();
       connection = await this.connectionForWork();
       return await work(connection);
@@ -130,6 +137,8 @@ export class MySql2SessionProvider implements MySqlSessionProvider {
   }
 
   private async connectionForWork(): Promise<PromiseConnection> {
+    // Do not open the replacement socket until the previous idle socket closed.
+    if (this.closingConnection !== null) await this.closingConnection;
     if (this.reuse === "idle-reuse" && this.reusableConnection !== null) {
       return this.reusableConnection;
     }
@@ -160,7 +169,11 @@ export class MySql2SessionProvider implements MySqlSessionProvider {
       this.idleTimer = null;
       if (this.reusableConnection !== connection) return;
       this.reusableConnection = null;
-      void closeConnection(connection);
+      const closing = closeConnection(connection);
+      this.closingConnection = closing;
+      void closing.finally(() => {
+        if (this.closingConnection === closing) this.closingConnection = null;
+      });
     }, this.idleConnectionTimeoutMs);
     this.idleTimer.unref();
   }
@@ -229,55 +242,6 @@ class MySql2Executor implements SqlExecutor {
       response.insertId = asDbId(rawInsertId);
     }
     return response;
-  }
-}
-
-class ConnectionAdmission {
-  private active = 0;
-  private readonly waiting: Array<{
-    resolve: (release: () => void) => void;
-    reject: (error: Error) => void;
-    timer: NodeJS.Timeout;
-  }> = [];
-
-  constructor(
-    private readonly limit: number,
-    private readonly timeoutMs: number,
-  ) {}
-
-  async acquire(): Promise<() => void> {
-    if (this.active < this.limit) {
-      this.active += 1;
-      return this.releaseFactory();
-    }
-
-    return new Promise<() => void>((resolve, reject) => {
-      const waiter = {
-        resolve,
-        reject,
-        timer: setTimeout(() => {
-          const index = this.waiting.indexOf(waiter);
-          if (index >= 0) this.waiting.splice(index, 1);
-          reject(new Error(`Backend v2 database connection capacity remained busy for ${this.timeoutMs} ms.`));
-        }, this.timeoutMs),
-      };
-      this.waiting.push(waiter);
-    });
-  }
-
-  private releaseFactory(): () => void {
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      const next = this.waiting.shift();
-      if (next) {
-        clearTimeout(next.timer);
-        next.resolve(this.releaseFactory());
-        return;
-      }
-      this.active -= 1;
-    };
   }
 }
 
