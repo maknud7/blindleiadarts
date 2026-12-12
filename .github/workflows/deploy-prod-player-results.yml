@@ -1,0 +1,134 @@
+name: Deploy Production player results
+on:
+  push:
+    branches: [develop]
+    paths: [.github/prod-player-results-release-request]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: deploy-production-player-results
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate immutable static-only release
+        run: |
+          set -Eeuo pipefail
+          marker=.github/prod-player-results-release-request
+          sha="$(tr -d '[:space:]' < "$marker")"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git diff --name-only HEAD^ HEAD)" = "$marker"
+          git checkout "$sha"
+          cat >/tmp/player-files <<'EOF'
+          packages/ui-assets/blindleia-palette.css
+          packages/ui-assets/match-detail-card.js
+          player/portal-content.js
+          player/shared-match-card-adapter.js
+          player/tournament-groups-detail.js
+          player/tournament-discovery-ux.js
+          player/player-tournament-enhancements.js
+          player/player-section-loader.js
+          player/index.html
+          EOF
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+      - name: Verify player result and leg starter regression tests
+        run: |
+          set -Eeuo pipefail
+          node --test apps/backend-v2/test/shared-match-leg-starter.test.mjs apps/backend-v2/test/player-result-navigation.test.mjs apps/backend-v2/test/player-finished-tournament-results.test.mjs
+          while read -r f; do
+            if [[ "$f" == *.js ]]; then
+              if [[ "$f" == player/* ]]; then node --input-type=module --check < "apps/$f"; else node --input-type=module --check < "$f"; fi
+            fi
+          done </tmp/player-files
+      - name: Build immutable release assets
+        run: |
+          bash infra/deploy/build-release.sh test
+          bash infra/deploy/build-release.sh prod
+          while read -r f; do test -s "dist/test/$f"; test -s "dist/prod/$f"; done </tmp/player-files
+      - name: Require successful full TEST deployment and exact tested static assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ github.sha }}
+          TEST_BASE: ${{ vars.TEST_BASE_URL || 'https://test.blindleiadarts.ingenting.org' }}
+        run: |
+          set -Eeuo pipefail
+          base="${TEST_BASE%/}"
+          for attempt in {1..100}; do
+            result="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-test.yml/runs?head_sha=$EXPECTED_SHA&per_page=5" --jq '.workflow_runs[0].conclusion // "pending"' || true)"
+            release="$(curl -fsS --max-time 15 "$base/release.json?cb=$RANDOM" || true)"
+            if [[ "$result" == success ]] && grep -Fq "$EXPECTED_SHA" <<<"$release"; then break; fi
+            if [[ "$attempt" == 100 ]]; then echo 'TEST deployment not verified; PROD unchanged'; exit 1; fi
+            sleep 10
+          done
+          while read -r f; do
+            mkdir -p "/tmp/player-test/$(dirname "$f")"
+            curl -fsSL --retry 3 --retry-all-errors --max-time 30 "$base/$f?cb=$RANDOM" -o "/tmp/player-test/$f"
+            cmp "dist/test/$f" "/tmp/player-test/$f"
+          done </tmp/player-files
+      - name: Install SFTP client
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Snapshot existing production files
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$SFTP_HOST"; test -n "$SFTP_USERNAME"; test -n "$SSHPASS"
+          mkdir -p /tmp/player-backup
+          while read -r f; do
+            mkdir -p "/tmp/player-backup/$(dirname "$f")"
+            if [[ "$f" == packages/ui-assets/blindleia-palette.css ]]; then opt=-; else opt=; fi
+            printf '%sget /www/blindleiadarts/prod/%s /tmp/player-backup/%s\n' "$opt" "$f" "$f"
+          done </tmp/player-files >/tmp/player-get
+          sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b /tmp/player-get "$SFTP_USERNAME@$SFTP_HOST"
+          while read -r f; do
+            if [[ "$f" != packages/ui-assets/blindleia-palette.css ]]; then test -s "/tmp/player-backup/$f"; fi
+          done </tmp/player-files
+      - uses: actions/upload-artifact@v4
+        with:
+          name: player-results-prod-before-${{ github.sha }}
+          path: /tmp/player-backup
+          retention-days: 30
+      - name: Publish static files and verify; rollback on error
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          remote=/www/blindleiadarts/prod
+          sftp_run(){ sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b "$1" "$SFTP_USERNAME@$SFTP_HOST"; }
+          rollback(){
+            trap - ERR
+            while read -r f; do
+              if [[ -f "/tmp/player-backup/$f" ]]; then printf 'put /tmp/player-backup/%s %s/%s\n' "$f" "$remote" "$f"; else printf -- '-rm %s/%s\n' "$remote" "$f"; fi
+            done </tmp/player-files >/tmp/player-rollback
+            sftp_run /tmp/player-rollback
+            exit 1
+          }
+          trap rollback ERR
+          while read -r f; do
+            mkdir -p "/tmp/player-verify/$(dirname "$f")"
+            printf 'put dist/prod/%s %s/%s\nget %s/%s /tmp/player-verify/%s\n' "$f" "$remote" "$f" "$remote" "$f" "$f"
+          done </tmp/player-files >/tmp/player-put
+          sftp_run /tmp/player-put
+          while read -r f; do
+            cmp "dist/prod/$f" "/tmp/player-verify/$f"
+            curl -fsSL --retry 5 --retry-all-errors --max-time 30 "https://blindleiadarts.ingenting.org/$f?cb=$RANDOM" -o /tmp/player-http
+            cmp "dist/prod/$f" /tmp/player-http
+          done </tmp/player-files
+          trap - ERR
+          echo PLAYER_RESULTS_PROD_EXACT=yes
