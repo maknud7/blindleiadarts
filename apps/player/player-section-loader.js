@@ -1,4 +1,4 @@
-const VERSION = "20261201-player-home-calendar-01";
+const VERSION = "20261212-results-01";
 const loaded = new Map();
 const deferredLoaded = new Set();
 

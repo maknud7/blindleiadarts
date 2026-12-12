@@ -29,10 +29,10 @@ document.addEventListener("click",event=>{
   const open=source?.closest("[data-open]");
   if(open){ activeTournamentId=Number(open.getAttribute("data-open")||0); schedule(); }
   const groupTab=source?.closest('dialog.tdx-detail .tdx-detail-tabs [data-tab="groups"]');
-  if(groupTab&&activeTournamentId){
+  if(groupTab&&(Number(groupTab.closest("dialog")?.dataset.tournamentId)||activeTournamentId)){
     event.preventDefault();
     event.stopPropagation();
-    openGroups(activeTournamentId,groupTab);
+    openGroups(Number(groupTab.closest("dialog")?.dataset.tournamentId)||activeTournamentId,groupTab);
   }
 },true);
 function schedule(){ clearTimeout(timer); timer=setTimeout(enhance,40); }
@@ -53,7 +53,7 @@ async function load(id){
 
 function enhance(){
   const dialog=document.querySelector("dialog.tdx-detail");
-  if(!dialog?.open||!activeTournamentId) return;
+  if(!dialog?.open||!(Number(dialog.dataset.tournamentId)||activeTournamentId)) return;
   const tabs=dialog.querySelector(".tdx-detail-tabs");
   if(!tabs) return;
   if(!tabs.querySelector('[data-tab="groups"]')){

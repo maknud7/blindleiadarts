@@ -21,6 +21,10 @@ let personalPlayerId = 0;
 let confirmedPlayedIds = new Set();
 let historyCacheKey = "";
 let historyRequest = null;
+let detailRevision = 0;
+let resultSelection = "all";
+let resultData = null;
+let resultError = "";
 
 function token(){ return localStorage.getItem("bd:token") || ""; }
 function clubId(){ return Number(document.getElementById("clubSelect")?.value || localStorage.getItem("bd:playerClubId") || 0); }
@@ -112,7 +116,7 @@ style.textContent=`
   .tdx-fact{background:#f7fafc;border-radius:14px;padding:12px}.tdx-fact small{display:block;text-transform:uppercase;letter-spacing:.08em;color:#7a8ca0;font-size:10px;font-weight:900;margin-bottom:4px}.tdx-fact strong{color:#0b2b50;font-size:15px}
   .tdx-detail-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:#e9eff5;padding:4px;border-radius:14px;position:sticky;top:73px;z-index:1}
   .tdx-detail-tabs button{border:0;border-radius:10px;background:transparent;min-height:40px;font-weight:800;color:#6a7d91}.tdx-detail-tabs button.active{background:#fff;color:#0b2b50}
-  .tdx-section{background:#fff;border:1px solid #dce5ed;border-radius:18px;padding:16px}.tdx-section h3{margin:0 0 12px;color:#0b2b50;font-size:18px}
+  .tdx-results{display:grid;gap:12px;min-width:0}.tdx-results h3{margin:0}.tdx-result-switch{display:flex;gap:8px}.tdx-result-switch button{flex:1;min-height:44px;border:1px solid #c9d8e6;background:#fff;color:#174f91;box-shadow:none;border-radius:10px}.tdx-result-switch button[aria-pressed=true]{background:#174f91;color:#fff}.tdx-result-picker{display:grid;gap:5px;font-size:13px;color:#526b82}.tdx-result-picker select{width:100%;min-height:44px}.tdx-result-counts{display:flex;gap:8px;flex-wrap:wrap}.tdx-result-counts span{flex:1;min-width:65px;padding:9px;background:#f4f7fa;border-radius:8px;text-align:center;font-size:12px;color:#526b82}.tdx-result-counts strong{display:block;font-size:20px;color:#0b2b50}.tdx-result-list{display:grid;gap:8px}.tdx-results .tdx-result-match{display:grid!important;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px 10px;align-items:center;background:#fff!important;color:#0b2b50!important;border:1px solid #dce5ed!important;border-radius:12px!important;min-height:80px;width:100%;text-align:left;box-shadow:none!important;padding:10px!important}.tdx-result-match>small{grid-column:1/-1;color:#647991;font-size:11px}.tdx-result-side{min-width:0;display:grid;gap:4px;font-size:13px;overflow-wrap:anywhere}.tdx-result-side:last-child{text-align:right}.tdx-result-side>span{font-size:11px;color:#647991}.tdx-result-side.is-winner>b{color:#176b35}.tdx-result-score{font-size:20px;white-space:nowrap;font-variant-numeric:tabular-nums}.tdx-section{background:#fff;border:1px solid #dce5ed;border-radius:18px;padding:16px}.tdx-section h3{margin:0 0 12px;color:#0b2b50;font-size:18px}
   .tdx-person{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 0;border-top:1px solid #e7edf2}.tdx-person:first-of-type{border-top:0}.tdx-person strong{color:#0b2b50}.tdx-person small{color:#788a9c}
   .tdx-actions{position:fixed;left:0;right:0;bottom:0;background:rgba(255,255,255,.96);backdrop-filter:blur(14px);border-top:1px solid #dce5ed;padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:grid;gap:8px}
   .tdx-actions button{min-height:50px;border-radius:14px;font-size:17px;font-weight:850}.tdx-actions .ghost{background:#fff;color:#0b2b50;border:1px solid #d7e1e9}
@@ -191,10 +195,13 @@ function rowHtml(t){
 }
 
 async function openDetail(id){
+  const revision=++detailRevision;
+  resultData=null;resultError="";resultSelection="all";
+  dialog.dataset.tournamentId=String(id);
   dialog.innerHTML=`<div class="tdx-page"><div class="tdx-page-head"><button class="tdx-back">‹</button><div class="tdx-page-title"><h2>Turnering</h2><p>Henter detaljer …</p></div></div></div>`;
   dialog.querySelector(".tdx-back")?.addEventListener("click",()=>dialog.close()); if(!dialog.open)dialog.showModal();
-  try{ const detail=await api(`/tournaments/${id}`); const t=detail.tournament||detail; const players=Array.isArray(t.registrations)?t.registrations:[]; const matches=Array.isArray(t.matches)?t.matches:[]; renderDetail(t,players,matches,regFor(t),"overview"); }
-  catch(error){ dialog.innerHTML=`<div class="tdx-page"><div class="tdx-page-head"><button class="tdx-back">‹</button><div class="tdx-page-title"><h2>Kunne ikke åpne turneringen</h2><p>${esc(error.message)}</p></div></div></div>`; dialog.querySelector('.tdx-back')?.addEventListener('click',()=>dialog.close()); }
+  try{ const detail=await api(`/tournaments/${id}`); if(revision!==detailRevision||!dialog.open)return; const t=detail.tournament||detail; const players=Array.isArray(t.registrations)?t.registrations:[]; const matches=Array.isArray(t.matches)?t.matches:[]; const finished=["completed","archived"].includes(String(t.status)); resultSelection=personalPlayerId&&calendarScope==="mine"?"mine":"all"; renderDetail(t,players,matches,regFor(t),finished?"results":"overview"); }
+  catch(error){ if(revision!==detailRevision||!dialog.open)return; dialog.innerHTML=`<div class="tdx-page"><div class="tdx-page-head"><button class="tdx-back">‹</button><div class="tdx-page-title"><h2>Kunne ikke åpne turneringen</h2><p>${esc(error.message)}</p></div></div></div>`; dialog.querySelector('.tdx-back')?.addEventListener('click',()=>dialog.close()); }
 }
 function renderDetail(t,players,matches,reg,tab){
   const completed=matches.filter(m=>String(m.status)==="completed"); const participantCount=players.filter(p=>String(p.status)!=="withdrawn").length; const finished=isFinished(t);
@@ -202,7 +209,7 @@ function renderDetail(t,players,matches,reg,tab){
   if(preservedAdminTab) preservedAdminTab.classList.remove("active");
   dialog.innerHTML=`<div class="tdx-page"><div class="tdx-page-head"><button class="tdx-back">‹</button><div class="tdx-page-title"><h2>${esc(t.name)}</h2><p>${esc(fmtDate(t.start_at))}${fmtTime(t.start_at)?` · ${esc(fmtTime(t.start_at))}`:""}</p></div></div>
     <div class="tdx-content"><div class="tdx-hero"><div class="tdx-status-row"><span class="tdx-pill">${esc(publicStatus(t))}</span>${reg&&!finished?`<span class="tdx-pill">${esc(statusLabel(reg.status))}</span>`:""}</div><h1>${esc(t.name)}</h1><div class="tdx-facts"><div class="tdx-fact"><small>Når</small><strong>${esc(fmtLong(t.start_at))}</strong></div><div class="tdx-fact"><small>Deltakere</small><strong>${participantCount}</strong></div><div class="tdx-fact"><small>Kamper</small><strong>${matches.length}</strong></div><div class="tdx-fact"><small>Ferdige</small><strong>${completed.length}</strong></div></div></div>
-    <div class="tdx-detail-tabs"><button class="${tab==="overview"?"active":""}" data-tab="overview">Oversikt</button><button data-tab="groups">Grupper</button><button class="${tab==="players"?"active":""}" data-tab="players">Deltakere</button></div>${tab==="players"?playersHtml(players):overviewHtml(t,players,matches)}</div>${actionsHtml(t,reg)}</div>`;
+    <div class="tdx-detail-tabs">${["completed","archived"].includes(String(t.status))?`<button class="${tab==="results"?"active":""}" data-tab="results">Resultater</button>`:""}<button class="${tab==="overview"?"active":""}" data-tab="overview">Oversikt</button><button data-tab="groups">Grupper</button><button class="${tab==="players"?"active":""}" data-tab="players">Deltakere</button></div>${tab==="results"?`<section class="tdx-section tdx-results"><p class="muted">Henter resultater …</p></section>`:tab==="players"?playersHtml(players):overviewHtml(t,players,matches)}</div>${actionsHtml(t,reg)}</div>`;
   const detailTabs=dialog.querySelector(".tdx-detail-tabs");
   if(preservedAdminTab&&detailTabs) detailTabs.appendChild(preservedAdminTab);
   dialog.querySelector('.tdx-back')?.addEventListener('click',()=>dialog.close());
@@ -211,7 +218,68 @@ function renderDetail(t,players,matches,reg,tab){
     b.addEventListener('click',()=>renderDetail(t,players,matches,reg,b.dataset.tab));
   });
   dialog.querySelectorAll('[data-action]').forEach(b=>b.addEventListener('click',()=>performAction(t,b.dataset.action)));
+  if(tab==="results")void showFinishedResults(t,players);
 }
+
+// Completed tournament results use the existing canonical results endpoint once.
+// Filtering is local; opening a match reuses the shared detailed match card.
+function resultId(value){const n=Number(value);return Number.isSafeInteger(n)&&n>0?String(n):"";}
+function resultNumber(value){return value==null||value===""?null:Number.isFinite(Number(value))?Number(value):null;}
+function resultAvg(value){const n=resultNumber(value);return n===null?"–":n.toLocaleString("nb-NO",{minimumFractionDigits:2,maximumFractionDigits:2});}
+function buildResultModel(matches,registrations,ownId,selection){
+  const done=(Array.isArray(matches)?matches:[]).filter(m=>String(m.status)==="completed"&&resultId(m.id));
+  const people=new Map();
+  for(const m of done)for(const side of ["a","b"]){
+    const id=resultId(m["player_"+side+"_id"]);
+    if(id&&!people.has(id))people.set(id,String(m["player_"+side+"_name"]||"Spiller "+id));
+  }
+  for(const r of registrations||[]){
+    const id=resultId(r.player_id||r.id);
+    if(id&&people.has(id))people.set(id,String(r.display_name||r.player_name||people.get(id)));
+  }
+  const mine=resultId(ownId);
+  const selected=selection==="mine"?mine:resultId(selection);
+  const valid=selection==="all"||(selection==="mine"&&people.has(mine))||people.has(selected);
+  const current=valid?selection:"all";
+  const player=current==="all"?"":selected;
+  const visible=done.filter(m=>!player||[resultId(m.player_a_id),resultId(m.player_b_id)].includes(player));
+  const wins=player?visible.filter(m=>resultId(m.winner_player_id)===player).length:0;
+  const losses=player?visible.filter(m=>resultId(m.winner_player_id)&&resultId(m.winner_player_id)!==player).length:0;
+  return {done,people:[...people].sort((a,b)=>a[1].localeCompare(b[1],"nb-NO")),mine:people.has(mine)?mine:"",current,player,visible,wins,losses,draws:visible.length-wins-losses};
+}
+async function showFinishedResults(t,players){
+  const section=dialog.querySelector(".tdx-results");if(!section)return;
+  const revision=detailRevision;
+  if(!resultData&&!resultError){
+    try{const data=await api(`/tournaments/${t.id}/results`);if(revision!==detailRevision)return;
+      if(!Array.isArray(data?.items))throw Error("Resultatlisten mangler.");
+      resultData=data.items;
+    }catch(error){if(revision!==detailRevision)return;resultError=error.message||"Kunne ikke hente resultater.";}
+  }
+  if(!section.isConnected||revision!==detailRevision||!dialog.open)return;
+  if(resultError){section.innerHTML=`<h3>Resultater</h3><p class="muted">${esc(resultError)}</p><button type="button" class="ghost" data-results-retry>Prøv igjen</button>`;section.querySelector("[data-results-retry]").onclick=()=>{resultError="";section.innerHTML="<p>Henter resultater …</p>";void showFinishedResults(t,players);};return;}
+  const paint=()=>{
+    const model=buildResultModel(resultData,players,personalPlayerId,resultSelection);resultSelection=model.current;
+    const opts=model.people.map(([id,name])=>`<option value="${id}" ${model.current===id?"selected":""}>${esc(name)}</option>`).join("");
+    section.innerHTML=`<h3>Resultater</h3><div class="tdx-result-switch"><button type="button" data-result-filter="all" aria-pressed="${model.current==="all"}">Alle kamper</button>${model.mine?`<button type="button" data-result-filter="mine" aria-pressed="${model.current==="mine"}">Mine kamper</button>`:""}</div><label class="tdx-result-picker">Velg spiller<select aria-label="Velg spiller"><option value="">Alle spillere</option>${opts}</select></label>${model.player?`<div class="tdx-result-counts"><span><strong>${model.visible.length}</strong> Kamper</span><span><strong>${model.wins}</strong> Seire</span><span><strong>${model.losses}</strong> Tap</span>${model.draws?`<span><strong>${model.draws}</strong> Uavgjort</span>`:""}</div>`:""}<p class="muted">${model.visible.length} fullførte kamper · Trykk for kampdetaljer</p><div class="tdx-result-list">${model.visible.map(m=>{
+      const id=resultId(m.id),a=resultId(m.player_a_id),b=resultId(m.player_b_id),winner=resultId(m.winner_player_id);
+      const al=resultNumber(m.player_a_legs),bl=resultNumber(m.player_b_legs);
+      const score=al===null||bl===null?"–":`${al}–${bl}`;
+      const outcome=model.player?(winner===model.player?"Seier":winner?"Tap":"Uavgjort"):"";
+      return `<button type="button" class="tdx-result-match" data-result-match="${id}"><small>${esc(m.round_label||m.bracket_label||m.group_name||"Kamp")}${outcome?" · "+outcome:""}</small><span class="tdx-result-side ${winner===a?"is-winner":""}"><b>${esc(m.player_a_name||"Spiller A")}</b><span>3DA ${resultAvg(m.player_a_average)}</span></span><strong class="tdx-result-score">${score}</strong><span class="tdx-result-side ${winner===b?"is-winner":""}"><b>${esc(m.player_b_name||"Spiller B")}</b><span>3DA ${resultAvg(m.player_b_average)}</span></span></button>`;
+    }).join("")||'<p class="muted">Ingen fullførte kamper i dette utvalget.</p>'}</div>`;
+    const select=section.querySelector("select");select.value=model.player||"";
+    select.onchange=()=>{resultSelection=select.value||"all";paint();};
+    section.querySelectorAll("[data-result-filter]").forEach(b=>b.onclick=()=>{resultSelection=b.dataset.resultFilter;paint();});
+    section.querySelectorAll("[data-result-match]").forEach(b=>b.onclick=async()=>{
+      if(b.disabled)return;b.disabled=true;
+      try{const {openSharedMatchCard}=await import("../../packages/ui-assets/match-detail-card.js?v=20260831-1035");await openSharedMatchCard(Number(b.dataset.resultMatch));}
+      catch(error){b.title=error.message||"Kunne ikke åpne kampkort";const note=document.createElement("p");note.className="muted";note.textContent=b.title;b.after(note);}
+      finally{b.disabled=false;}
+    });
+  };paint();
+}
+
 function overviewHtml(t,players,matches){ const active=players.filter(p=>String(p.status)!=="withdrawn"); return `<div class="tdx-section"><h3>${isFinished(t)?"Oppsummering":"Om turneringen"}</h3><p class="muted">${active.length} ${active.length===1?"deltaker":"deltakere"} · ${matches.filter(m=>String(m.status)==="completed").length} ferdige kamper. Se Grupper for tabell og kamper, eller Deltakere for spillerlisten.</p></div>`; }
 function playersHtml(players){ const active=players.filter(p=>String(p.status)!=="withdrawn"); return `<div class="tdx-section"><h3>Deltakere (${active.length})</h3>${active.length?active.map(p=>{const playerId=Number(p.player_id||p.id||0);return `<div class="tdx-person" data-tdx-player-id="${playerId}"><span><strong>${esc(p.display_name||p.player_name||"Spiller")}</strong>${p.nickname?`<small> · ${esc(p.nickname)}</small>`:""}</span><small>${esc(statusLabel(p.status))}</small></div>`;}).join(""):`<p class="muted">Ingen deltakere registrert ennå.</p>`}</div>`; }
 function actionsHtml(t,reg){
