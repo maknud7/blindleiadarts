@@ -493,6 +493,9 @@ async function openMatchDetail(matchId) {
         <h3>Legs</h3>
         ${(data.legs || []).length ? data.legs.map((leg) => {
           const winner = Number(leg.winner_player_id) === Number(match.player_a_id) ? match.player_a_name : Number(leg.winner_player_id) === Number(match.player_b_id) ? match.player_b_name : "—";
+          const starterId=Number(leg.starting_player_id||0);
+          const starterName=starterId>0&&starterId===Number(match.player_a_id)?match.player_a_name:starterId>0&&starterId===Number(match.player_b_id)?match.player_b_name:"";
+          const starterText=starterName?"Starter: "+starterName:"Startspiller ikke registrert";
           const legVisits = [...(visitsByLeg.get(Number(leg.leg_number)) || [])].sort((left, right) => {
             const byVisit = Number(left.visit_number || 0) - Number(right.visit_number || 0);
             if (byVisit !== 0) return byVisit;
@@ -502,8 +505,8 @@ async function openMatchDetail(matchId) {
             return leftOrder - rightOrder || Number(left.id || 0) - Number(right.id || 0);
           });
           return `<article class="leg-card">
-            <button type="button" class="leg-card-toggle" data-leg="${Number(leg.leg_number)}"><span><strong>Leg ${Number(leg.leg_number)}</strong><small>${esc(winner)} vant</small></span><span>${Number(leg.player_a_average || 0) > 0 ? Number(leg.player_a_average).toFixed(2) : "—"} · ${Number(leg.player_b_average || 0) > 0 ? Number(leg.player_b_average).toFixed(2) : "—"}</span></button>
-            <div class="leg-visits hidden" data-leg-visits="${Number(leg.leg_number)}">${legVisits.length ? legVisits.map((visit) => `<div class="visit-row ${Number(visit.player_id) === Number(match.player_a_id) ? "visit-player-a" : "visit-player-b"}" data-visit-number="${Number(visit.visit_number || 0)}"><span class="visit-player-name">${Number(visit.player_id) === Number(match.player_a_id) ? esc(match.player_a_name) : esc(match.player_b_name)}</span><strong class="visit-score">${Number(visit.score)}</strong><span class="visit-remaining">${visit.is_bust ? "Bust" : `${Number(visit.remaining_after)} igjen`}</span></div>`).join("") : `<p class="muted">Ingen kastdetaljer lagret for dette leget.</p>`}</div>
+            <button type="button" class="leg-card-toggle" data-leg="${Number(leg.leg_number)}"><span><strong>Leg ${Number(leg.leg_number)}</strong><small>${esc(winner)} vant</small><small style="display:block;color:#174f91;font-weight:700">${esc(starterText)}</small></span><span>${Number(leg.player_a_average || 0) > 0 ? Number(leg.player_a_average).toFixed(2) : "—"} · ${Number(leg.player_b_average || 0) > 0 ? Number(leg.player_b_average).toFixed(2) : "—"}</span></button>
+            <div class="leg-visits hidden" data-leg-visits="${Number(leg.leg_number)}"><p style="color:#174f91;font-weight:700;font-size:.8rem;margin:5px 0">${esc(starterText)}</p>${legVisits.length ? legVisits.map((visit) => `<div class="visit-row ${Number(visit.player_id) === Number(match.player_a_id) ? "visit-player-a" : "visit-player-b"}" data-visit-number="${Number(visit.visit_number || 0)}"><span class="visit-player-name">${Number(visit.player_id) === Number(match.player_a_id) ? esc(match.player_a_name) : esc(match.player_b_name)}</span><strong class="visit-score">${Number(visit.score)}</strong><span class="visit-remaining">${visit.is_bust ? "Bust" : `${Number(visit.remaining_after)} igjen`}</span></div>`).join("") : `<p class="muted">Ingen kastdetaljer lagret for dette leget.</p>`}</div>
           </article>`;
         }).join("") : `<p class="muted">Ingen leg-detaljer lagret for denne kampen.</p>`}
       </div>`;
