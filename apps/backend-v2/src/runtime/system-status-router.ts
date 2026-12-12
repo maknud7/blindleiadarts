@@ -23,6 +23,7 @@ export class SystemStatusRouter {
     private readonly tournaments: MySqlTournamentCatalogReadRepository,
     private readonly equipment: MySqlEquipmentAdminRepository,
     private readonly scoliaDashboard: MySqlScoliaDashboardRepository,
+    private readonly projectionJobs?: { status(): Promise<{ ready: boolean; pending: number; running: number; completed: number; failed: number; lastMaintenance: string | null }> },
   ) {}
 
   async handle(
@@ -60,6 +61,7 @@ export class SystemStatusRouter {
       }
     }
 
+    const jobs = this.projectionJobs && String(admin.role) === "super_admin" ? await this.projectionJobs.status() : undefined;
     const realtimeEnabled = this.config.realtime.websocketUrl !== null;
     return {
       statusCode: 200,
@@ -67,7 +69,9 @@ export class SystemStatusRouter {
         ok: true,
         environment: this.config.environment,
         server_time: new Date().toISOString(),
+        ...(jobs ? { background_jobs: jobs } : {}),
         services: [
+          ...(jobs ? [{ key: "background_jobs", label: "Etterberegning og nattjobb", status: !jobs.ready || jobs.failed ? "warning" : "ok", detail: `${jobs.pending} venter · ${jobs.running} kjører · ${jobs.completed} ferdig · ${jobs.failed} feilet. Nattjobb: ${jobs.lastMaintenance ?? "ikke kjørt"}.` }] : []),
           {
             key: "api",
             label: "Backend v2 API",

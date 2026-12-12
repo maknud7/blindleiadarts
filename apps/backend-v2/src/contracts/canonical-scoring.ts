@@ -33,6 +33,7 @@ export type RecordVisitResult =
       readonly player_id: DbId;
       readonly evaluation: EvaluatedVisit;
       readonly match_completed: boolean;
+      readonly projections_queued?: boolean;
     };
 
 export type UndoVisitResult =

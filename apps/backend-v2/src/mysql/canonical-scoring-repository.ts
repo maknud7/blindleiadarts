@@ -22,6 +22,7 @@ export type RecordVisitWriteResult =
       readonly player_id: DbId;
       readonly evaluation: EvaluatedVisit;
       readonly match_completed: boolean;
+      readonly projections_queued?: boolean;
     };
 
 export type StartMatchWriteResult =
@@ -107,6 +108,7 @@ export class MySqlCanonicalScoringRepository {
   constructor(
     private readonly sessions: MySqlSessionProvider,
     private readonly runtimePrefix: TablePrefix,
+    private readonly enqueueProjections?: (sql: SqlExecutor, matchId: DbId) => Promise<boolean>,
   ) {}
 
   async startMatch(command: StartMatchCommand): Promise<StartMatchWriteResult> {
@@ -194,6 +196,7 @@ export class MySqlCanonicalScoringRepository {
 
       await this.rebuildMatchStatistics(transaction, match.id);
 
+      const queued = matchCompleted && this.enqueueProjections ? await this.enqueueProjections(transaction, match.id) : false;
       return {
         kind: "recorded",
         match_id: match.id,
@@ -201,6 +204,7 @@ export class MySqlCanonicalScoringRepository {
         player_id: currentPlayerId,
         evaluation,
         match_completed: matchCompleted,
+        ...(queued ? { projections_queued: true } : {}),
       };
     });
   }

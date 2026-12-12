@@ -15,6 +15,7 @@ import { MySqlLinearRankingProjection } from "./mysql/linear-ranking-projection.
 import { MySqlMembershipEligibilityRepository } from "./mysql/membership-eligibility-repository.js";
 import { MySql2SessionProvider } from "./mysql/mysql2-session-provider.js";
 import { requestDbPriority, withDbPriority } from "./mysql/db-priority.js";
+import { MatchProjectionJobs } from "./mysql/match-projection-jobs.js";
 import { MySqlPlayerLiveReadRepository } from "./mysql/player-live-read-repository.js";
 import { MySqlPublicLiveReadRepository } from "./mysql/public-live-read-repository.js";
 import { MySqlRuntimeHealthRepository } from "./mysql/runtime-health-repository.js";
@@ -77,7 +78,10 @@ const sessions = new MySql2SessionProvider({
   connectionReuse: "idle-reuse",
   idleConnectionTimeoutMs: config.mysql.idleConnectionTimeoutMs,
 });
-const scoringRepository = new MySqlCanonicalScoringRepository(sessions, config.prefixes.runtime);
+const projectionJobs = config.environment === "test" && mutationsAllowed(config) && config.prefixes.runtime === "bd_test_"
+  ? new MatchProjectionJobs(sessions, config.prefixes.runtime) : undefined;
+const scoringRepository = new MySqlCanonicalScoringRepository(sessions, config.prefixes.runtime,
+  projectionJobs ? (sql, matchId) => projectionJobs.enqueue(sql, matchId) : undefined);
 const scoringState = new MySqlCanonicalScoringState(sessions, config.prefixes.runtime);
 const playoffs = new MySqlCanonicalPlayoffReconciliation(sessions, config.prefixes.runtime);
 const elo = new MySqlCanonicalEloLedger(sessions, config.prefixes.runtime);
@@ -164,6 +168,7 @@ const equipmentRuntime = new EquipmentAdminRouter(
   equipment,
   scoliaAdmin,
   scoliaDashboard,
+  projectionJobs,
 );
 const tournaments = new MySqlTournamentRuntimeRepository(sessions, config.prefixes.runtime);
 const tournamentCatalogReads = new MySqlTournamentCatalogReadRepository(sessions, config.prefixes.runtime);
@@ -682,6 +687,7 @@ function handleCors(request: IncomingMessage, response: ServerResponse): boolean
 }
 
 server.listen(config.port, config.host, () => {
+  projectionJobs?.start();
   console.log(JSON.stringify({
     event: "backend_v2_started",
     environment: config.environment,
@@ -710,6 +716,7 @@ function shutdown(signal: string): void {
         process.exitCode = 1;
       }
       try {
+        await projectionJobs?.stop();
         await sessions.close();
       } catch (closeError) {
         console.error("backend-v2 MySQL shutdown failed", closeError);

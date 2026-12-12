@@ -101,16 +101,22 @@ export class CanonicalScoringService implements CanonicalScoringPort {
 
     // A newly recorded non-final visit cannot change advancement or season
     // placement. Preserve the legacy reconciliation path for duplicate writes.
-    const needsResultReconciliation = result.kind !== "recorded" || result.match_completed;
-    if (needsResultReconciliation && matchId !== null && await withDbPriority("critical", () => this.state.matchIsCompleted(matchId))) {
-      // Preserve synchronous durability/retry semantics and the existing order.
-      // These are lower-priority DB units, not fire-and-forget jobs.
-      await withDbPriority("background", () => this.elo.applyCompletedMatch(matchId));
+    if (result.kind === "recorded" && result.projections_queued) {
+      // The durable job was committed atomically with the final visit.
+      // Keep advancement synchronous; defer ranking work, not the result.
+      await withDbPriority("critical", () => this.playoffs.afterMutation(result.match_id, false));
+    } else {
+      const needsResultReconciliation = result.kind !== "recorded" || result.match_completed;
+      if (needsResultReconciliation && matchId !== null && await withDbPriority("critical", () => this.state.matchIsCompleted(matchId))) {
+        // Preserve synchronous durability/retry semantics and the existing order.
+        // These are lower-priority DB units, not fire-and-forget jobs.
+        await withDbPriority("background", () => this.elo.applyCompletedMatch(matchId));
+      }
+      if (needsResultReconciliation) await withDbPriority("critical", () => this.playoffs.afterMutation(matchId, false));
+      // Keep the tournament-start ELO baseline available before the first result.
+      await withDbPriority("background", () => this.tournamentElo.syncTournamentElo(matchId));
+      if (needsResultReconciliation) await withDbPriority("background", () => this.ranking.reconcileLinearRanking(matchId));
     }
-    if (needsResultReconciliation) await withDbPriority("critical", () => this.playoffs.afterMutation(matchId, false));
-    // Keep the tournament-start ELO baseline available before the first result.
-    await withDbPriority("background", () => this.tournamentElo.syncTournamentElo(matchId));
-    if (needsResultReconciliation) await withDbPriority("background", () => this.ranking.reconcileLinearRanking(matchId));
     await this.realtime.publishRefresh({
       kiosk_id: command.kiosk_id,
       match_id: matchId,
