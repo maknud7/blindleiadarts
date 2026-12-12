@@ -1,0 +1,24 @@
+name: Verify kiosk touch response
+on:
+  push:
+    branches: [diagnostics/prod-elo-status-20261211]
+    paths: [.github/workflows/test-kiosk-touch-response.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4ba8398a7c93aa21d7a9de27f4ab77cd21270e88
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --check apps/kiosk/app.js
+          node --check apps/kiosk/kiosk-ux-v2.js
+          node --check apps/kiosk/kiosk-fine-polish.js
+          node --check apps/kiosk/kiosk-brand-v3.js
+          node --test apps/backend-v2/test/legacy-kiosk-touch-response.test.mjs apps/backend-v2/test/legacy-kiosk-optimistic-queue.test.mjs
