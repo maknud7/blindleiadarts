@@ -38,7 +38,7 @@ const sectionModules = Object.freeze({
     "./pairing-claim.js?v=20261104-terminal-ux-freeze-01",
   ],
   superadmin: [
-    "./health-tracker.js?v=20260920-admin-perf-01",
+    "./health-tracker.js?v=20261212-projection-jobs-01",
     "./activity-admin.js?v=20260920-admin-perf-01",
     "./superadmin-identity-audit.js?v=20260920-admin-perf-01",
   ],

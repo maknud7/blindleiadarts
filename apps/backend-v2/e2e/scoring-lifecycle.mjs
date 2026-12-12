@@ -96,6 +96,12 @@ try {
   assert.equal(checkout.result.match_completed, true);
   assert.equal(checkout.result.evaluation.score, 161);
   assert.equal(checkout.result.evaluation.is_checkout, true);
+  // When the TEST outbox is ready, final checkout and its job must both exist.
+  if (checkout.result.projections_queued) {
+    const job=await one(`SELECT status, tournament_id FROM \`${prefix}match_projection_jobs\` WHERE match_id=?`,[fixture.match]);
+    assert.equal(String(job.tournament_id),fixture.tournament);
+    assert.ok(["pending","completed"].includes(job.status));
+  }
 
   const completedMatch = await one(
     `SELECT status, CAST(winner_player_id AS CHAR) AS winner_player_id FROM \`${prefix}matches\` WHERE id=?`,
@@ -218,6 +224,7 @@ async function cleanupFixture() {
   try {
     await provider.withConnection(async (sql) => {
       if (fixture.match) {
+        await sql.execute(`DELETE FROM \`${prefix}match_projection_jobs\` WHERE match_id=?`, [fixture.match]);
         await sql.execute(`DELETE FROM \`${prefix}match_statistics\` WHERE match_id=?`, [fixture.match]);
         await sql.execute(`DELETE FROM \`${prefix}live_match_states\` WHERE match_id=?`, [fixture.match]);
         await sql.execute(`DELETE FROM \`${prefix}visits\` WHERE match_id=?`, [fixture.match]);

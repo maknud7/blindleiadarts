@@ -267,6 +267,22 @@ async function identityHealthProbe() {
   }
 }
 
+async function backgroundJobsProbe() {
+  const token=localStorage.getItem("bd:token")||"";
+  if(!token)return null;
+  const me=await window.BlindleiaApp?.session?.resolve?.();
+  if(me?.role!=="super_admin")return null;
+  const started=performance.now();
+  try {
+    const response=await fetch("../api/v1/system/status",{headers:{Authorization:"Bearer "+token},cache:"no-store",signal:AbortSignal.timeout(12000)});
+    const payload=await response.json();
+    const jobs=payload.data?.background_jobs??payload.background_jobs;
+    if(!jobs)return null;
+    const audit=jobs.lastAudit??{};
+    return {name:"background_jobs",label:"Etterberegning og nattlig kontroll",status:jobs.failed?"fail":!jobs.ready||jobs.pending||!jobs.lastMaintenance||audit.elo_drift||audit.season_drift||audit.statistics_drift?"warn":"ok",ms:Math.round(performance.now()-started),detail:{ventende:jobs.pending,kjører:jobs.running,ferdige:jobs.completed,feilet:jobs.failed,siste_nattjobb:jobs.lastMaintenance??"ikke kjørt",elo_avvik:audit.elo_drift,sesong_avvik:audit.season_drift,statistikk_avvik:audit.statistics_drift}};
+  }catch(error){return {name:"background_jobs",label:"Etterberegning og nattlig kontroll",status:"warn",ms:Math.round(performance.now()-started),detail:{error:error.message}};}
+}
+
 async function authenticatedDiagnostics() {
   if (!localStorage.getItem("bd:token")) return [];
   const probes = await Promise.all([
@@ -276,6 +292,7 @@ async function authenticatedDiagnostics() {
     authenticatedProbe("member_self", "Ditt medlemskap og kontingent", "../api/member-onboarding.php?action=self"),
     authenticatedProbe("break_context", "Spillerpause-kontekst", "../api/v1/me/break-context"),
     identityHealthProbe(),
+    backgroundJobsProbe(),
   ]);
   return probes.filter(Boolean);
 }

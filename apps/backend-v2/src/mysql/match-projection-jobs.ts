@@ -119,19 +119,26 @@ export class MatchProjectionJobs {
       const retry = await sql.execute(`UPDATE ${this.table("match_projection_jobs")} SET status='pending',attempts=0,next_attempt_at=CURRENT_TIMESTAMP(6) WHERE status='failed'`);
       const drift = (await sql.query(`SELECT COUNT(*) AS n FROM ${this.table("elo_match_events")} e
         JOIN ${this.table("matches")} m ON m.id=e.match_id JOIN ${this.table("tournaments")} t ON t.id=m.tournament_id
-        WHERE e.status='applied' AND (m.status<>'completed' OR t.elo_enabled<>1 OR NOT(e.winner_player_id <=> m.winner_player_id))`))[0];
-      await sql.execute(`INSERT INTO ${this.table("maintenance_runs")} (run_day,audit_json) VALUES (?,?)`,[day,JSON.stringify({ retried: retry.affectedRows, elo_drift: count(drift?.n) })]);
+        WHERE e.status='applied' AND (m.status<>'completed' OR t.elo_enabled<>1 OR NOT(e.winner_player_id <=> m.winner_player_id) OR NOT(e.season_id <=> t.season_id))`))[0];
+      const seasonDrift = (await sql.query(`SELECT COUNT(*) AS n FROM ${this.table("season_ranking_events")} e
+        JOIN ${this.table("tournaments")} t ON t.id=e.tournament_id WHERE e.status='applied' AND
+        (NOT(e.season_id <=> t.season_id) OR t.status<>'completed')`))[0];
+      const statsDrift = (await sql.query(`SELECT COUNT(*) AS n FROM ${this.table("matches")} m
+        WHERE m.status='completed' AND EXISTS(SELECT 1 FROM ${this.table("visits")} v WHERE v.match_id=m.id)
+        AND (NOT EXISTS(SELECT 1 FROM ${this.table("match_statistics")} s WHERE s.match_id=m.id AND s.player_id=m.player_a_id)
+          OR NOT EXISTS(SELECT 1 FROM ${this.table("match_statistics")} s WHERE s.match_id=m.id AND s.player_id=m.player_b_id))`))[0];
+      await sql.execute(`INSERT INTO ${this.table("maintenance_runs")} (run_day,audit_json) VALUES (?,?)`,[day,JSON.stringify({ retried: retry.affectedRows, elo_drift: count(drift?.n), season_drift:count(seasonDrift?.n), statistics_drift:count(statsDrift?.n) })]);
     });
   }
-  async status(): Promise<{ready:boolean;pending:number;running:number;completed:number;failed:number;lastMaintenance:string|null}> {
+  async status(): Promise<{ready:boolean;pending:number;running:number;completed:number;failed:number;lastMaintenance:string|null;lastAudit?:Record<string,unknown>}> {
     const base = {ready:this.ready,pending:0,running:this.running,completed:0,failed:0,lastMaintenance:null as string|null};
     if (!this.ready) return base;
     try {
       return await withDbPriority("background", () => this.sessions.withConnection(async sql => {
         const rows = await sql.query(`SELECT status,COUNT(*) AS n FROM ${this.table("match_projection_jobs")} GROUP BY status`);
         const n = (s: string) => count(rows.find(r => r.status===s)?.n);
-        const last = (await sql.query(`SELECT run_day FROM ${this.table("maintenance_runs")} ORDER BY run_day DESC LIMIT 1`))[0];
-        return {...base,pending:Math.max(0,n("pending")-this.running),completed:n("completed"),failed:n("failed"),lastMaintenance:last ? String(last.run_day).slice(0,10) : null};
+        const last = (await sql.query(`SELECT run_day,audit_json FROM ${this.table("maintenance_runs")} ORDER BY run_day DESC LIMIT 1`))[0];
+        return {...base,pending:Math.max(0,n("pending")-this.running),completed:n("completed"),failed:n("failed"),lastMaintenance:last ? String(last.run_day).slice(0,10) : null,lastAudit:typeof last?.audit_json==="string"?JSON.parse(last.audit_json):last?.audit_json as Record<string,unknown>|undefined};
       }));
     } catch { return {...base,ready:false}; }
   }
