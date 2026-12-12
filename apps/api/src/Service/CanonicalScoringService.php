@@ -49,7 +49,8 @@ final class CanonicalScoringService implements ScoringMutationPort
             return;
         }
         $matchId = (int) $before['id'];
-        $this->playoffs->afterMutation($matchId, false);
+        // A deliberate start of a known assigned match cannot advance a bracket.
+        if ($expectedMatch === null) $this->playoffs->afterMutation($matchId, false);
         $this->publishRefresh($kioskId, $matchId, $source, 'match_started');
     }
 
@@ -58,12 +59,14 @@ final class CanonicalScoringService implements ScoringMutationPort
     {
         $matchId = $this->playoffs->targetMatchIdForKiosk($kioskId, false);
         $this->scoring->recordVisit($kioskId, $payload);
-        if ($matchId !== null && $this->matchIsCompleted($matchId)) {
+        $completed = $matchId !== null && $this->matchIsCompleted($matchId);
+        if ($completed) {
             $this->elo->applyCompletedMatch($matchId);
+            $this->playoffs->afterMutation($matchId, false);
         }
-        $this->playoffs->afterMutation($matchId, false);
+        // Retain initial ELO baseline capture; placement is result-driven.
         $this->tournamentElo->syncByMatchId($matchId);
-        $this->linearRanking->reconcileByMatchId($matchId);
+        if ($completed) $this->linearRanking->reconcileByMatchId($matchId);
         $this->publishRefresh($kioskId, $matchId, $source, 'visit_recorded');
     }
 
