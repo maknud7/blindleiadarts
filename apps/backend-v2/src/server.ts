@@ -14,6 +14,7 @@ import { MySqlIdentityAuthRepository, type IdentityUser } from "./mysql/identity
 import { MySqlLinearRankingProjection } from "./mysql/linear-ranking-projection.js";
 import { MySqlMembershipEligibilityRepository } from "./mysql/membership-eligibility-repository.js";
 import { MySql2SessionProvider } from "./mysql/mysql2-session-provider.js";
+import { requestDbPriority, withDbPriority } from "./mysql/db-priority.js";
 import { MySqlPlayerLiveReadRepository } from "./mysql/player-live-read-repository.js";
 import { MySqlPublicLiveReadRepository } from "./mysql/public-live-read-repository.js";
 import { MySqlRuntimeHealthRepository } from "./mysql/runtime-health-repository.js";
@@ -217,7 +218,8 @@ const preflight = new BackendScoringPreflight(sessions, config.prefixes.runtime)
 const server = createServer(async (request, response) => {
   try {
     if (handleCors(request, response)) return;
-    await dispatch(request, response);
+    const path = normalizePublicPath(new URL(request.url ?? "/", "http://backend-v2.internal").pathname);
+    await withDbPriority(requestDbPriority(request.method ?? "GET", path), () => dispatch(request, response));
   } catch (error) {
     sendError(response, error);
   }
@@ -244,6 +246,7 @@ async function dispatch(request: IncomingMessage, response: ServerResponse): Pro
       max_connections: config.mysql.budget.maxConcurrentConnections,
       connection_mode: "idle-reuse",
       db_idle_ms: config.mysql.idleConnectionTimeoutMs,
+      ...(config.environment === "test" ? { db_queue: sessions.queueMetrics() } : {}),
     });
     return;
   }

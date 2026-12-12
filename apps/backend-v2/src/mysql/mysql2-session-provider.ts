@@ -5,6 +5,7 @@ import {
 } from "mysql2/promise";
 
 import { asDbId } from "../contracts/scoring.js";
+import { ConnectionAdmission } from "./db-priority.js";
 import type {
   MySqlConnectionBudget,
   MySqlSessionProvider,
@@ -92,6 +93,8 @@ export class MySql2SessionProvider implements MySqlSessionProvider {
       }
     });
   }
+
+  queueMetrics() { return this.admission.snapshot(); }
 
   /** Close any reused physical connection, normally during graceful shutdown. */
   async close(): Promise<void> {
@@ -229,55 +232,6 @@ class MySql2Executor implements SqlExecutor {
       response.insertId = asDbId(rawInsertId);
     }
     return response;
-  }
-}
-
-class ConnectionAdmission {
-  private active = 0;
-  private readonly waiting: Array<{
-    resolve: (release: () => void) => void;
-    reject: (error: Error) => void;
-    timer: NodeJS.Timeout;
-  }> = [];
-
-  constructor(
-    private readonly limit: number,
-    private readonly timeoutMs: number,
-  ) {}
-
-  async acquire(): Promise<() => void> {
-    if (this.active < this.limit) {
-      this.active += 1;
-      return this.releaseFactory();
-    }
-
-    return new Promise<() => void>((resolve, reject) => {
-      const waiter = {
-        resolve,
-        reject,
-        timer: setTimeout(() => {
-          const index = this.waiting.indexOf(waiter);
-          if (index >= 0) this.waiting.splice(index, 1);
-          reject(new Error(`Backend v2 database connection capacity remained busy for ${this.timeoutMs} ms.`));
-        }, this.timeoutMs),
-      };
-      this.waiting.push(waiter);
-    });
-  }
-
-  private releaseFactory(): () => void {
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      const next = this.waiting.shift();
-      if (next) {
-        clearTimeout(next.timer);
-        next.resolve(this.releaseFactory());
-        return;
-      }
-      this.active -= 1;
-    };
   }
 }
 

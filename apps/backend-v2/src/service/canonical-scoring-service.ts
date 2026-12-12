@@ -8,6 +8,7 @@ import type {
   UndoVisitResult,
 } from "../contracts/canonical-scoring.js";
 import type { DbId } from "../contracts/scoring.js";
+import { withDbPriority } from "../mysql/db-priority.js";
 import type { MySqlCanonicalScoringRepository } from "../mysql/canonical-scoring-repository.js";
 
 export interface StartScoringState {
@@ -101,13 +102,15 @@ export class CanonicalScoringService implements CanonicalScoringPort {
     // A newly recorded non-final visit cannot change advancement or season
     // placement. Preserve the legacy reconciliation path for duplicate writes.
     const needsResultReconciliation = result.kind !== "recorded" || result.match_completed;
-    if (needsResultReconciliation && matchId !== null && await this.state.matchIsCompleted(matchId)) {
-      await this.elo.applyCompletedMatch(matchId);
+    if (needsResultReconciliation && matchId !== null && await withDbPriority("critical", () => this.state.matchIsCompleted(matchId))) {
+      // Preserve synchronous durability/retry semantics and the existing order.
+      // These are lower-priority DB units, not fire-and-forget jobs.
+      await withDbPriority("background", () => this.elo.applyCompletedMatch(matchId));
     }
-    if (needsResultReconciliation) await this.playoffs.afterMutation(matchId, false);
+    if (needsResultReconciliation) await withDbPriority("critical", () => this.playoffs.afterMutation(matchId, false));
     // Keep the tournament-start ELO baseline available before the first result.
-    await this.tournamentElo.syncTournamentElo(matchId);
-    if (needsResultReconciliation) await this.ranking.reconcileLinearRanking(matchId);
+    await withDbPriority("background", () => this.tournamentElo.syncTournamentElo(matchId));
+    if (needsResultReconciliation) await withDbPriority("background", () => this.ranking.reconcileLinearRanking(matchId));
     await this.realtime.publishRefresh({
       kiosk_id: command.kiosk_id,
       match_id: matchId,

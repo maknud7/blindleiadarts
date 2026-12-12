@@ -578,7 +578,8 @@ function renderVisitQueueStatus() {
   node.classList.toggle("critical", Boolean(problem));
   const overlayBadge = document.getElementById("completionQueueIndicator");
   if (overlayBadge) {
-    overlayBadge.classList.toggle("hidden", !text);
+    // While the final visit is pending the spinner is the only normal status.
+    overlayBadge.classList.toggle("hidden", !text || (state.visitFinalPending && !problem));
     overlayBadge.classList.toggle("critical", Boolean(problem));
     overlayBadge.title = text;
     overlayBadge.setAttribute("aria-label", text || "Lagringsstatus");
