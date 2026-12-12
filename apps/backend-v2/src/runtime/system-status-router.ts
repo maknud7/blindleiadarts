@@ -23,7 +23,7 @@ export class SystemStatusRouter {
     private readonly tournaments: MySqlTournamentCatalogReadRepository,
     private readonly equipment: MySqlEquipmentAdminRepository,
     private readonly scoliaDashboard: MySqlScoliaDashboardRepository,
-    private readonly projectionJobs?: { status(): Promise<{ ready: boolean; pending: number; running: number; completed: number; failed: number; lastMaintenance: string | null; lastAudit?: Record<string,unknown> }> },
+    private readonly projectionJobs?: { status(): Promise<{ ready: boolean; pending: number; running: number; completed: number; failed: number; lastMaintenance: string | null; lastAudit?: Record<string,unknown> | undefined }> },
   ) {}
 
   async handle(

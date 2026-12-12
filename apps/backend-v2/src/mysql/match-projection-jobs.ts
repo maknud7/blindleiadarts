@@ -130,7 +130,7 @@ export class MatchProjectionJobs {
       await sql.execute(`INSERT INTO ${this.table("maintenance_runs")} (run_day,audit_json) VALUES (?,?)`,[day,JSON.stringify({ retried: retry.affectedRows, elo_drift: count(drift?.n), season_drift:count(seasonDrift?.n), statistics_drift:count(statsDrift?.n) })]);
     });
   }
-  async status(): Promise<{ready:boolean;pending:number;running:number;completed:number;failed:number;lastMaintenance:string|null;lastAudit?:Record<string,unknown>}> {
+  async status(): Promise<{ready:boolean;pending:number;running:number;completed:number;failed:number;lastMaintenance:string|null;lastAudit?:Record<string,unknown>|undefined}> {
     const base = {ready:this.ready,pending:0,running:this.running,completed:0,failed:0,lastMaintenance:null as string|null};
     if (!this.ready) return base;
     try {
