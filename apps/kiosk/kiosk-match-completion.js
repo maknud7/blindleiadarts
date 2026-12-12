@@ -7,6 +7,14 @@
   let shownAt = 0;
   let countdownDeadline = 0;
   let overlayGeneration = 0;
+  let loadingStatistics = false;
+  function updateMatchCompletionProgress() {
+    const node = document.getElementById("completionSpinner");
+    if (!node) return;
+    const blocked = typeof state !== "undefined" && (state.visitQueueConflict || state.visitStorageFailed);
+    node.classList.toggle("hidden", blocked || !(finalPending() || loadingStatistics));
+  }
+  window.updateMatchCompletionProgress = updateMatchCompletionProgress;
   function finalPending() { return typeof state !== "undefined" && state.visitFinalPending; }
   function localWinner(match) { return match.playerALegs > match.playerBLegs ? match.playerAName : match.playerBName; }
 
@@ -42,6 +50,7 @@
         <div id="kioskMatchFinalScore" class="kiosk-match-final-score"><strong>–</strong><span>–</span><strong>–</strong></div>
         <div id="kioskMatchCompletionMeta" class="kiosk-match-completion-meta"></div>
         <div id="kioskMatchStats" class="kiosk-match-stats"></div>
+        <div id="completionSpinner" class="completion-spinner hidden" role="status" aria-label="Klargjør kampresultat"><span aria-hidden="true"></span></div>
         <div class="kiosk-match-next">
           <strong id="kioskMatchNextTitle">Neste kamp klargjøres</strong>
           <span id="kioskMatchCountdown" class="kiosk-match-countdown"></span>
@@ -90,6 +99,7 @@
     pendingId = previous.id;
     shownAt = Date.now();
     overlayGeneration++;
+    loadingStatistics = false;
     document.getElementById("legWinOverlay")?.classList.add("hidden");
     const overlay = ensureOverlay();
     overlay.classList.remove("hidden");
@@ -102,6 +112,7 @@
     overlay.querySelector("#kioskMatchNextTitle").textContent = "Neste kamp klargjøres";
     overlay.querySelector("#kioskMatchCountdown").textContent = "";
     overlay.querySelector("#kioskMatchCompletionSkip").disabled = true;
+    updateMatchCompletionProgress();
     if (typeof renderVisitQueueStatus === "function") renderVisitQueueStatus();
   }
   window.showOptimisticMatchCompletion = showOptimisticCompletion;
@@ -111,6 +122,7 @@
     if (pendingId !== previous.id) shownAt = Date.now();
     pendingId = 0;
     const generation = ++overlayGeneration;
+    loadingStatistics = true;
     window.clearInterval(countdownHandle);
     countdownHandle = null;
 
@@ -130,6 +142,7 @@
     if (meta) meta.textContent = previous.round;
     if (stats) stats.innerHTML = "";
     setNextCopy(nextMatch);
+    updateMatchCompletionProgress();
     // Statistics are supplemental; they must never delay the transition.
     startCountdown();
 
@@ -157,6 +170,8 @@
       if (generation !== overlayGeneration) return;
       if (stats) stats.innerHTML = "";
       console.warn("Kunne ikke hente kampstatistikk etter fullført kamp", error);
+    } finally {
+      if (generation === overlayGeneration) { loadingStatistics = false; updateMatchCompletionProgress(); }
     }
   }
 
@@ -184,6 +199,8 @@
     window.clearInterval(countdownHandle);
     countdownHandle = null;
     overlayGeneration++;
+    loadingStatistics = false;
+    updateMatchCompletionProgress();
     document.getElementById("kioskMatchCompletionOverlay")?.classList.add("hidden");
     document.body.classList.remove("kiosk-match-transition-active");
     if (typeof loadState === "function") void loadState().catch(() => undefined);

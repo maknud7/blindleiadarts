@@ -30,6 +30,10 @@ const state = {
   renderedView: "",
   selectedStarter: null,
   starterMatchId: null,
+  starterMethod: "manual",
+  starterSpinning: false,
+  starterSpinAngle: 0,
+  matchStartPending: false,
 };
 
 const el = {
@@ -228,9 +232,16 @@ function renderIdle() {
 }
 function renderAssigned() {
   const kiosk = currentKiosk(), match = currentMatch(); showState("assigned", el.assignedState); applyBranding(); setConnection(`Board ${kiosk.board_number} · kamp klar`, "good");
-  el.assignedBoard.textContent = `Board ${kiosk.board_number}`; el.assignedRound.textContent = roundLabel(match); el.assignedBestOf.textContent = bestOfLabel(match); el.assignedPlayerA.textContent = match.player_a.display_name; el.assignedPlayerB.textContent = match.player_b.display_name; if (String(state.starterMatchId) !== String(match.id)) { state.starterMatchId = match.id; state.selectedStarter = String(match.player_a.id); }
-  document.querySelectorAll("[data-starting-player]").forEach(button => { const player = button.dataset.startingPlayer === "a" ? match.player_a : match.player_b; button.textContent = player.display_name; button.setAttribute("aria-pressed", String(String(player.id) === state.selectedStarter)); button.disabled = state.mutating; });
-  el.startMatchButton.disabled = state.mutating; renderSettings();
+  el.assignedBoard.textContent = `Board ${kiosk.board_number}`; el.assignedRound.textContent = roundLabel(match); el.assignedBestOf.textContent = bestOfLabel(match); el.assignedPlayerA.textContent = match.player_a.display_name; el.assignedPlayerB.textContent = match.player_b.display_name; if (String(state.starterMatchId) !== String(match.id)) { state.starterMatchId = match.id; state.selectedStarter = null; state.starterMethod = "manual"; state.starterSpinning = false; state.starterSpinAngle = 0; }
+  document.querySelectorAll("[data-starting-player]").forEach(button => { const player = button.dataset.startingPlayer === "a" ? match.player_a : match.player_b; button.textContent = player.display_name; button.setAttribute("aria-pressed", String(String(player.id) === state.selectedStarter)); button.disabled = state.mutating || state.starterSpinning; });
+  document.querySelectorAll("[data-starter-method]").forEach(button => { button.setAttribute("aria-pressed", String(button.dataset.starterMethod === state.starterMethod)); button.disabled = state.mutating || state.starterSpinning; });
+  const wheel = document.getElementById("starterWheelPanel");
+  if (wheel) wheel.classList.toggle("hidden", state.starterMethod !== "wheel");
+  const wheelButton = document.getElementById("spinStarterWheel");
+  if (wheelButton) wheelButton.disabled = state.starterSpinning || state.mutating;
+  const help = document.getElementById("starterHelp");
+  if (help) help.textContent = state.starterSpinning ? "Hjulet spinner …" : state.selectedStarter ? `${String(match.player_a.id) === state.selectedStarter ? match.player_a.display_name : match.player_b.display_name} starter` : state.starterMethod === "bull" ? "Kast mot bull, og velg spilleren som kommer nærmest." : state.starterMethod === "wheel" ? "Spinn hjulet for å trekke startspilleren." : "Velg hvem som starter.";
+  el.startMatchButton.disabled = state.mutating || state.starterSpinning || !state.selectedStarter; renderSettings();
 }
 function renderVisits() {
   const visits = currentMatch()?.recent_visits || [];
@@ -331,7 +342,7 @@ async function loadState() {
   if (!state.kioskCode || hasPendingVisits()) return;
   if (state.stateReadInFlight) return state.stateReadInFlight;
   const code = state.kioskCode, epoch = state.visitEpoch;
-  const isCurrent = () => code === state.kioskCode && epoch === state.visitEpoch && !hasPendingVisits();
+  const isCurrent = () => code === state.kioskCode && epoch === state.visitEpoch && !state.mutating && !hasPendingVisits();
   const read = (async () => {
   try { const data = await api(`/kiosks/${encodeURIComponent(code)}/state`); if (isCurrent()) { state.snapshot = data; render(); } }
   catch (error) {
@@ -357,17 +368,70 @@ async function loadState() {
   state.stateReadInFlight = read;
   try { return await read; } finally { if (state.stateReadInFlight === read) state.stateReadInFlight = null; }
 }
-async function startMatch() {
-  if (hasPendingVisits() || state.mutating) return;
+function chooseStarterMethod(method) {
+  if (state.mutating || state.starterSpinning || currentMatch()?.status !== "assigned") return;
+  if (!["manual","bull","wheel"].includes(method)) return;
+  state.starterMethod = method;
+  state.selectedStarter = null;
+  renderAssigned();
+}
+function spinStarterWheel() {
   const match = currentMatch();
-  if (!match || match.status !== "assigned") return;
-  const starter = state.selectedStarter || String(match.player_a.id);
-  state.visitEpoch++; state.mutating = true; el.startMatchButton.disabled = true;
+  if (!match || state.mutating || state.starterSpinning || state.starterMethod !== "wheel") return;
+  const matchId = String(match.id);
+  const wheel = document.getElementById("starterWheel");
+  if (!wheel) return;
+  const random = globalThis.crypto?.getRandomValues ? globalThis.crypto.getRandomValues(new Uint32Array(1))[0] : Math.floor(Math.random() * 2 ** 32);
+  const chooseA = random % 2 === 0;
+  state.selectedStarter = null;
+  state.starterSpinning = true;
+  const target = chooseA ? 270 : 90;
+  const previousAngle = state.starterSpinAngle || 0;
+  state.starterSpinAngle = previousAngle + 1440 + ((target - previousAngle % 360 + 360) % 360);
+  wheel.style.transform = `rotate(${state.starterSpinAngle}deg)`;
+  renderAssigned();
+  window.setTimeout(() => {
+    if (String(currentMatch()?.id) !== matchId || currentMatch()?.status !== "assigned") return;
+    state.starterSpinning = false;
+    state.selectedStarter = String((chooseA ? match.player_a : match.player_b).id);
+    renderAssigned();
+  }, 1250);
+}
+async function startMatch() {
+  if (hasPendingVisits() || state.mutating || state.starterSpinning) return;
+  const match = currentMatch();
+  if (!match || match.status !== "assigned" || !state.selectedStarter) return;
+  const starter = state.selectedStarter;
+  const matchId = String(match.id);
+  const code = state.kioskCode;
+  const previous = state.snapshot;
+  state.visitEpoch++; state.mutating = true; state.matchStartPending = true;
+  resetInput();
+  // Show the selected player's board immediately. The first visit cannot be
+  // submitted until the server confirms this exact match and starting player.
+  if (isManual()) {
+    state.snapshot = { ...previous, state: "in_progress", match: { ...match, status: "in_progress", current_player_id: starter, current_leg: { ...(match.current_leg || {}), leg_number: 1, starting_player_id: starter, status: "in_progress" }, player_a: { ...match.player_a, remaining: 501 }, player_b: { ...match.player_b, remaining: 501 } } };
+  }
+  render();
+  const isConfirmed = data => String(data?.match?.id) === matchId && data?.match?.status === "in_progress" && String(data?.match?.current_leg?.starting_player_id ?? data?.match?.current_player_id) === starter;
   try {
-    state.snapshot = await api(`/kiosks/${encodeURIComponent(state.kioskCode)}/start-match`, { method: "POST", body: { starting_player_id: starter, expected_match_id: String(match.id) } });
-    resetInput();
-    if (String(state.snapshot?.match?.current_leg?.starting_player_id ?? state.snapshot?.match?.current_player_id) !== starter) showToast("Startspiller avviker fra valget. Kontroller før første kast.");
-  } finally { state.mutating = false; render(); }
+    let data;
+    try {
+      data = await api(`/kiosks/${encodeURIComponent(code)}/start-match`, { method: "POST", body: { starting_player_id: starter, expected_match_id: matchId }, timeoutMs: 15000 });
+    } catch (error) {
+      // A response may be lost after committing the start; read back before
+      // reverting or letting the player score.
+      try { data = await api(`/kiosks/${encodeURIComponent(code)}/state`, { timeoutMs: 12000 }); } catch { throw error; }
+    }
+    if (code !== state.kioskCode) return;
+    state.snapshot = data;
+    if (!isConfirmed(data)) {
+      resetInput();
+      showToast("Kontroller startspilleren før første kast.");
+    }
+  } catch {
+    if (code === state.kioskCode) { state.snapshot = previous; resetInput(); showToast("Kampen kunne ikke startes. Prøv igjen."); }
+  } finally { state.visitEpoch++; state.matchStartPending = false; state.mutating = false; render(); renderVisitQueueStatus(); }
 }
 async function undo() { if (hasPendingVisits() || state.mutating) { showToast("Vent til kastene er bekreftet før du angrer."); return; } state.visitEpoch++; state.mutating = true; try { state.snapshot = await api(`/kiosks/${encodeURIComponent(state.kioskCode)}/undo`, { method: "POST" }); resetInput(); render(); } finally { state.mutating = false; } }
 
@@ -522,7 +586,10 @@ function renderVisitQueueStatus() {
   if (details) details.textContent = text;
   const blocked = state.visitFinalPending || state.visitQueueConflict || state.visitStorageFailed;
   document.querySelectorAll('[data-key], [data-number], [data-special], [data-multiplier]').forEach(button => { button.disabled = blocked; });
-  el.dartSubmitButton.disabled = blocked;
+  el.dartSubmitButton.disabled = blocked || state.matchStartPending;
+  const sumConfirm = document.querySelector('[data-key="ok"]');
+  if (sumConfirm) sumConfirm.disabled = blocked || state.matchStartPending;
+  if (typeof window.updateMatchCompletionProgress === "function") window.updateMatchCompletionProgress();
   el.undoButton.disabled = state.mutating || hasPendingVisits();
 }
 function enqueueOptimisticVisit(body) {
@@ -754,7 +821,9 @@ function bindEvents() {
   window.addEventListener("online", () => { if (state.visitQueueError) scheduleVisitRetry(true); });
   window.addEventListener("beforeunload", event => { if (state.visitStorageFailed) { event.preventDefault(); event.returnValue = ""; } });
   el.newPairingButton.addEventListener("click", () => ensurePairingRequest({ forceNew: true }).then(() => startPolling()).catch((error) => showToast(error.message)));
-  document.querySelectorAll("[data-starting-player]").forEach(button => button.addEventListener("click", () => { const match = currentMatch(); if (!match || state.mutating) return; state.selectedStarter = String((button.dataset.startingPlayer === "a" ? match.player_a : match.player_b).id); renderAssigned(); }));
+  document.querySelectorAll("[data-starting-player]").forEach(button => button.addEventListener("click", () => { const match = currentMatch(); if (!match || state.mutating || state.starterSpinning) return; state.selectedStarter = String((button.dataset.startingPlayer === "a" ? match.player_a : match.player_b).id); renderAssigned(); }));
+  document.querySelectorAll("[data-starter-method]").forEach(button => button.addEventListener("click", () => chooseStarterMethod(button.dataset.starterMethod)));
+  document.getElementById("spinStarterWheel")?.addEventListener("click", spinStarterWheel);
   el.startMatchButton.addEventListener("click", () => startMatch().catch((error) => showToast(error.message)));
   el.undoButton.addEventListener("click", () => undo().catch((error) => showToast(error.message)));
   el.sumModeButton.addEventListener("click", () => { state.inputMode = "sum"; localStorage.setItem("bd:kioskInputMode", state.inputMode); renderInput(); });

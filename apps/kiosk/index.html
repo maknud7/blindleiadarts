@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="./tablet-portrait.css?v=20260907-test-runtime-03">
   <link rel="stylesheet" href="./kiosk-ux-v2.css?v=20261211-best-of-05">
   <link rel="stylesheet" href="./kiosk-brand-v3.css?v=20260907-test-runtime-03">
-  <link rel="stylesheet" href="./kiosk-match-completion.css?v=20261211-start-advance-04">
+  <link rel="stylesheet" href="./kiosk-match-completion.css?v=20261212-start-wheel-06">
   <link rel="stylesheet" href="./mobile.css?v=20260907-test-runtime-03">
   <link rel="stylesheet" href="./club-tablet-ux.css?v=20260907-test-runtime-03">
   <link rel="stylesheet" href="./kiosk-state-actions.css?v=20261105-ui-cleanup-01">
@@ -89,7 +89,13 @@
           <div class="versus">VS</div>
           <article><span>Spiller 2</span><h2 id="assignedPlayerB">—</h2></article>
         </div>
-        <div class="starting-player-picker" role="group" aria-label="Velg startspiller"><span>Hvem starter?</span><div><button type="button" data-starting-player="a" aria-pressed="true">Spiller 1</button><button type="button" data-starting-player="b" aria-pressed="false">Spiller 2</button></div></div>
+        <div class="starting-player-picker" role="group" aria-label="Velg startspiller">
+          <strong>Hvem starter?</strong>
+          <div class="starter-methods" role="group" aria-label="Metode"><button type="button" data-starter-method="manual" aria-pressed="true">Velg selv</button><button type="button" data-starter-method="bull" aria-pressed="false">Bull-up</button><button type="button" data-starter-method="wheel" aria-pressed="false">Spin the wheel</button></div>
+          <div id="starterWheelPanel" class="starter-wheel-panel hidden"><div class="starter-wheel-frame"><i aria-hidden="true"></i><div id="starterWheel" class="starter-wheel" aria-hidden="true"><span>1</span><span>2</span></div></div><button id="spinStarterWheel" type="button">Spinn hjulet</button></div>
+          <div class="starter-players"><button type="button" data-starting-player="a" aria-pressed="false">Spiller 1</button><button type="button" data-starting-player="b" aria-pressed="false">Spiller 2</button></div>
+          <small id="starterHelp" aria-live="polite">Velg hvem som starter.</small>
+        </div>
         <button id="startMatchButton" class="start-match" type="button">Start kamp</button>
       </section>
 
@@ -173,7 +179,7 @@
   <div id="toast" class="toast hidden"></div>
   <script src="./realtime-refresh-compat.js?v=20260913-node-polling-01"></script>
   <script src="./direct-test-handoff.js?v=20260907-test-runtime-03"></script>
-  <script src="./app.js?v=20261211-best-of-05"></script>
+  <script src="./app.js?v=20261212-start-wheel-06"></script>
   <script src="./pairing-runtime.js?v=20260907-test-runtime-03"></script>
   <script src="./pairing-canonical-link.js?v=20260907-test-runtime-03"></script>
   <script src="./operations-runtime.js?v=20261211-start-advance-04"></script>
@@ -186,7 +192,7 @@
   <script src="./prod-test-entry.js?v=20260907-test-runtime-03"></script>
   <script src="./kiosk-ux-v2.js?v=20261211-best-of-05"></script>
   <script src="./kiosk-brand-v3.js?v=20260907-test-runtime-03"></script>
-  <script src="./kiosk-match-completion.js?v=20261211-start-advance-04"></script>
+  <script src="./kiosk-match-completion.js?v=20261212-start-wheel-06"></script>
   <script src="./kiosk-fine-polish.js?v=20260907-test-runtime-03"></script>
   <script src="./terminal-refresh.js?v=20261211-optimistic-queue-01"></script>
 </body>
