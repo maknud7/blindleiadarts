@@ -1,0 +1,22 @@
+name: Verify player result navigation
+on:
+  push:
+    branches: [diagnostics/prod-elo-status-20261211]
+    paths: [.github/workflows/test-player-result-navigation.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f0177ceede7e2684dfb0cb63716bba34be00cafa
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --input-type=module --check < apps/player/tournament-discovery-ux.js
+          node --input-type=module --check < apps/player/tournament-groups-detail.js
+          node --test apps/backend-v2/test/player-result-navigation.test.mjs apps/backend-v2/test/player-finished-tournament-results.test.mjs
