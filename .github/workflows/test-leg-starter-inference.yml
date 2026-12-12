@@ -1,0 +1,22 @@
+name: Verify historical leg starter inference
+on:
+  push:
+    branches: [diagnostics/prod-elo-status-20261211]
+    paths: [.github/workflows/test-leg-starter-inference.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 89ac3d37bbffe886617b7327253b16d78cf51754
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --input-type=module --check < packages/ui-assets/match-detail-card.js
+          node --input-type=module --check < apps/player/portal-content.js
+          node --test apps/backend-v2/test/shared-match-leg-starter.test.mjs apps/backend-v2/test/player-result-navigation.test.mjs apps/backend-v2/test/player-finished-tournament-results.test.mjs
