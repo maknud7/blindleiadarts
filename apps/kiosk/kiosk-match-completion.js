@@ -25,6 +25,7 @@
     return {
       id: Number(match.id || 0),
       status: String(match.status || ""),
+      startingLocally: Boolean(state?.matchStartPending),
       tournamentName: String(match.tournament_name || ""),
       round: String(match.round_label || match.bracket_label || "Kamp"),
       playerAId: Number(match.player_a?.id || 0),
@@ -214,7 +215,7 @@
       previousRender();
 
       const completedTransition = before?.id > 0
-        && before.status === "in_progress"
+        && !before.startingLocally && before.status === "in_progress"
         && (next === null || next.id !== before.id || next.status === "completed");
 
       if (finalPending() && next) {

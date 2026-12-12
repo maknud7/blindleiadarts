@@ -234,7 +234,8 @@ function renderAssigned() {
   const kiosk = currentKiosk(), match = currentMatch(); showState("assigned", el.assignedState); applyBranding(); setConnection(`Board ${kiosk.board_number} · kamp klar`, "good");
   el.assignedBoard.textContent = `Board ${kiosk.board_number}`; el.assignedRound.textContent = roundLabel(match); el.assignedBestOf.textContent = bestOfLabel(match); el.assignedPlayerA.textContent = match.player_a.display_name; el.assignedPlayerB.textContent = match.player_b.display_name; if (String(state.starterMatchId) !== String(match.id)) { state.starterMatchId = match.id; state.selectedStarter = null; state.starterMethod = "manual"; state.starterSpinning = false; state.starterSpinAngle = 0; }
   document.querySelectorAll("[data-starting-player]").forEach(button => { const player = button.dataset.startingPlayer === "a" ? match.player_a : match.player_b; button.textContent = player.display_name; button.setAttribute("aria-pressed", String(String(player.id) === state.selectedStarter)); button.disabled = state.mutating || state.starterSpinning; });
-  document.querySelectorAll("[data-starter-method]").forEach(button => { button.setAttribute("aria-pressed", String(button.dataset.starterMethod === state.starterMethod)); button.disabled = state.mutating || state.starterSpinning; });
+  if (!isManual() && state.starterMethod === "bull") state.starterMethod = "manual";
+  document.querySelectorAll("[data-starter-method]").forEach(button => { button.setAttribute("aria-pressed", String(button.dataset.starterMethod === state.starterMethod)); button.disabled = state.mutating || state.starterSpinning; button.classList.toggle("hidden", button.dataset.starterMethod === "bull" && !isManual()); });
   const wheel = document.getElementById("starterWheelPanel");
   if (wheel) wheel.classList.toggle("hidden", state.starterMethod !== "wheel");
   const wheelButton = document.getElementById("spinStarterWheel");
@@ -370,7 +371,7 @@ async function loadState() {
 }
 function chooseStarterMethod(method) {
   if (state.mutating || state.starterSpinning || currentMatch()?.status !== "assigned") return;
-  if (!["manual","bull","wheel"].includes(method)) return;
+  if (!["manual","bull","wheel"].includes(method) || (method === "bull" && !isManual())) return;
   state.starterMethod = method;
   state.selectedStarter = null;
   renderAssigned();

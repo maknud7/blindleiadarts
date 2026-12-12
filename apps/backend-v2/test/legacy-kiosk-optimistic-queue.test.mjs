@@ -80,3 +80,22 @@ test("temporary error retains FIFO queue durably, allows next turn and retries s
   assert.equal(state.visitQueue.length,0);
   assert.equal(stored.has("bd:pendingVisits:v1:board"),false);
 });
+
+test("start renders selected first throw locally but gates all writes until canonical acknowledgement", async () => {
+  const startState = {snapshot:{state:"assigned",match:{...snapshot().match,status:"assigned"}},selectedStarter:"2",kioskCode:"board",visitEpoch:0,mutating:false};
+  const renders=[], calls=[], notices=[];
+  let finish;
+  const cx=vm.createContext({state:startState,hasPendingVisits:()=>false,currentMatch:()=>startState.snapshot.match,isManual:()=>true,resetInput:()=>{},render:()=>renders.push(startState.snapshot.match.status),renderVisitQueueStatus:()=>{},showToast:m=>notices.push(m),api:(url,options)=>{calls.push(options);return new Promise(resolve=>finish=resolve)}});
+  vm.runInContext(extract("async function startMatch()", "async function undo()"),cx);
+  const work=cx.startMatch();
+  assert.equal(startState.snapshot.match.current_player_id,"2");
+  assert.equal(startState.snapshot.match.status,"in_progress");
+  assert.equal(startState.matchStartPending,true);
+  assert.equal(startState.mutating,true);
+  assert.equal(calls[0].body.starting_player_id,"2");
+  finish({state:"in_progress",match:{...startState.snapshot.match,current_leg:{starting_player_id:"2",leg_number:1}}});
+  await work;
+  assert.equal(startState.mutating,false);
+  assert.equal(startState.matchStartPending,false);
+  assert.equal(notices.length,0);
+});
