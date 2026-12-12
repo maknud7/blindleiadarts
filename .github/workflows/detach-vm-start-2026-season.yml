@@ -34,7 +34,7 @@ jobs:
               'active_elo'=>"SELECT COUNT(*) c FROM bd_prod_elo_match_events WHERE tournament_id=27 AND status='applied'",
               'elo_snapshots'=>"SELECT COUNT(*) c FROM bd_prod_tournament_elo_snapshots WHERE tournament_id=27",
               'ranking_snapshots'=>"SELECT COUNT(*) c FROM bd_prod_ranking_snapshots WHERE tournament_id=27 AND season_id=3",
-              'active_season_ranking'=>"SELECT COUNT(*) c FROM bd_prod_season_ranking_events WHERE tournament_id=27 AND status='applied'"
+              'unexpected_ranking'=>"SELECT COUNT(*) c FROM bd_prod_season_ranking_events WHERE tournament_id=27 AND status='applied' AND (season_id<>3 OR ruleset<>'linear_v1' OR source<>'local')"
             ];
             foreach($guard as $key=>$sql){$n=(int)one($db,$sql)['c'];echo "$key=$n\n";if($n!==0)throw new RuntimeException('Unresolved projection: '.$key);}
             $queries=[
@@ -43,10 +43,17 @@ jobs:
               'visits'=>"SELECT v.* FROM bd_prod_visits v JOIN bd_prod_matches m ON m.id=v.match_id WHERE m.tournament_id=27 ORDER BY v.id",
               'statistics'=>"SELECT ms.* FROM bd_prod_match_statistics ms JOIN bd_prod_matches m ON m.id=ms.match_id WHERE m.tournament_id=27 ORDER BY ms.id",
               'elo_audit'=>"SELECT * FROM bd_prod_elo_match_events WHERE tournament_id=27 ORDER BY id",
-              'ratings'=>"SELECT * FROM bd_prod_elo_current_ratings WHERE season_id=3 ORDER BY player_id"
+              'ratings'=>"SELECT * FROM bd_prod_elo_current_ratings WHERE season_id=3 ORDER BY player_id",
+              'other_season_points'=>"SELECT * FROM bd_prod_season_ranking_events WHERE season_id=3 AND tournament_id<>27 ORDER BY id"
             ];
             $before=[];foreach($queries as $key=>$sql)$before[$key]=fingerprint($db,$sql);
             echo 'before='.json_encode($t).PHP_EOL;
+            $events=$db->query("SELECT id,player_id,points,status FROM bd_prod_season_ranking_events WHERE tournament_id=27 AND season_id=3 AND ruleset='linear_v1' AND source='local' AND status='applied' ORDER BY id FOR UPDATE")->fetch_all(MYSQLI_ASSOC);
+            echo 'season_points_before='.json_encode($events).PHP_EOL;
+            $db->query("UPDATE bd_prod_season_ranking_events SET status='reverted',reverted_at=CURRENT_TIMESTAMP(6) WHERE tournament_id=27 AND season_id=3 AND ruleset='linear_v1' AND source='local' AND status='applied'");
+            if($db->affected_rows!==count($events))throw new RuntimeException('Wrong season point revert count');
+            if((int)one($db,"SELECT COUNT(*) c FROM bd_prod_season_ranking_events WHERE tournament_id=27 AND status='applied'")['c']!==0)throw new RuntimeException('Active season points remain');
+            echo 'season_points_reverted='.count($events).PHP_EOL;
             if($t['season_id']!==null){
               $db->query("UPDATE bd_prod_tournaments SET season_id=NULL WHERE id=27 AND season_id=3 AND elo_enabled=0 AND status='completed'");
               if($db->affected_rows!==1)throw new RuntimeException('Wrong update count');
