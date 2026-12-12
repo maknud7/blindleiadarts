@@ -27,6 +27,7 @@ export interface MySql2SessionOptions {
   writable: boolean;
   connectionReuse?: MySqlConnectionReuse;
   idleConnectionTimeoutMs?: number;
+  beforeWork?: () => Promise<void>;
 }
 
 /**
@@ -48,6 +49,7 @@ export class MySql2SessionProvider implements MySqlSessionProvider {
   private readonly idleConnectionTimeoutMs: number;
   private reusableConnection: PromiseConnection | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
+  private closingConnection: Promise<void> | null = null;
 
   constructor(private readonly options: MySql2SessionOptions) {
     this.admission = new ConnectionAdmission(
@@ -99,6 +101,7 @@ export class MySql2SessionProvider implements MySqlSessionProvider {
   /** Close any reused physical connection, normally during graceful shutdown. */
   async close(): Promise<void> {
     this.clearIdleTimer();
+    if (this.closingConnection !== null) await this.closingConnection;
     const connection = this.reusableConnection;
     this.reusableConnection = null;
     if (connection !== null) {
@@ -110,6 +113,7 @@ export class MySql2SessionProvider implements MySqlSessionProvider {
     const release = await this.admission.acquire();
     let connection: PromiseConnection | null = null;
     try {
+      if (this.options.beforeWork) await this.options.beforeWork();
       this.clearIdleTimer();
       connection = await this.connectionForWork();
       return await work(connection);
@@ -133,6 +137,8 @@ export class MySql2SessionProvider implements MySqlSessionProvider {
   }
 
   private async connectionForWork(): Promise<PromiseConnection> {
+    // Do not open the replacement socket until the previous idle socket closed.
+    if (this.closingConnection !== null) await this.closingConnection;
     if (this.reuse === "idle-reuse" && this.reusableConnection !== null) {
       return this.reusableConnection;
     }
@@ -163,7 +169,11 @@ export class MySql2SessionProvider implements MySqlSessionProvider {
       this.idleTimer = null;
       if (this.reusableConnection !== connection) return;
       this.reusableConnection = null;
-      void closeConnection(connection);
+      const closing = closeConnection(connection);
+      this.closingConnection = closing;
+      void closing.finally(() => {
+        if (this.closingConnection === closing) this.closingConnection = null;
+      });
     }, this.idleConnectionTimeoutMs);
     this.idleTimer.unref();
   }

@@ -15,6 +15,7 @@ import { MySqlLinearRankingProjection } from "./mysql/linear-ranking-projection.
 import { MySqlMembershipEligibilityRepository } from "./mysql/membership-eligibility-repository.js";
 import { MySql2SessionProvider } from "./mysql/mysql2-session-provider.js";
 import { requestDbPriority, withDbPriority } from "./mysql/db-priority.js";
+import { waitForProdIdle, ProdAdmissionUnavailable } from "./mysql/prod-admission.js";
 import { MatchProjectionJobs } from "./mysql/match-projection-jobs.js";
 import { MySqlPlayerLiveReadRepository } from "./mysql/player-live-read-repository.js";
 import { MySqlPublicLiveReadRepository } from "./mysql/public-live-read-repository.js";
@@ -77,6 +78,9 @@ const sessions = new MySql2SessionProvider({
   writable: mutationsAllowed(config),
   connectionReuse: "idle-reuse",
   idleConnectionTimeoutMs: config.mysql.idleConnectionTimeoutMs,
+  ...(config.mysql.prodAdmissionUrl !== null ? {
+    beforeWork: () => waitForProdIdle(config.mysql.prodAdmissionUrl!),
+  } : {}),
 });
 const projectionJobs = config.environment === "test" && mutationsAllowed(config) && config.prefixes.runtime === "bd_test_"
   ? new MatchProjectionJobs(sessions, config.prefixes.runtime) : undefined;
@@ -235,6 +239,13 @@ async function dispatch(request: IncomingMessage, response: ServerResponse): Pro
   const url = new URL(request.url ?? "/", "http://backend-v2.internal");
   const publicPath = normalizePublicPath(url.pathname);
 
+  if (method === "GET" && url.pathname === "/health/db-admission" && config.environment === "prod") {
+    const queue = sessions.queueMetrics();
+    // No SQL or remote calls: production never depends on TEST.
+    sendJson(response, 200, { version: 1, environment: "prod", allow_test: queue.active === 0 && queue.queued === 0 });
+    return;
+  }
+
   if (method === "GET" && url.pathname === "/health") {
     sendJson(response, 200, {
       ok: true,
@@ -251,7 +262,7 @@ async function dispatch(request: IncomingMessage, response: ServerResponse): Pro
       max_connections: config.mysql.budget.maxConcurrentConnections,
       connection_mode: "idle-reuse",
       db_idle_ms: config.mysql.idleConnectionTimeoutMs,
-      ...(config.environment === "test" ? { db_queue: sessions.queueMetrics() } : {}),
+      ...(config.environment === "test" ? { db_queue: sessions.queueMetrics(), prod_admission_enabled: config.mysql.prodAdmissionUrl !== null } : {}),
     });
     return;
   }
@@ -574,6 +585,11 @@ function safeIdString(value: unknown): string | null {
 
 
 function sendError(response: ServerResponse, error: unknown): void {
+  if (error instanceof ProdAdmissionUnavailable) {
+    response.setHeader("retry-after", "1");
+    sendJson(response, 503, { ok: false, error: { code: "prod_database_priority", message: "TEST database work deferred while PROD is busy or unavailable." } });
+    return;
+  }
   if (error instanceof RuntimeAccessError || error instanceof DomainValidationError) {
     sendJson(response, error.statusCode, {
       ok: false,
