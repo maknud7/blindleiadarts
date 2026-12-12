@@ -41,7 +41,7 @@ $defaultIdentityBaseUrl = $identityPrefix === 'bd_prod_'
 
 $isTest = strtolower($appEnv) === 'test';
 $isProd = strtolower($appEnv) === 'production' || strtolower($appEnv) === 'prod';
-$defaultDbConnectionLimit = $isTest ? '2' : ($isProd ? '6' : '0');
+$defaultDbConnectionLimit = $isTest ? '1' : ($isProd ? '6' : '0');
 $defaultDbConnectionSlotStart = $isTest ? '6' : '0';
 $bridgeSecret = env_required('SCOLIA_BRIDGE_SECRET');
 

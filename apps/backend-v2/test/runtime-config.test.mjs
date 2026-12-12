@@ -26,7 +26,7 @@ test("readonly is the safe default after canonical side effects are proven", () 
   assert.equal(config.mode, "readonly");
   assert.equal(config.mysql.budget.maxConcurrentConnections, 1);
   assert.equal(config.mysql.budget.acquireTimeoutMs, 5_000);
-  assert.equal(config.mysql.idleConnectionTimeoutMs, 15_000);
+  assert.equal(config.mysql.idleConnectionTimeoutMs, 1_000);
   assert.equal(config.canonicalSideEffectsReady, true);
   assert.equal(mutationsAllowed(config), false);
   assert.throws(() => assertMutationAllowed(config), /read-only mode/);
@@ -104,4 +104,11 @@ test("coexistence hard caps backend-v2 at two database connections", () => {
     () => loadRuntimeConfig(baseEnv({ BD_BACKEND_V2_MAX_CONNECTIONS: "3" })),
     /may not exceed 2/,
   );
+});
+
+test("hosted TEST and PROD cannot borrow additional Node connection slots", () => {
+  assert.throws(() => loadRuntimeConfig(baseEnv({ BD_BACKEND_V2_MAX_CONNECTIONS: "2" })), /exactly one/);
+  const prod = baseEnv({ BD_APP_ENV: "prod", DB_TABLE_PREFIX: "bd_prod_" });
+  assert.throws(() => loadRuntimeConfig({...prod, BD_BACKEND_V2_MAX_CONNECTIONS: "2"}), /exactly one/);
+  assert.equal(loadRuntimeConfig(prod).mysql.idleConnectionTimeoutMs, 15_000);
 });

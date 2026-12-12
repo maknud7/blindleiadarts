@@ -49,7 +49,7 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Backend
   const maxConcurrentConnections = integer(env.BD_BACKEND_V2_MAX_CONNECTIONS ?? "1", "BD_BACKEND_V2_MAX_CONNECTIONS");
   const acquireTimeoutMs = integer(env.BD_BACKEND_V2_ACQUIRE_TIMEOUT_MS ?? "5000", "BD_BACKEND_V2_ACQUIRE_TIMEOUT_MS");
   const connectTimeoutMs = integer(env.BD_BACKEND_V2_CONNECT_TIMEOUT_MS ?? "5000", "BD_BACKEND_V2_CONNECT_TIMEOUT_MS");
-  const idleConnectionTimeoutMs = integer(env.BD_BACKEND_V2_DB_IDLE_MS ?? "15000", "BD_BACKEND_V2_DB_IDLE_MS");
+  const idleConnectionTimeoutMs = integer(env.BD_BACKEND_V2_DB_IDLE_MS ?? (environment === "test" ? "1000" : "15000"), "BD_BACKEND_V2_DB_IDLE_MS");
   const realtimeTimeoutMs = integer(env.BD_BACKEND_V2_REALTIME_TIMEOUT_MS ?? "1500", "BD_BACKEND_V2_REALTIME_TIMEOUT_MS");
   if (realtimeTimeoutMs > 10_000) {
     throw new TypeError("BD_BACKEND_V2_REALTIME_TIMEOUT_MS may not exceed 10000.");
@@ -63,6 +63,9 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Backend
     throw new TypeError("BD_BACKEND_V2_MAX_CONNECTIONS may not exceed 2 during coexistence with PHP.");
   }
 
+  if (environment !== "development" && maxConcurrentConnections !== 1) {
+    throw new TypeError("Hosted TEST and PROD each require exactly one backend-v2 database connection.");
+  }
   const budget = validateConnectionBudget({ maxConcurrentConnections, acquireTimeoutMs });
 
   if (mode === "test-write") {
