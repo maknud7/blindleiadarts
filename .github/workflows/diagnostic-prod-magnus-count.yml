@@ -1,0 +1,35 @@
+name: Read-only Magnus profile counts
+on:
+  push:
+    branches: [diagnostics/prod-elo-status-20261211]
+    paths: [.github/workflows/diagnostic-prod-magnus-count.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Compare played matches and ELO ledger
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT || '3306' }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: |
+          php <<'PHP'
+          <?php
+          mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+          $db=new mysqli(getenv('DB_HOST'),getenv('DB_USERNAME'),getenv('DB_PASSWORD'),getenv('DB_NAME'),(int)getenv('DB_PORT'));
+          $db->query('START TRANSACTION READ ONLY');
+          foreach ([
+          'identity'=>"SELECT id,display_name,club_id,member_id FROM bd_prod_players WHERE id=17 OR display_name LIKE 'Magnus%Knudsen'",
+          'all_matches'=>"SELECT m.status,t.elo_enabled,COUNT(*) c FROM bd_prod_matches m JOIN bd_prod_tournaments t ON t.id=m.tournament_id WHERE 17 IN(m.player_a_id,m.player_b_id) GROUP BY m.status,t.elo_enabled",
+          'yesterday'=>"SELECT m.id,m.status,m.winner_player_id,t.elo_enabled,e.status elo_event,e.delta_a,e.delta_b FROM bd_prod_matches m JOIN bd_prod_tournaments t ON t.id=m.tournament_id LEFT JOIN bd_prod_elo_match_events e ON e.match_id=m.id WHERE m.tournament_id=27 AND 17 IN(m.player_a_id,m.player_b_id) ORDER BY m.id",
+          'elo_counts'=>"SELECT season_id,status,COUNT(*) c FROM bd_prod_elo_match_events WHERE 17 IN(player_a_id,player_b_id) GROUP BY season_id,status",
+          'latest_rating'=>"SELECT points,calculated_at,tournament_id FROM bd_prod_ranking_snapshots WHERE player_id=17 AND ranking_type='elo' ORDER BY calculated_at DESC,id DESC LIMIT 1",
+          'non_elo_tournaments'=>"SELECT t.id,t.name,COUNT(*) c FROM bd_prod_matches m JOIN bd_prod_tournaments t ON t.id=m.tournament_id WHERE 17 IN(m.player_a_id,m.player_b_id) AND m.status='completed' AND t.elo_enabled=0 GROUP BY t.id,t.name"
+          ] as $key=>$sql) {echo $key.'='.json_encode($db->query($sql)->fetch_all(MYSQLI_ASSOC)).PHP_EOL;}
+          $db->rollback();
+          PHP
