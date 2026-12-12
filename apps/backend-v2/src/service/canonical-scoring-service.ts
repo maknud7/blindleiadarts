@@ -82,7 +82,9 @@ export class CanonicalScoringService implements CanonicalScoringPort {
       return result;
     }
 
-    await this.playoffs.afterMutation(before.id, false);
+    // Starting a known assigned match cannot advance a bracket. The canonical
+    // match status is already live; keep result reconciliation on completion.
+    if (!command.expected_match_id) await this.playoffs.afterMutation(before.id, false);
     await this.realtime.publishRefresh({
       kiosk_id: command.kiosk_id,
       match_id: before.id,
@@ -96,13 +98,16 @@ export class CanonicalScoringService implements CanonicalScoringPort {
     const matchId = await this.state.targetMatchIdForKiosk(command.kiosk_id, false);
     const result = await this.repository.recordVisit(command);
 
-    if (matchId !== null && await this.state.matchIsCompleted(matchId)) {
+    // A newly recorded non-final visit cannot change advancement or season
+    // placement. Preserve the legacy reconciliation path for duplicate writes.
+    const needsResultReconciliation = result.kind !== "recorded" || result.match_completed;
+    if (needsResultReconciliation && matchId !== null && await this.state.matchIsCompleted(matchId)) {
       await this.elo.applyCompletedMatch(matchId);
     }
-
-    await this.playoffs.afterMutation(matchId, false);
+    if (needsResultReconciliation) await this.playoffs.afterMutation(matchId, false);
+    // Keep the tournament-start ELO baseline available before the first result.
     await this.tournamentElo.syncTournamentElo(matchId);
-    await this.ranking.reconcileLinearRanking(matchId);
+    if (needsResultReconciliation) await this.ranking.reconcileLinearRanking(matchId);
     await this.realtime.publishRefresh({
       kiosk_id: command.kiosk_id,
       match_id: matchId,
