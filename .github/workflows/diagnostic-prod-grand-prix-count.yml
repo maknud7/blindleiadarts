@@ -1,0 +1,33 @@
+name: Read-only Grand Prix profile discrepancy
+on:
+  push:
+    branches: [diagnostics/prod-elo-status-20261211]
+    paths: [.github/workflows/diagnostic-prod-grand-prix-count.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Inspect season, alias and match sources
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT || '3306' }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: |
+          php <<'PHP'
+          <?php
+          mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+          $db=new mysqli(getenv('DB_HOST'),getenv('DB_USERNAME'),getenv('DB_PASSWORD'),getenv('DB_NAME'),(int)getenv('DB_PORT'));
+          $db->query('START TRANSACTION READ ONLY');
+          foreach ([
+          'tournaments'=>"SELECT t.id,t.name,t.season_id,t.status,t.elo_enabled,t.start_at,t.end_at,COUNT(DISTINCT m.id) c FROM bd_prod_tournaments t JOIN bd_prod_matches m ON m.tournament_id=t.id WHERE (m.player_a_id IN(17,30) OR m.player_b_id IN(17,30)) AND m.status='completed' GROUP BY t.id ORDER BY t.start_at",
+          'seasons'=>"SELECT id,name,status FROM bd_prod_seasons WHERE club_id=1 ORDER BY id",
+          'alias_counts'=>"SELECT p.id,COUNT(DISTINCT m.id) c FROM bd_prod_players p LEFT JOIN bd_prod_matches m ON p.id IN(m.player_a_id,m.player_b_id) AND m.status='completed' WHERE p.id IN(17,30) GROUP BY p.id",
+          'grand_prix_matches'=>"SELECT m.id,m.player_a_id,m.player_b_id,m.status,m.finished_at,m.winner_player_id,ms.id stats_id,ms.average FROM bd_prod_matches m LEFT JOIN bd_prod_match_statistics ms ON ms.match_id=m.id AND ms.player_id=17 WHERE m.tournament_id=21 AND 17 IN(m.player_a_id,m.player_b_id) ORDER BY m.id"
+          ] as $key=>$sql) {echo $key.'='.json_encode($db->query($sql)->fetch_all(MYSQLI_ASSOC)).PHP_EOL;}
+          $db->rollback();
+          PHP
