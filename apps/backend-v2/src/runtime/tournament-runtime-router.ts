@@ -224,6 +224,20 @@ export class TournamentRuntimeRouter {
       return ok({ tournament: await this.tournaments.updateRegistrationSettings(tournamentId, body) });
     }
 
+    const seasonSettingsMatch = /^\/v1\/tournaments\/([1-9][0-9]*)\/season-settings$/.exec(path);
+    if (["GET","PUT","PATCH"].includes(method) && seasonSettingsMatch) {
+      const tournamentId=requiredCapture(seasonSettingsMatch,1);
+      const tournament=await this.requireTournament(tournamentId);
+      const user=await this.requireUser(request);
+      this.requireAdmin(user,requiredId(tournament.club_id,"club_id"));
+      if(method==="GET") return ok({tournament:await this.tournaments.tournamentSeasonSetting(tournamentId)});
+      assertMutationAllowed(this.config);
+      const body=await readJsonObject(request);
+      if(!Object.prototype.hasOwnProperty.call(body,"season_id") || !Object.prototype.hasOwnProperty.call(body,"expected_season_id"))
+        throw new DomainValidationError("season_required","Sesong og gjeldende sesong må oppgis.",422);
+      return ok({tournament:await this.tournaments.updateTournamentSeason(tournamentId,body.season_id,body.expected_season_id)});
+    }
+
     const eloSettingsMatch = /^\/v1\/tournaments\/([1-9][0-9]*)\/elo-settings$/.exec(path);
     if ((method === "PUT" || method === "PATCH") && eloSettingsMatch) {
       const tournamentId = requiredCapture(eloSettingsMatch, 1);

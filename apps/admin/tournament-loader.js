@@ -1,5 +1,5 @@
 const host = document.getElementById("tournaments");
-const MODULE_VERSION = "20261130-phase-workspace-01";
+const MODULE_VERSION = "20261212-season-link-01";
 let requested = false;
 let loading = null;
 let waitTimer = null;
@@ -117,6 +117,7 @@ async function loadModules() {
       import(moduleUrl("./tournament-start-format.js")),
       import(moduleUrl("./tournament-format-guard.js")),
       import(moduleUrl("./tournament-elo-admin.js")),
+      import(moduleUrl("./tournament-season-admin.js")),
       import(moduleUrl("./admin-ux-bootstrap.js")),
     ]);
 

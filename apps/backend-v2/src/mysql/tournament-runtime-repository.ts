@@ -168,6 +168,58 @@ export class MySqlTournamentRuntimeRepository {
     });
   }
 
+  async tournamentSeasonSetting(tournamentIdInput: unknown): Promise<Record<string, unknown>> {
+    const id = requiredId(tournamentIdInput, "tournament_id");
+    return this.sessions.withConnection(async db => {
+      const rows = await db.query<QueryResultRow>(
+        `SELECT id,club_id,season_id,name,status,elo_enabled FROM \`${this.prefix}tournaments\` WHERE id=? LIMIT 1`, [id]);
+      if (!rows[0]) throw new DomainValidationError("tournament_not_found", "Turneringen ble ikke funnet.",404);
+      return {...publicEloSetting(rows[0]), status:rows[0].status};
+    });
+  }
+
+  async updateTournamentSeason(tournamentIdInput: unknown, seasonInput: unknown, expectedInput: unknown): Promise<Record<string, unknown>> {
+    const id = requiredId(tournamentIdInput, "tournament_id");
+    const target = seasonInput === null ? null : requiredId(seasonInput,"season_id");
+    const expected = expectedInput === null ? null : requiredId(expectedInput,"expected_season_id");
+    return this.sessions.withTransaction(async db => {
+      const rows = await db.query<QueryResultRow>(
+        `SELECT id,club_id,season_id,name,status,elo_enabled FROM \`${this.prefix}tournaments\` WHERE id=? LIMIT 1 FOR UPDATE`,[id]);
+      const t = rows[0];
+      if (!t) throw new DomainValidationError("tournament_not_found","Turneringen ble ikke funnet.",404);
+      const current=decimalId(t.season_id);
+      const result = (season:string|null, reverted=0) => ({...publicEloSetting({...t,season_id:season}),status:t.status,season_points_reverted:reverted});
+      if(current===target) return result(current);
+      if(current!==expected) throw new DomainValidationError("season_changed","Sesongtilknytningen er endret. Oppdater siden.",409);
+      if(!["draft","ready","completed"].includes(String(t.status))) throw new DomainValidationError("season_change_locked","Sesong kan ikke endres mens turneringen pågår.",409);
+      for(const season of new Set([current,target].filter((v):v is string=>v!==null))){
+        const ss=await db.query<QueryResultRow>(`SELECT id,club_id,status FROM \`${this.prefix}seasons\` WHERE id=? LIMIT 1 FOR UPDATE`,[season]);
+        if(!ss[0]||decimalId(ss[0].club_id)!==decimalId(t.club_id)) throw new DomainValidationError("invalid_season","Sesongen må tilhøre klubben.",422);
+        if(String(ss[0].status)==="completed") throw new DomainValidationError("season_completed","En avsluttet sesong kan ikke endres her.",409);
+      }
+      if(target===null && numberValue(t.elo_enabled)===1) throw new DomainValidationError("disable_elo_first","Slå av ELO før turneringen frikobles. ELO trenger sesongtilknytning i dagens løsning.",409);
+      const active=await db.query<QueryResultRow>(`SELECT COUNT(*) AS c FROM \`${this.prefix}matches\` WHERE tournament_id=? AND status IN ('assigned','in_progress')`,[id]);
+      if(numberValue(active[0]?.c)>0) throw new DomainValidationError("active_matches","Turneringen har aktive kamper.",409);
+      if(target!==null){
+        const played=await db.query<QueryResultRow>(`SELECT COUNT(*) AS c FROM \`${this.prefix}matches\` WHERE tournament_id=? AND status='completed'`,[id]);
+        if(numberValue(played[0]?.c)>0 || String(t.status)==="completed") throw new DomainValidationError("season_attach_locked","Flytting til en ny sesong etter fullførte kamper krever kontrollert omberegning.",409);
+      }
+      const guards=[
+        `SELECT COUNT(*) AS c FROM \`${this.prefix}elo_match_events\` WHERE tournament_id=? AND status='applied'`,
+        `SELECT COUNT(*) AS c FROM \`${this.prefix}tournament_elo_snapshots\` WHERE tournament_id=?`,
+        `SELECT COUNT(*) AS c FROM \`${this.prefix}ranking_snapshots\` WHERE tournament_id=?`,
+        `SELECT COUNT(*) AS c FROM \`${this.prefix}season_ranking_events\` WHERE tournament_id=? AND status='applied' AND (season_id<>? OR ruleset<>'linear_v1' OR source<>'local')`
+      ];
+      for(let i=0;i<guards.length;i++){
+        const q=await db.query<QueryResultRow>(guards[i]!,i===3?[id,current??"0"]:[id]);
+        if(numberValue(q[0]?.c)>0) throw new DomainValidationError("season_projection_locked","Turneringen har rating- eller rankingdata som krever særskilt omberegning.",409);
+      }
+      const reverted=await db.execute(`UPDATE \`${this.prefix}season_ranking_events\` SET status='reverted',reverted_at=CURRENT_TIMESTAMP(6) WHERE tournament_id=? AND season_id=? AND ruleset='linear_v1' AND source='local' AND status='applied'`,[id,current]);
+      await db.execute(`UPDATE \`${this.prefix}tournaments\` SET season_id=? WHERE id=?`,[target,id]);
+      return result(target,reverted.affectedRows);
+    });
+  }
+
   async updateTournamentEloSetting(
     tournamentIdInput: unknown,
     enabledInput: unknown,
