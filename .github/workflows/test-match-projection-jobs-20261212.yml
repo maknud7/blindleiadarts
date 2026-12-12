@@ -1,0 +1,26 @@
+name: Verify durable TEST projection jobs
+on:
+  push:
+    branches: [diagnostics/prod-elo-status-20261211]
+    paths: [.github/workflows/test-match-projection-jobs-20261212.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b4680b940193aa1b017c56aa6670177676e69780
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-package-lock --ignore-scripts
+      - run: npm run backend-v2:typecheck
+      - run: npm run backend-v2:build
+      - run: |
+          node --test apps/backend-v2/test/match-projection-jobs.test.mjs apps/backend-v2/test/canonical-scoring-service.test.mjs apps/backend-v2/test/canonical-scoring-repository.test.mjs apps/backend-v2/test/db-priority.test.mjs apps/backend-v2/test/system-status.test.mjs
+          node --check apps/admin/health-tracker.js
+          node --check apps/backend-v2/e2e/scoring-lifecycle.mjs
+      - run: php -l infra/sql/migrations/0090_test_match_projection_jobs.php
