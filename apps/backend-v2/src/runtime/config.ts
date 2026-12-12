@@ -25,6 +25,7 @@ export interface BackendRuntimeConfig {
     password: string;
     connectTimeoutMs: number;
     idleConnectionTimeoutMs: number;
+    prodAdmissionUrl: string | null;
     budget: MySqlConnectionBudget;
   };
   realtime: {
@@ -50,6 +51,14 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Backend
   const acquireTimeoutMs = integer(env.BD_BACKEND_V2_ACQUIRE_TIMEOUT_MS ?? "5000", "BD_BACKEND_V2_ACQUIRE_TIMEOUT_MS");
   const connectTimeoutMs = integer(env.BD_BACKEND_V2_CONNECT_TIMEOUT_MS ?? "5000", "BD_BACKEND_V2_CONNECT_TIMEOUT_MS");
   const idleConnectionTimeoutMs = integer(env.BD_BACKEND_V2_DB_IDLE_MS ?? "15000", "BD_BACKEND_V2_DB_IDLE_MS");
+  const prodAdmissionUrl = optional(env.BD_BACKEND_V2_PROD_ADMISSION_URL);
+  if (prodAdmissionUrl !== null) {
+    if (environment !== "test") throw new TypeError("PROD admission check is TEST-only.");
+    const url = new URL(prodAdmissionUrl);
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || url.pathname !== "/health/db-admission") {
+      throw new TypeError("PROD admission URL must be an HTTPS /health/db-admission endpoint.");
+    }
+  }
   const realtimeTimeoutMs = integer(env.BD_BACKEND_V2_REALTIME_TIMEOUT_MS ?? "1500", "BD_BACKEND_V2_REALTIME_TIMEOUT_MS");
   if (realtimeTimeoutMs > 10_000) {
     throw new TypeError("BD_BACKEND_V2_REALTIME_TIMEOUT_MS may not exceed 10000.");
@@ -63,6 +72,9 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Backend
     throw new TypeError("BD_BACKEND_V2_MAX_CONNECTIONS may not exceed 2 during coexistence with PHP.");
   }
 
+  if (environment !== "development" && maxConcurrentConnections !== 1) {
+    throw new TypeError("Hosted backend-v2 requires exactly one database connection per environment.");
+  }
   const budget = validateConnectionBudget({ maxConcurrentConnections, acquireTimeoutMs });
 
   if (mode === "test-write") {
@@ -103,6 +115,7 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Backend
       password: required(env, "DB_PASSWORD"),
       connectTimeoutMs,
       idleConnectionTimeoutMs,
+      prodAdmissionUrl,
       budget,
     },
     realtime: {
