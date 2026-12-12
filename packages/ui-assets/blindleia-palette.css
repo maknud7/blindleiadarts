@@ -1,0 +1,114 @@
+/*
+ * Blindleia light palette — source of truth for colours only.
+ * Reference: finished-tournament result cards (December 2026).
+ * No geometry, scoring state, navigation structure or broadcast-dark changes.
+ */
+:root {
+  --bd-palette-primary:#174f91;
+  --bd-palette-primary-hover:#123c69;
+  --bd-palette-text:#0b2b50;
+  --bd-palette-muted:#526b82;
+  --bd-palette-canvas:#f4f7fa;
+  --bd-palette-surface:#ffffff;
+  --bd-palette-soft:#edf2f7;
+  --bd-palette-border:#dce5ed;
+  --bd-palette-border-strong:#c9d8e6;
+  --bd-palette-tint:#e7effb;
+  --bd-palette-success:#176b35;
+  --bd-palette-danger:#9e303a;
+  --bd-palette-warning:#815512;
+}
+/* Higher specificity than legacy :root aliases, independent of load order. */
+html:root {
+  --bd-blue-600:var(--bd-palette-primary);
+  --bd-blue-700:var(--bd-palette-primary-hover);
+  --bd-blue-500:var(--bd-palette-primary);
+  --bd-blue-100:var(--bd-palette-tint);
+  --bd-blue-50:var(--bd-palette-soft);
+  --bd-brand-800:var(--bd-palette-primary-hover);
+  --bd-brand-700:var(--bd-palette-primary);
+  --bd-brand-600:var(--bd-palette-primary);
+  --bd-brand-500:var(--bd-palette-primary);
+  --bd-brand-100:var(--bd-palette-tint);
+  --bd-brand-50:var(--bd-palette-soft);
+  --bd-text:var(--bd-palette-text);
+  --bd-muted:var(--bd-palette-muted);
+  --bd-canvas:var(--bd-palette-canvas);
+  --bd-canvas-strong:var(--bd-palette-soft);
+  --bd-surface:var(--bd-palette-surface);
+  --bd-border:var(--bd-palette-border);
+  --bd-border-strong:var(--bd-palette-border-strong);
+  --bd-ink:var(--bd-palette-text);
+  --bd-line:var(--bd-palette-border);
+  --bd-success:var(--bd-palette-success);
+  --bd-focus:0 0 0 3px rgba(23,79,145,.18);
+}
+body[data-portal-default],body[data-bd-theme="light"] {
+  --bg:var(--bd-palette-canvas)!important;
+  --bg-deep:var(--bd-palette-soft)!important;
+  --ink:var(--bd-palette-text)!important;
+  --text:var(--bd-palette-text)!important;
+  --muted:var(--bd-palette-muted)!important;
+  --line:var(--bd-palette-border)!important;
+  --line-strong:var(--bd-palette-border-strong)!important;
+  --accent:var(--bd-palette-primary)!important;
+  --accent-2:var(--bd-palette-primary-hover)!important;
+  --accent-strong:var(--bd-palette-primary-hover)!important;
+  --accent-soft:var(--bd-palette-soft)!important;
+}
+body[data-portal-default],body[data-bd-theme="light"]:not([data-live-profile="broadcast-dark"]){
+  background:var(--bd-palette-canvas)!important;
+  color:var(--bd-palette-text);
+}
+/* Standard portal navigation and filters. Destructive/status actions retain semantics. */
+body[data-portal-default] :is(.section-nav,.portal-nav) a.active,
+body[data-portal-default] :is(.statistics-tabs,.tournament-view-tabs,.hub-tabs,.hub-match-filters,.hub-group-picker) button.active,
+body[data-portal-default] .tdx-result-switch button[aria-pressed="true"] {
+  background:var(--bd-palette-primary)!important;
+  color:white!important;
+  border-color:var(--bd-palette-primary)!important;
+}
+body[data-portal-default] .unified-mobile-bottom-nav button.active {
+  color:var(--bd-palette-primary)!important;
+}
+body[data-portal-default] :is(.statistics-tabs,.tournament-view-tabs,.hub-tabs,.hub-match-filters) button:not(.active):not(:disabled){
+  background:transparent!important;
+  color:var(--bd-palette-muted)!important;
+  box-shadow:none!important;
+}
+body[data-portal-default] .tdx-result-side.is-winner>b{color:var(--bd-palette-success)!important}
+/* Kiosk: keep green active thrower, red corrections and yellow TEST banner. */
+body[data-bd-theme="light"] .terminal-shell{background:var(--bd-palette-canvas)!important}
+body[data-bd-theme="light"] .terminal-topbar{background:linear-gradient(135deg,var(--bd-palette-primary),var(--bd-palette-text))!important}
+body[data-bd-theme="light"] :is(.state-card,.scoreboard,.scoring-card,.activity-card){border-color:var(--bd-palette-border)!important}
+body[data-bd-theme="light"] :is(.mode-switch,.multipliers) button.active,
+body[data-bd-theme="light"] :is(.confirm-button,.start-match),
+body[data-bd-theme="light"] #startMatchButton {
+  background:var(--bd-palette-primary)!important;
+  color:#fff!important;
+  border-color:var(--bd-palette-primary)!important;
+}
+/* Live light profile only. Preserve dark broadcast and special winner styling. */
+body[data-live-profile="blindleia"]{
+  --wall-blue:var(--bd-palette-primary)!important;
+  --wall-blue-2:var(--bd-palette-primary-hover)!important;
+  --wall-bg:var(--bd-palette-canvas)!important;
+  --wall-bg-accent:var(--bd-palette-soft)!important;
+}
+body[data-live-profile="blindleia"].phase-live .hero{
+  background:linear-gradient(110deg,var(--bd-palette-primary),var(--bd-palette-text))!important;
+}
+body[data-live-profile="blindleia"] :is(.stat-card,.table-card,.board-card){
+  border-color:var(--bd-palette-border)!important;
+}
+/* v2: same palette via the bundled stylesheet, retaining state colours. */
+.v2-shell,.kiosk-shell{
+  --ink:var(--bd-palette-text);
+  --muted:var(--bd-palette-muted);
+  --line:var(--bd-palette-border);
+  --panel:var(--bd-palette-surface);
+  --brand:var(--bd-palette-primary);
+  --brand-strong:var(--bd-palette-primary-hover);
+}
+.v2-shell,.kiosk-shell{background:var(--bd-palette-canvas)}
+.v2-topbar{background:var(--bd-palette-text)}
