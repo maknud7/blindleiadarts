@@ -344,11 +344,13 @@ function renderProfileElo(profile, playerId) {
     matchSection.querySelector(".section-head")?.insertAdjacentHTML("afterend", `<p class="muted statistics-history-help">Trykk på en kamp for kampsnitt (3DA), leg-snitt og registrerte kast.</p>`);
   }
   profileRoot.querySelectorAll(".profile-match-history [data-match-detail]").forEach((row) => {
-    row.classList.add("statistics-history-row");
     row.title = "Åpne kampdetaljer";
+    if (!row.classList.contains("match-history-entry")) row.classList.add("statistics-history-row");
     if (row.querySelector(".elo-movement")) return;
     const movement = byMatch.get(Number(row.dataset.matchDetail || 0));
     if (!movement) return;
+    const slot = row.querySelector(".history-entry-elo");
+    if (slot) { slot.innerHTML = movementHtml(movement, true); return; }
     const date = row.querySelector(":scope > span");
     if (date) date.insertAdjacentHTML("beforebegin", movementHtml(movement, true));
     else row.insertAdjacentHTML("beforeend", movementHtml(movement, true));

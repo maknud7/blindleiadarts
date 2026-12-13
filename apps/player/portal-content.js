@@ -207,15 +207,60 @@ function resultLabel(result) {
   return result === "win" ? "Seier" : result === "draw" ? "Uavgjort" : "Tap";
 }
 
-function renderHistoryRows(matches) {
-  return matches.map((match) => `
-    <button type="button" class="history-row history-row-button" data-match-detail="${Number(match.id)}">
-      <div>
-        <strong>${esc(resultLabel(match.result))} mot ${esc(match.opponent_name || "Motstander")}</strong>
-        <small>${esc(match.tournament_name)}${match.round_label ? ` · ${esc(match.round_label)}` : ""}${match.average !== null && match.average !== undefined ? ` · 3DA ${Number(match.average).toFixed(2)}` : ""}</small>
-      </div>
-      <span>${esc(formatDate(match.finished_at || match.start_at))}</span>
-    </button>`).join("");
+function historyGroups(matches) {
+  const groups = new Map();
+  for (const match of matches) {
+    const key = match.tournament_id != null ? String(match.tournament_id) : `${match.tournament_name || ""}|${match.start_at || ""}`;
+    if (!groups.has(key)) groups.set(key, { name: match.tournament_name || "Turnering", date: match.start_at || match.finished_at, matches: [] });
+    groups.get(key).matches.push(match);
+  }
+  return [...groups.values()];
+}
+
+function historyNumber(value, digits = 0) {
+  if (value == null || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? new Intl.NumberFormat("nb-NO", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(n) : null;
+}
+
+function historyScore(match) {
+  // Only display a score explicitly supplied from the viewed player perspective.
+  const won = match.legs_won ?? match.player_legs;
+  const lost = match.legs_lost ?? match.opponent_legs;
+  if (won == null || lost == null || won === "" || lost === "") return null;
+  const a = Number(won), b = Number(lost);
+  return Number.isSafeInteger(a) && Number.isSafeInteger(b) && a >= 0 && b >= 0 && a + b > 0 ? `${a}–${b}` : null;
+}
+
+function renderHistoryRows(matches, { maxGroups = Infinity } = {}) {
+  return historyGroups(matches).slice(0, maxGroups).map((group, index) => `<details class="match-history-group"${index === 0 ? " open" : ""}>
+    <summary class="match-history-heading"><span><strong>${esc(group.name)}</strong><small>${esc(formatDate(group.date))} · ${group.matches.length} ${group.matches.length === 1 ? "kamp" : "kamper"}</small></span><span class="history-group-chevron" aria-hidden="true">⌄</span></summary>
+    <div class="match-history-rows">${group.matches.map(match => {
+      const outcome = ["win", "loss", "draw"].includes(match.result) ? match.result : "unknown";
+      const label = outcome === "unknown" ? "Resultat ukjent" : resultLabel(outcome);
+      const round = String(match.round_label || match.bracket_label || "").replace(/\bRound\b/gi, "Runde");
+      const score = historyScore(match);
+      const average = historyNumber(match.average, 2);
+      return `<button type="button" class="match-history-entry" data-match-detail="${esc(match.id)}" aria-label="${esc(`${label} mot ${match.opponent_name || "Motstander"}${score ? `, ${score}` : ""}`)}">
+        <span class="history-outcome-dot ${outcome}" aria-hidden="true"></span>
+        <span class="history-entry-copy"><strong>${esc(match.opponent_name || "Motstander")}</strong><small><span class="history-outcome ${outcome}">${esc(label)}</span>${score ? ` · ${esc(score)}` : ""}${round ? ` · ${esc(round)}` : ""}</small></span>
+        <span class="history-entry-average"><strong>${esc(average ?? "—")}</strong><small>3DA</small></span>
+        <span class="history-entry-arrow" aria-hidden="true">›</span><span class="history-entry-elo"></span>
+      </button>`;
+    }).join("")}</div></details>`).join("");
+}
+
+function renderMyHistory(matches, filter = "all", maxGroups = 3) {
+  const filtered = filter === "all" ? matches : matches.filter(match => match.result === filter);
+  const groups = historyGroups(filtered);
+  el.myMatchList.innerHTML = `<div class="history-filter-bar"><label for="myHistoryFilter">Vis</label><select id="myHistoryFilter">${[["all","Alle kamper"],["win","Seire"],["loss","Tap"],["draw","Uavgjort"]].map(([value,label]) => `<option value="${value}"${value === filter ? " selected" : ""}>${label}</option>`).join("")}</select><small>${filtered.length} kamper</small></div>${filtered.length ? renderHistoryRows(filtered, { maxGroups }) : `<p class="muted history-empty">Ingen kamper med dette filteret.</p>`}${groups.length > maxGroups ? `<button type="button" class="ghost my-matches-all">Vis flere turneringer (${groups.length - maxGroups})</button>` : ""}`;
+  bindMatchDetailLinks(el.myMatchList);
+  el.myMatchList.querySelector("#myHistoryFilter")?.addEventListener("change", event => renderMyHistory(matches, event.target.value));
+  el.myMatchList.querySelector(".my-matches-all")?.addEventListener("click", () => {
+    const openGroups = [...el.myMatchList.querySelectorAll(".match-history-group")].map(group => group.open);
+    renderMyHistory(matches, filter, maxGroups + 5);
+    el.myMatchList.querySelectorAll(".match-history-group").forEach((group, i) => { if (i < openGroups.length) group.open = openGroups[i]; });
+  });
 }
 
 async function loadPlayerProfile(playerId) {
@@ -426,13 +471,7 @@ async function loadMyMatches() {
       el.myMatchList.innerHTML = `<div class="mini-card"><p class="muted">Ingen fullførte kamper registrert ennå.</p></div>`;
       return;
     }
-    const first = matches.slice(0, 5);
-    el.myMatchList.innerHTML = `${renderHistoryRows(first)}${matches.length > 5 ? `<button type="button" class="ghost my-matches-all">Vis alle ${matches.length} kamper</button>` : ""}`;
-    bindMatchDetailLinks(el.myMatchList);
-    el.myMatchList.querySelector(".my-matches-all")?.addEventListener("click", () => {
-      el.myMatchList.innerHTML = renderHistoryRows(matches);
-      bindMatchDetailLinks(el.myMatchList);
-    });
+    renderMyHistory(matches);
   } catch (error) {
     el.myMatchList.innerHTML = `<div class="mini-card"><p class="muted">${esc(error.message)}</p></div>`;
   }

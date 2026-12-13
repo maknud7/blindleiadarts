@@ -29,6 +29,11 @@ jobs:
           packages/ui-assets/blindleia-palette.css
           packages/ui-assets/match-detail-card.js
           player/portal-content.js
+          player/statistics-ux.js
+          player/statistics-desktop-match-cards.css
+          player/player-ux.js
+          packages/ui-assets/user-guide.js
+          packages/ui-assets/portal-menu.js
           player/match-detail-ux.js
           player/shared-match-card-adapter.js
           player/tournament-groups-detail.js
@@ -47,7 +52,7 @@ jobs:
       - name: Verify player result and leg starter regression tests
         run: |
           set -Eeuo pipefail
-          node --test apps/backend-v2/test/shared-match-leg-starter.test.mjs apps/backend-v2/test/player-result-navigation.test.mjs apps/backend-v2/test/player-finished-tournament-results.test.mjs
+          node --test apps/backend-v2/test/shared-match-leg-starter.test.mjs apps/backend-v2/test/player-result-navigation.test.mjs apps/backend-v2/test/player-finished-tournament-results.test.mjs apps/backend-v2/test/grouped-match-history.test.mjs apps/backend-v2/test/home-tournament-history-status.test.mjs
           while read -r f; do
             if [[ "$f" == *.js ]]; then
               if [[ "$f" == player/* ]]; then node --input-type=module --check < "apps/$f"; else node --input-type=module --check < "$f"; fi
