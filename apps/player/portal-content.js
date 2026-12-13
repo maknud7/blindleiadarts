@@ -232,9 +232,17 @@ function historyScore(match) {
   return Number.isSafeInteger(a) && Number.isSafeInteger(b) && a >= 0 && b >= 0 && a + b > 0 ? `${a}–${b}` : null;
 }
 
+function historyOutcomeSummary(matches) {
+  const wins = matches.filter(match => match.result === "win").length;
+  const losses = matches.filter(match => match.result === "loss").length;
+  const draws = matches.filter(match => match.result === "draw").length;
+  const unknown = matches.length - wins - losses - draws;
+  return [wins ? `${wins} ${wins === 1 ? "seier" : "seire"}` : "", losses ? `${losses} tap` : "", draws ? `${draws} uavgjort` : "", unknown ? `${unknown} ukjent` : ""].filter(Boolean).join(" · ");
+}
+
 function renderHistoryRows(matches, { maxGroups = Infinity } = {}) {
   return historyGroups(matches).slice(0, maxGroups).map((group, index) => `<details class="match-history-group"${index === 0 ? " open" : ""}>
-    <summary class="match-history-heading"><span><strong>${esc(group.name)}</strong><small>${esc(formatDate(group.date))} · ${group.matches.length} ${group.matches.length === 1 ? "kamp" : "kamper"}</small></span><span class="history-group-chevron" aria-hidden="true">⌄</span></summary>
+    <summary class="match-history-heading"><span><strong>${esc(group.name)}</strong><small>${esc(formatDate(group.date))} · ${group.matches.length} ${group.matches.length === 1 ? "kamp" : "kamper"}</small><small class="history-group-form">${esc(historyOutcomeSummary(group.matches))}</small></span><span class="history-group-chevron" aria-hidden="true">⌄</span></summary>
     <div class="match-history-rows">${group.matches.map(match => {
       const outcome = ["win", "loss", "draw"].includes(match.result) ? match.result : "unknown";
       const label = outcome === "unknown" ? "Resultat ukjent" : resultLabel(outcome);
@@ -253,7 +261,7 @@ function renderHistoryRows(matches, { maxGroups = Infinity } = {}) {
 function renderMyHistory(matches, filter = "all", maxGroups = 3) {
   const filtered = filter === "all" ? matches : matches.filter(match => match.result === filter);
   const groups = historyGroups(filtered);
-  el.myMatchList.innerHTML = `<div class="history-filter-bar"><label for="myHistoryFilter">Vis</label><select id="myHistoryFilter">${[["all","Alle kamper"],["win","Seire"],["loss","Tap"],["draw","Uavgjort"]].map(([value,label]) => `<option value="${value}"${value === filter ? " selected" : ""}>${label}</option>`).join("")}</select><small>${filtered.length} kamper</small></div>${filtered.length ? renderHistoryRows(filtered, { maxGroups }) : `<p class="muted history-empty">Ingen kamper med dette filteret.</p>`}${groups.length > maxGroups ? `<button type="button" class="ghost my-matches-all">Vis flere turneringer (${groups.length - maxGroups})</button>` : ""}`;
+  el.myMatchList.innerHTML = `<div class="history-filter-bar"><label class="sr-only" for="myHistoryFilter">Filtrer kamper</label><select id="myHistoryFilter">${[["all","Alle kamper"],["win","Seire"],["loss","Tap"],["draw","Uavgjort"]].map(([value,label]) => `<option value="${value}"${value === filter ? " selected" : ""}>${label}</option>`).join("")}</select><small aria-live="polite">${filtered.length}${filter === "all" ? "" : ` av ${matches.length}`} ${matches.length === 1 ? "kamp" : "kamper"}</small></div>${filtered.length ? renderHistoryRows(filtered, { maxGroups }) : `<p class="muted history-empty">Ingen kamper med dette filteret.</p>`}${groups.length > maxGroups ? `<button type="button" class="ghost my-matches-all">Vis flere turneringer (${groups.length - maxGroups})</button>` : ""}`;
   bindMatchDetailLinks(el.myMatchList);
   el.myMatchList.querySelector("#myHistoryFilter")?.addEventListener("change", event => renderMyHistory(matches, event.target.value));
   el.myMatchList.querySelector(".my-matches-all")?.addEventListener("click", () => {

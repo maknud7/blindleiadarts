@@ -858,3 +858,10 @@ body[data-portal-default="home"] .tournament-hub .hub-standing-row>small {white-
 @media(max-width:350px) {
   body[data-portal-default="home"] #statistics .statistics-tabs[data-tab-count="4"] {grid-template-columns:repeat(2,minmax(0,1fr))!important;}
 }
+
+body[data-portal-default="home"] #statistics [data-statistics-panel="mine"] {
+  padding-top:0!important; margin-top:0!important; gap:10px!important;
+}
+body[data-portal-default="home"] #statistics [data-statistics-panel="mine"] .statistics-panel-head {
+  padding:0 2px!important; margin:0!important;
+}

@@ -151,6 +151,7 @@ export class MySqlPlayerLiveReadRepository {
       const recentMatches = await db.query<QueryResultRow>(
         `SELECT m.id,m.tournament_id,t.name AS tournament_name,t.start_at,m.round_label,m.bracket_label,m.status,m.winner_player_id,m.finished_at,
                 m.player_a_id,pa.display_name AS player_a_name,m.player_b_id,pb.display_name AS player_b_name,
+                msa.legs_won AS player_a_legs,msb.legs_won AS player_b_legs,
                 (SELECT ms.average FROM ${this.table("match_statistics")} ms WHERE ms.match_id=m.id AND ms.player_id IN (${inList}) ORDER BY ms.id ASC LIMIT 1) AS average,
                 (SELECT ms.highest_checkout FROM ${this.table("match_statistics")} ms WHERE ms.match_id=m.id AND ms.player_id IN (${inList}) ORDER BY ms.id ASC LIMIT 1) AS highest_checkout,
                 (SELECT ms.score_180 FROM ${this.table("match_statistics")} ms WHERE ms.match_id=m.id AND ms.player_id IN (${inList}) ORDER BY ms.id ASC LIMIT 1) AS score_180
@@ -158,6 +159,8 @@ export class MySqlPlayerLiveReadRepository {
            INNER JOIN ${this.table("tournaments")} t ON t.id=m.tournament_id
            INNER JOIN ${this.table("players")} pa ON pa.id=m.player_a_id
            INNER JOIN ${this.table("players")} pb ON pb.id=m.player_b_id
+           LEFT JOIN ${this.table("match_statistics")} msa ON msa.match_id=m.id AND msa.player_id=m.player_a_id
+           LEFT JOIN ${this.table("match_statistics")} msb ON msb.match_id=m.id AND msb.player_id=m.player_b_id
           WHERE (m.player_a_id IN (${inList}) OR m.player_b_id IN (${inList})) AND m.status='completed'
           ORDER BY COALESCE(m.finished_at,t.start_at,m.created_at) DESC,m.id DESC LIMIT 12`,
       );
@@ -165,9 +168,14 @@ export class MySqlPlayerLiveReadRepository {
       const normalizedMatches = recentMatches.map((row) => {
         const a = decimalId(row.player_a_id);
         const winner = decimalId(row.winner_player_id);
+        const isA = a !== null && aliasSet.has(a);
+        const ownLegs = isA ? row.player_a_legs : row.player_b_legs;
+        const otherLegs = isA ? row.player_b_legs : row.player_a_legs;
         return {
           ...row,
-          opponent_name: a !== null && aliasSet.has(a) ? row.player_b_name : row.player_a_name,
+          opponent_name: isA ? row.player_b_name : row.player_a_name,
+          legs_won: ownLegs == null ? null : integer(ownLegs),
+          legs_lost: otherLegs == null ? null : integer(otherLegs),
           result: winner === null ? "draw" : aliasSet.has(winner) ? "win" : "loss",
           average: row.average === null || row.average === undefined ? null : numberValue(row.average),
         };

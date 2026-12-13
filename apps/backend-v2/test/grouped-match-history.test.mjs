@@ -24,3 +24,19 @@ test("never fabricate a missing or 0-0 leg result",()=>{
  assert.equal(ctx.historyScore({legs_won:0,legs_lost:0}),null);
  assert.equal(ctx.historyScore({legs_won:0,legs_lost:2}),"0–2");
 });
+
+test("collapsed tournament summary counts only the displayed selection",()=>{
+ assert.equal(ctx.historyOutcomeSummary(matches),"1 seier · 1 tap · 1 uavgjort");
+ assert.match(ctx.renderHistoryRows(matches),/1 seier · 1 tap/);
+ assert.equal(ctx.historyOutcomeSummary([{result:"win"},{result:"win"}]),"2 seire");
+});
+test("PHP and Node history read existing match statistic leg totals on both player sides",()=>{
+ const php=fs.readFileSync("apps/api/src/Repository/PlayerPortalRepository.php","utf8");
+ const node=fs.readFileSync("apps/backend-v2/src/mysql/player-live-read-repository.ts","utf8");
+ for(const src of [php,node]){
+  assert.match(src,/msa\.legs_won AS player_a_legs/);
+  assert.match(src,/msb\.legs_won AS player_b_legs/);
+ }
+ assert.match(php,/\$row\['legs_lost'\] = \$otherLegs === null/);
+ assert.match(node,/legs_lost: otherLegs == null/);
+});

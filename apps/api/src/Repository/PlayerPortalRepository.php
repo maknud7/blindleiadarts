@@ -665,6 +665,7 @@ final class PlayerPortalRepository
                     m.round_label, m.bracket_label, m.status, m.winner_player_id, m.finished_at,
                     m.player_a_id, pa.display_name AS player_a_name,
                     m.player_b_id, pb.display_name AS player_b_name,
+                    msa.legs_won AS player_a_legs, msb.legs_won AS player_b_legs,
                     (SELECT ms.average FROM `%1$smatch_statistics` ms WHERE ms.match_id=m.id AND ms.player_id IN (%2$s) ORDER BY ms.id ASC LIMIT 1) AS average,
                     (SELECT ms.highest_checkout FROM `%1$smatch_statistics` ms WHERE ms.match_id=m.id AND ms.player_id IN (%2$s) ORDER BY ms.id ASC LIMIT 1) AS highest_checkout,
                     (SELECT ms.score_180 FROM `%1$smatch_statistics` ms WHERE ms.match_id=m.id AND ms.player_id IN (%2$s) ORDER BY ms.id ASC LIMIT 1) AS score_180
@@ -672,6 +673,8 @@ final class PlayerPortalRepository
              INNER JOIN `%1$stournaments` t ON t.id=m.tournament_id
              INNER JOIN `%1$splayers` pa ON pa.id=m.player_a_id
              INNER JOIN `%1$splayers` pb ON pb.id=m.player_b_id
+             LEFT JOIN `%1$smatch_statistics` msa ON msa.match_id=m.id AND msa.player_id=m.player_a_id
+             LEFT JOIN `%1$smatch_statistics` msb ON msb.match_id=m.id AND msb.player_id=m.player_b_id
              WHERE (m.player_a_id IN (%2$s) OR m.player_b_id IN (%2$s)) AND m.status="completed"
              ORDER BY COALESCE(m.finished_at, t.start_at, m.created_at) DESC, m.id DESC
              LIMIT %3$d',
@@ -684,7 +687,12 @@ final class PlayerPortalRepository
         foreach ($rows as &$row) {
             $a = (int) $row['player_a_id'];
             $b = (int) $row['player_b_id'];
-            $row['opponent_name'] = isset($lookup[$a]) ? $row['player_b_name'] : $row['player_a_name'];
+            $isA = isset($lookup[$a]);
+            $row['opponent_name'] = $isA ? $row['player_b_name'] : $row['player_a_name'];
+            $ownLegs = $row[$isA ? 'player_a_legs' : 'player_b_legs'];
+            $otherLegs = $row[$isA ? 'player_b_legs' : 'player_a_legs'];
+            $row['legs_won'] = $ownLegs === null ? null : (int) $ownLegs;
+            $row['legs_lost'] = $otherLegs === null ? null : (int) $otherLegs;
             $row['result'] = $row['winner_player_id'] === null
                 ? 'draw'
                 : (isset($lookup[(int) $row['winner_player_id']]) ? 'win' : 'loss');
