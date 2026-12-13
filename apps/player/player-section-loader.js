@@ -1,4 +1,4 @@
-const VERSION = "20261213-grouped-match-history-01";
+const VERSION = "20261213-competition-polish-01";
 const loaded = new Map();
 const deferredLoaded = new Set();
 

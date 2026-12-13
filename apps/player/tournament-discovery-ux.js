@@ -286,7 +286,7 @@ async function showFinishedResults(t,players){
       const al=resultNumber(m.player_a_legs),bl=resultNumber(m.player_b_legs);
       const score=al===null||bl===null?"–":`${al}–${bl}`;
       const outcome=model.player?(winner===model.player?"Seier":winner?"Tap":"Uavgjort"):"";
-      return `<button type="button" class="tdx-result-match" data-result-match="${id}"><small>${esc(m.round_label||m.bracket_label||m.group_name||"Kamp")}${outcome?" · "+outcome:""}</small><span class="tdx-result-side ${winner===a?"is-winner":""}"><b>${esc(m.player_a_name||"Spiller A")}</b><span>3DA ${resultAvg(m.player_a_average)}</span></span><strong class="tdx-result-score">${score}</strong><span class="tdx-result-side ${winner===b?"is-winner":""}"><b>${esc(m.player_b_name||"Spiller B")}</b><span>3DA ${resultAvg(m.player_b_average)}</span></span></button>`;
+      return `<button type="button" class="tdx-result-match" data-result-match="${id}"><small>${esc(String(m.round_label||m.bracket_label||m.group_name||"Kamp").replace(/\bRound\b/gi,"Runde"))}${outcome?" · "+outcome:""}</small><span class="tdx-result-side ${winner===a?"is-winner":""}"><b>${esc(m.player_a_name||"Spiller A")}</b><span>3DA ${resultAvg(m.player_a_average)}</span></span><strong class="tdx-result-score">${score}</strong><span class="tdx-result-side ${winner===b?"is-winner":""}"><b>${esc(m.player_b_name||"Spiller B")}</b><span>3DA ${resultAvg(m.player_b_average)}</span></span></button>`;
     }).join("")||'<p class="muted">Ingen fullførte kamper i dette utvalget.</p>'}</div>`;
     const select=section.querySelector("select");select.value=model.player||"";
     select.onchange=()=>{resultSelection=select.value||"all";paint();};

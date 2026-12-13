@@ -89,7 +89,7 @@ const GUIDES = Object.freeze({
         summary: "Gå fra sesongoversikt til enkeltspiller og kamp.",
         steps: [
           "Åpne Statistikk.",
-          "Velg sesong- eller turneringsnivå avhengig av hva du vil sammenligne.",
+          "Velg sesong- eller turneringsnivå avhengig av hva du vil sammenligne. I turneringsstatistikk ligger tabell, kamper og sluttspill i egne faner; 3DA står under riktig spiller.",
           "Trykk på en spiller for å åpne spillerprofilen.",
           "Åpne turneringen i kamphistorikken på profilen og trykk på en kamp for kampkortet.",
           "Velg Statistikk → Mine kamper for din egen historikk. Filtrer på alle kamper, seire, tap eller uavgjort. Åpne turneringene eller velg Vis flere turneringer for eldre kamper.",

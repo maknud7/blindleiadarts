@@ -424,9 +424,9 @@ function renderTournamentMatches() {
   }
   el.tournamentMatches.innerHTML = state.tournamentMatches.map((match) => `
     <button type="button" class="match-result-card" data-match-detail="${Number(match.id)}">
-      <span class="match-result-context">${esc(match.group_name || match.bracket_label || "Turnering")}${match.round_label ? ` · ${esc(match.round_label)}` : ""}</span>
-      <span class="match-result-main"><strong>${esc(match.player_a_name)}</strong><b>${Number(match.player_a_legs || 0)}–${Number(match.player_b_legs || 0)}</b><strong>${esc(match.player_b_name)}</strong></span>
-      <span class="match-result-stats"><span>3DA ${match.player_a_average !== null ? Number(match.player_a_average).toFixed(2) : "—"}</span><span>${match.player_b_average !== null ? Number(match.player_b_average).toFixed(2) : "—"}</span></span>
+      <span class="match-result-context">${esc(match.group_name || match.bracket_label || "Turnering")}${match.round_label ? ` · ${esc(String(match.round_label).replace(/\bRound\b/gi, "Runde"))}` : ""}</span>
+      <span class="match-result-main"><strong>${esc(match.player_a_name)}</strong><b>${match.player_a_legs == null || match.player_b_legs == null ? "—" : `${Number(match.player_a_legs)}–${Number(match.player_b_legs)}`}</b><strong>${esc(match.player_b_name)}</strong></span>
+      <span class="match-result-stats"><span>3DA ${historyNumber(match.player_a_average, 2) ?? "—"}</span><span>3DA ${historyNumber(match.player_b_average, 2) ?? "—"}</span></span>
     </button>`).join("");
   bindMatchDetailLinks(el.tournamentMatches);
 }

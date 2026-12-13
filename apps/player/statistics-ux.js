@@ -275,13 +275,12 @@ function enhanceTournamentHistory() {
 
   tournamentMatchesRoot?.querySelectorAll(".match-result-card").forEach((card) => {
     if (card.dataset.statisticsEnhanced === "1") return;
-    const names = [...card.querySelectorAll(".match-result-main strong")].map((node) => node.textContent?.trim() || "Spiller");
     const stats = card.querySelector(".match-result-stats");
     const values = stats ? [...stats.querySelectorAll(":scope > span")].map((node) => node.textContent?.trim() || "—") : [];
     if (stats && values.length >= 2) {
       const a = values[0].replace(/^3DA\s*/i, "") || "—";
       const b = values[1].replace(/^3DA\s*/i, "") || "—";
-      stats.innerHTML = `<span><small>${esc(names[0])}</small><strong>3DA ${esc(a)}</strong></span><span><small>${esc(names[1])}</small><strong>3DA ${esc(b)}</strong></span>`;
+      stats.innerHTML = `<span><strong>3DA ${esc(a)}</strong></span><span><strong>3DA ${esc(b)}</strong></span>`;
     }
     card.dataset.statisticsEnhanced = "1";
     card.classList.add("statistics-match-result");

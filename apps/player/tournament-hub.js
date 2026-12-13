@@ -228,7 +228,7 @@ function ownMatchCard(match) {
   return `<article class="hub-next-match ${live ? "is-live" : assigned ? "is-assigned" : ""}">
     <div class="hub-next-match-top"><span class="pill">${esc(live ? "Spiller nå" : assigned ? "Klar på skive" : "Neste kamp")}</span>${board ? `<strong>🎯 Skive ${board}</strong>` : `<span class="muted">${esc(statusText(match.status))}</span>`}</div>
     <div class="hub-versus"><strong>${esc(hubState.me?.player?.display_name || "Du")}</strong><span>mot</span><button type="button" data-hub-player="${number(opponent?.id)}">${esc(opponent?.name || "Motstander")}</button></div>
-    <p class="muted">${esc(match.group_name || match.bracket_label || match.round_label || "Turnering")}${match.round_label && match.round_label !== match.group_name ? ` · ${esc(match.round_label)}` : ""}</p>
+    <p class="muted">${esc(match.group_name || match.bracket_label || match.round_label || "Turnering")}${match.round_label && match.round_label !== match.group_name ? ` · ${esc(String(match.round_label).replace(/\bRound\b/gi,"Runde"))}` : ""}</p>
   </article>`;
 }
 

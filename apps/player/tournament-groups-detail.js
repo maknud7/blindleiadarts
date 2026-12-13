@@ -102,7 +102,7 @@ function renderMatches(group,data){
     return (weight[String(a.status)]??9)-(weight[String(b.status)]??9)||num(a.id)-num(b.id);
   });
   if(!matches.length) return `<p class="muted">Ingen kamper i gruppen ennå.</p>`;
-  return `<div class="tdx-group-matches">${matches.map(match=>`<button type="button" class="tdx-group-match" data-match-id="${num(match.id)}"><span>${esc(match.player_a_name||"Spiller A")}</span><strong class="${String(match.status)==="in_progress"?"tdx-group-live":""}">${esc(score(match))}</strong><span>${esc(match.player_b_name||"Spiller B")}</span><small>${esc(match.round_label||match.bracket_label||group.name||"Gruppespill")}${match.board_number?` · Skive ${num(match.board_number)}`:""}<span class="tdx-match-chevron">›</span></small></button>`).join("")}</div>`;
+  return `<div class="tdx-group-matches">${matches.map(match=>`<button type="button" class="tdx-group-match" data-match-id="${num(match.id)}"><span>${esc(match.player_a_name||"Spiller A")}</span><strong class="${String(match.status)==="in_progress"?"tdx-group-live":""}">${esc(score(match))}</strong><span>${esc(match.player_b_name||"Spiller B")}</span><small>${esc(String(match.round_label||match.bracket_label||group.name||"Gruppespill").replace(/\bRound\b/gi,"Runde"))}${match.board_number?` · Skive ${num(match.board_number)}`:""}<span class="tdx-match-chevron">›</span></small></button>`).join("")}</div>`;
 }
 function showMatchDetail(match,group){
   document.querySelector("dialog.tdx-match-detail")?.remove();
