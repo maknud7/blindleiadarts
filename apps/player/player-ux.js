@@ -534,7 +534,7 @@ function homeEventRow(t,registration,bucket,canRegister){
   const activeMember=["registered","waitlisted","checked_in","paused","eliminated","completed"].includes(reg);
   const attended=["checked_in","paused","eliminated","completed"].includes(reg);
   let label="Kommende",action="Se turnering",scope="club",direct=false;
-  if(["completed","archived"].includes(status)){label=reg==="checked_in"||reg==="paused"?"Ferdig · Innsjekket":attended?"Ferdig · Deltok":"Ferdig";action=attended?"Mine resultater":"Resultater";scope=attended?"mine":"club";}
+  if(["completed","archived"].includes(status)){label=attended?"Ferdig · Deltok":"Ferdig";action=attended?"Mine resultater":"Resultater";scope=attended?"mine":"club";}
   else if(["cancelled","canceled"].includes(status)){label="Avlyst";}
   else if(status==="in_progress"){label="Pågår";action=attended?"Min dartkveld":"Følg turnering";scope=attended?"mine":"club";}
   else if(bucket==="past"){label="Ikke ferdigstilt";}
