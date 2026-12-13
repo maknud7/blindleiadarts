@@ -11,43 +11,87 @@ concurrency:
 jobs:
   delete:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
-      - name: Verify exact completed native tournament and delete through authorized admin API
-        env:
-          PROD_ADMIN_BEARER_TOKEN: ${{ secrets.PROD_ADMIN_BEARER_TOKEN }}
-        shell: bash
+      - name: Checkout verified current PROD backend code
+        uses: actions/checkout@v4
+        with:
+          ref: fcd9ac215ba8e28794ff17ae10d8d7fe102da191
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build canonical repository and verify deletion tests
         run: |
           set -Eeuo pipefail
-          test -n "$PROD_ADMIN_BEARER_TOKEN"
-          base=https://blindleiadarts.ingenting.org/api/v1
-          target="$base/tournaments/27"
-          detail="$(curl -fsS --connect-timeout 10 --max-time 45 "$target?cb=$RANDOM")"
-          jq -e '.ok==true and (.data.tournament.id|tostring)=="27" and .data.tournament.name=="VM start 2026" and .data.tournament.provider_system=="local" and .data.tournament.status=="completed" and (.data.tournament.start_at|startswith("2026-12-11")) and (.data.tournament.matches|length)==11 and ([.data.tournament.matches[]|select(.status!="completed")]|length)==0' <<<"$detail" >/dev/null
-          club="$(jq -er '.data.tournament.club_id|tostring|select(test("^[1-9][0-9]*$"))' <<<"$detail")"
-          elo="$(curl -fsS --connect-timeout 10 --max-time 45 "$target/elo-settings?cb=$RANDOM")"
-          jq -e '.ok==true and .data.tournament.elo_enabled==false' <<<"$elo" >/dev/null
-          before="$(curl -fsS --connect-timeout 10 --max-time 45 "$base/clubs/$club/tournaments?cb=$RANDOM")"
-          jq -e '.ok==true and ([.data.items[]|select((.id|tostring)=="27" and .name=="VM start 2026")]|length)==1' <<<"$before" >/dev/null
-          echo "TARGET_VERIFIED tournament_id=27 club_id=$club completed_matches=11 elo_enabled=false"
-          code="$(curl -sS --connect-timeout 10 --max-time 90 -o /tmp/delete-result.json -w '%{http_code}' -X DELETE -H "Authorization: Bearer $PROD_ADMIN_BEARER_TOKEN" -H 'Content-Type: application/json' --data '{"confirm_delete":true}' "$target/hard-delete")"
-          echo "DELETE_HTTP_STATUS=$code"
-          if [[ "$code" != 200 ]]; then
-            jq -r '.error.code // "unknown_error"' /tmp/delete-result.json || true
-            exit 1
-          fi
-          jq -e '.ok==true' /tmp/delete-result.json >/dev/null
-          jq -c '(.data // .) | {tournament_id,matches,deleted_rows}' /tmp/delete-result.json
-          for attempt in $(seq 1 6); do
-            code="$(curl -sS --connect-timeout 10 --max-time 30 -o /tmp/readback.json -w '%{http_code}' "$target?cb=$RANDOM")"
-            if [[ "$code" == 404 ]]; then
-              after="$(curl -fsS --connect-timeout 10 --max-time 45 "$base/clubs/$club/tournaments?cb=$RANDOM")"
-              if jq -e --argjson before "$before" '.ok==true and ([.data.items[]|select((.id|tostring)=="27")]|length)==0 and (([$before.data.items[]|.id|tostring|select(.!="27")] - [.data.items[]|.id|tostring])|length)==0' <<<"$after" >/dev/null; then
-                echo "PROD_TOURNAMENT_27_DELETED_AND_VERIFIED=yes"
-                exit 0
-              fi
-            fi
-            sleep 3
-          done
-          echo "DELETE_READBACK_NOT_VERIFIED; do not retry mutation blindly" >&2
-          exit 1
+          npm install --no-package-lock --ignore-scripts
+          npm run backend-v2:typecheck
+          npm run backend-v2:build
+          node --test apps/backend-v2/test/tournament-hard-delete-repository.test.mjs
+      - name: Exact-target production maintenance transaction
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { MySql2SessionProvider } from './apps/backend-v2/dist/mysql/mysql2-session-provider.js';
+          import { MySqlTournamentHardDeleteRepository } from './apps/backend-v2/dist/mysql/tournament-hard-delete-repository.js';
+          for (const k of ['DB_HOST','DB_PORT','DB_NAME','DB_USERNAME','DB_PASSWORD']) {
+            if (!process.env[k]) throw Error('Required maintenance credential not configured: '+k);
+          }
+          const sessions = new MySql2SessionProvider({
+            host:process.env.DB_HOST,port:Number(process.env.DB_PORT),database:process.env.DB_NAME,
+            username:process.env.DB_USERNAME,password:process.env.DB_PASSWORD,connectTimeoutMs:15000,
+            budget:{maxConcurrentConnections:1,acquireTimeoutMs:15000},writable:true,connectionReuse:'per-work'
+          });
+          const id='27';
+          const count = async (db,sql,params=[]) => Number((await db.query(sql,params))[0].n);
+          try {
+            const result = await sessions.withTransaction(async db => {
+              const rows=await db.query('SELECT t.id,t.name,t.status,t.start_at,t.provider_system,t.elo_enabled,t.club_id,c.slug AS club_slug FROM bd_prod_tournaments t JOIN bd_prod_clubs c ON c.id=t.club_id WHERE t.id=? FOR UPDATE',[id]);
+              assert.equal(rows.length,1,'Exact target missing; no mutation');
+              const t=rows[0];
+              assert.equal(String(t.id),id);
+              assert.equal(t.name,'VM start 2026');
+              assert.equal(t.status,'completed');
+              assert.equal(t.provider_system,'local');
+              assert.ok(String(t.start_at).startsWith('2026-12-11'),'Unexpected tournament date');
+              assert.equal(Number(t.elo_enabled),0,'Unexpected ELO flag');
+              assert.equal(t.club_slug,'blindleia-dartklubb','Unexpected club');
+              const matches=await db.query('SELECT id,status FROM bd_prod_matches WHERE tournament_id=? ORDER BY id FOR UPDATE',[id]);
+              assert.equal(matches.length,11,'Unexpected match count');
+              assert.ok(matches.every(m=>m.status==='completed'),'Unexpected unfinished match');
+              assert.equal(await count(db,'SELECT COUNT(*) AS n FROM bd_prod_elo_match_events e JOIN bd_prod_matches m ON m.id=e.match_id WHERE m.tournament_id=? AND e.status=?',[id,'applied']),0,'Unexpected applied ELO events');
+              const others=await db.query('SELECT id FROM bd_prod_tournaments WHERE id<>? ORDER BY id',[id]);
+              const players=await count(db,'SELECT COUNT(*) AS n FROM bd_prod_players');
+              const matchIds=matches.map(m=>String(m.id));
+              const marks=matchIds.map(()=>'?').join(',');
+              console.log('TARGET_VERIFIED tournament_id=27 completed_matches=11 elo_enabled=false');
+              const bound={withConnection:fn=>fn(db),withTransaction:fn=>fn(db)};
+              const repo=new MySqlTournamentHardDeleteRepository(bound,'bd_prod_');
+              const deleted=await repo.hardDeleteTournament(id);
+              assert.equal(await count(db,'SELECT COUNT(*) AS n FROM bd_prod_tournaments WHERE id=?',[id]),0);
+              assert.equal(await count(db,'SELECT COUNT(*) AS n FROM bd_prod_matches WHERE tournament_id=?',[id]),0);
+              assert.equal(await count(db,'SELECT COUNT(*) AS n FROM bd_prod_legs WHERE match_id IN ('+marks+')',matchIds),0);
+              assert.equal(await count(db,'SELECT COUNT(*) AS n FROM bd_prod_visits WHERE match_id IN ('+marks+')',matchIds),0);
+              assert.equal(await count(db,'SELECT COUNT(*) AS n FROM bd_prod_elo_match_events WHERE match_id IN ('+marks+')',matchIds),0);
+              assert.deepEqual(await db.query('SELECT id FROM bd_prod_tournaments ORDER BY id'),others,'Other tournament IDs changed');
+              assert.equal(await count(db,'SELECT COUNT(*) AS n FROM bd_prod_players'),players,'Player count changed');
+              return deleted;
+            });
+            console.log('PROD_DELETE_COMMITTED '+JSON.stringify(result));
+            const remaining=await sessions.withConnection(db=>count(db,'SELECT COUNT(*) AS n FROM bd_prod_tournaments WHERE id=?',[id]));
+            assert.equal(remaining,0);
+            console.log('PROD_TOURNAMENT_27_DELETED_AND_VERIFIED=yes');
+          } finally { await sessions.close(); }
+          JS
+      - name: Verify public readback without mutation
+        run: |
+          set -Eeuo pipefail
+          code="$(curl -sS --connect-timeout 10 --max-time 30 -o /tmp/readback.json -w '%{http_code}' "https://blindleiadarts.ingenting.org/api/v1/tournaments/27?cb=$RANDOM")"
+          echo "PUBLIC_DETAIL_STATUS=$code"
+          test "$code" = 404
