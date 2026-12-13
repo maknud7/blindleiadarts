@@ -91,3 +91,13 @@ export function resolvePendingScoliaCommand(message, pendingCommands) {
 
   return null;
 }
+
+// Automatic board acquisition is deliberately non-preemptive, including TEST
+// leases and legacy settings. A person using Scolia must release it locally.
+export function scoliaConnectionUrl(base, serial, token) {
+  const url = new URL(base);
+  url.searchParams.set("serialNumber", serial);
+  url.searchParams.set("accessToken", token);
+  url.searchParams.delete("forceConnect");
+  return url;
+}

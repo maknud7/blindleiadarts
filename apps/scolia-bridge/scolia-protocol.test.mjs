@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  scoliaConnectionUrl,
   hasScoliaPhysicalStatus,
   normalizeScoliaStatusPayload,
   resolvePendingScoliaCommand,
@@ -64,3 +65,10 @@ import {
 }
 
 console.log("Scolia protocol tests passed");
+
+{
+  const url = scoliaConnectionUrl("wss://example.invalid/external?forceConnect=true", "TEST-SERIAL", "fake-token");
+  assert.equal(url.searchParams.has("forceConnect"), false);
+  assert.equal(url.searchParams.get("serialNumber"), "TEST-SERIAL");
+  assert.equal(url.searchParams.get("accessToken"), "fake-token");
+}

@@ -30,6 +30,14 @@ Important state transitions should be modeled around explicit domain events, eve
 
 Imported tournament data, live match state, rankings, and public display data must remain usable when an upstream provider is unavailable.
 
+### Scolia: shared venue equipment, independent operations
+
+Scolia is a visit-input provider, not a second scoring engine. Physical board identity, tablet pairing and temporary connection ownership are independent. Normal Scolia app use is the default when no active Blindleia scoring context or uncontested TEST lease exists. No automatic force-connect or surprise takeover. PROD takes priority over TEST, never over a person's unrelated Scolia app session by forced takeover.
+
+Club operators must be able to release/reconnect a board, continue the existing match manually, verify the score and explicitly resume automatic scoring using their ordinary authorized UI, without the product owner, database access, hosting access or secrets. An outage must not stop the tournament. Do not declare rollout complete until another club operator can perform the physical-board acceptance scenarios independently.
+
+See [Scolia operational contract and pilot gate](SCOLIA_OPERATIONS.md).
+
 ### User guides are part of the product contract
 
 Player- and admin-facing behavior must be reflected in the in-product user guides. Before every Git push, the diff must be reviewed for guide impact.

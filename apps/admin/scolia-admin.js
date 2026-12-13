@@ -127,7 +127,7 @@ function ensurePanel() {
         <form id="scoliaAdvancedForm" class="integration-card">
           <div><p class="eyebrow">Bridge · PROD-innstilling</p><h4>Tekniske innstillinger</h4></div>
           <div class="settings-grid">
-            <label class="check-row"><input id="scoliaForce" type="checkbox"><span>forceConnect ved tilkobling</span></label>
+            <label class="check-row"><input id="scoliaForce" type="checkbox"><span>Historisk forceConnect-innstilling (ignoreres av ny bridge; automatisk overtakelse er ikke tillatt)</span></label>
             <label class="check-row"><input id="scoliaForward" type="checkbox"><span>Forward eventer til Scolia-appen</span></label>
             <label class="check-row wide"><input id="scoliaFallback" type="checkbox"><span>Automatisk manuell fallback ved disconnect under kamp</span></label>
             <label><span>Maks retry</span><input id="scoliaAttempts" type="number" min="1" max="20"></label>
