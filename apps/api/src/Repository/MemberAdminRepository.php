@@ -33,6 +33,7 @@ final class MemberAdminRepository
         $identityClubId = $this->identityClubId($clubId);
         $players = $this->dataPrefix . 'players';
         $users = $this->identityPrefix . 'user_accounts';
+        $activity = $this->dataPrefix . 'activity_events';
         $invitations = $this->identityPrefix . 'user_onboarding_invitations';
         $globalRoles = $this->identityPrefix . 'global_user_roles';
         $clubRoles = $this->identityPrefix . 'club_user_roles';
@@ -48,6 +49,16 @@ final class MemberAdminRepository
                     ua.invited_at,
                     ua.claimed_at,
                     ua.last_login_at,
+                    (SELECT ae.occurred_at
+                       FROM `{$activity}` ae
+                      WHERE ae.user_account_id=ua.id
+                        AND p.id IS NOT NULL
+                        AND ae.club_id=p.club_id
+                        AND ae.auth_session_id IS NOT NULL
+                        AND ae.surface IN ('player','admin','site','live','onboarding')
+                        AND ae.event_name IN ('page_view','navigation','action','form_submit')
+                      ORDER BY ae.occurred_at DESC
+                      LIMIT 1) AS last_active_at,
                     (SELECT COUNT(*) FROM `{$users}` uac WHERE uac.member_id=m.id) AS account_count,
                     CASE
                         WHEN ua.id IS NOT NULL AND EXISTS (
@@ -144,6 +155,7 @@ final class MemberAdminRepository
                     'invited_at' => $row['invited_at'],
                     'claimed_at' => $row['claimed_at'],
                     'last_login_at' => $row['last_login_at'],
+                    'last_active_at' => $row['last_active_at'],
                     'invite_expires_at' => $row['invite_expires_at'],
                     'duplicate_account_count' => (int) ($row['account_count'] ?? 0),
                 ] : null,
