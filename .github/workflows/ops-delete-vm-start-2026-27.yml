@@ -1,0 +1,53 @@
+name: One-time PROD deletion VM start 2026 (27)
+on:
+  push:
+    branches: [ops/delete-vm-start-2026-27]
+    paths: [.github/workflows/ops-delete-vm-start-2026-27.yml]
+permissions:
+  contents: read
+concurrency:
+  group: prod-delete-tournament-27
+  cancel-in-progress: false
+jobs:
+  delete:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify exact completed native tournament and delete through authorized admin API
+        env:
+          PROD_ADMIN_BEARER_TOKEN: ${{ secrets.PROD_ADMIN_BEARER_TOKEN }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "$PROD_ADMIN_BEARER_TOKEN"
+          base=https://blindleiadarts.ingenting.org/api/v1
+          target="$base/tournaments/27"
+          detail="$(curl -fsS --connect-timeout 10 --max-time 45 "$target?cb=$RANDOM")"
+          jq -e '.ok==true and (.data.tournament.id|tostring)=="27" and .data.tournament.name=="VM start 2026" and .data.tournament.provider_system=="local" and .data.tournament.status=="completed" and (.data.tournament.start_at|startswith("2026-12-11")) and (.data.tournament.matches|length)==11 and ([.data.tournament.matches[]|select(.status!="completed")]|length)==0' <<<"$detail" >/dev/null
+          club="$(jq -er '.data.tournament.club_id|tostring|select(test("^[1-9][0-9]*$"))' <<<"$detail")"
+          elo="$(curl -fsS --connect-timeout 10 --max-time 45 "$target/elo-settings?cb=$RANDOM")"
+          jq -e '.ok==true and .data.tournament.elo_enabled==false' <<<"$elo" >/dev/null
+          before="$(curl -fsS --connect-timeout 10 --max-time 45 "$base/clubs/$club/tournaments?cb=$RANDOM")"
+          jq -e '.ok==true and ([.data.items[]|select((.id|tostring)=="27" and .name=="VM start 2026")]|length)==1' <<<"$before" >/dev/null
+          echo "TARGET_VERIFIED tournament_id=27 club_id=$club completed_matches=11 elo_enabled=false"
+          code="$(curl -sS --connect-timeout 10 --max-time 90 -o /tmp/delete-result.json -w '%{http_code}' -X DELETE -H "Authorization: Bearer $PROD_ADMIN_BEARER_TOKEN" -H 'Content-Type: application/json' --data '{"confirm_delete":true}' "$target/hard-delete")"
+          echo "DELETE_HTTP_STATUS=$code"
+          if [[ "$code" != 200 ]]; then
+            jq -r '.error.code // "unknown_error"' /tmp/delete-result.json || true
+            exit 1
+          fi
+          jq -e '.ok==true' /tmp/delete-result.json >/dev/null
+          jq -c '(.data // .) | {tournament_id,matches,deleted_rows}' /tmp/delete-result.json
+          for attempt in $(seq 1 6); do
+            code="$(curl -sS --connect-timeout 10 --max-time 30 -o /tmp/readback.json -w '%{http_code}' "$target?cb=$RANDOM")"
+            if [[ "$code" == 404 ]]; then
+              after="$(curl -fsS --connect-timeout 10 --max-time 45 "$base/clubs/$club/tournaments?cb=$RANDOM")"
+              if jq -e --argjson before "$before" '.ok==true and ([.data.items[]|select((.id|tostring)=="27")]|length)==0 and (([$before.data.items[]|.id|tostring|select(.!="27")] - [.data.items[]|.id|tostring])|length)==0' <<<"$after" >/dev/null; then
+                echo "PROD_TOURNAMENT_27_DELETED_AND_VERIFIED=yes"
+                exit 0
+              fi
+            fi
+            sleep 3
+          done
+          echo "DELETE_READBACK_NOT_VERIFIED; do not retry mutation blindly" >&2
+          exit 1
