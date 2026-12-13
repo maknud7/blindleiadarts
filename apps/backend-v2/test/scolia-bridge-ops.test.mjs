@@ -29,6 +29,7 @@ test("bridge router activates canonical tournament boards without writing", asyn
   assert.equal(state.boards[0].environment, "prod");
   assert.equal(state.boards[0].kiosk_id, "7");
   assert.equal(state.boards[0].access_token, "secret");
+  assert.equal(state.boards[0].force_connect, 0);
   assert.ok(queries.some((sql) => sql.includes("LEFT JOIN `bd_test_kiosks`")));
 });
 
@@ -48,7 +49,7 @@ test("bridge router sends a leased physical board only to TEST runtime alias", a
   assert.equal(state.boards[0].environment, "test");
   assert.equal(state.boards[0].kiosk_id, "17");
   assert.equal(state.boards[0].physical_kiosk_id, "7");
-  assert.equal(state.boards[0].force_connect, 1);
+  assert.equal(state.boards[0].force_connect, 0);
   assert.equal(state.boards[0].activation_reason, "test_lease");
 });
 

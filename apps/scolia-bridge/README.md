@@ -10,7 +10,7 @@ The bridge is intentionally quiet when physical Scolia scoring is not needed.
 
 ### Idle / dvale
 
-When no relevant tournament is near its start and no TEST lease is active, the bridge is in `idle` / **Dvale**:
+When no board has an active canonical scoring context or uncontested TEST lease, the routed bridge is in `idle` / **Dvale**:
 
 - no Scolia WebSocket is kept open,
 - no bridge heartbeat is written,
@@ -22,12 +22,7 @@ This is a healthy state. Missing heartbeat while the router says Scolia is not r
 
 ### Active
 
-The bridge wakes automatically when one of these conditions is true:
-
-1. a planned tournament is within the activation window (default 30 minutes before start),
-2. a tournament is `in_progress`,
-3. a `draft` or `ready` tournament is still inside the late-start window (default eight hours after planned start),
-4. a physical board has an active TEST lease.
+The production demand gate activates individual boards only for an active canonical scoring context or an uncontested, time-limited TEST lease. A planned, ready or running tournament alone must not hold an idle board. A PROD reservation preempts TEST routing. Automatic connections must never request forceConnect, even if a historical hardware setting or lease requests it. If direct Scolia use conflicts, the operator resolves it locally or continues manually. See [operational contract](../../docs/architecture/SCOLIA_OPERATIONS.md).
 
 While active, the bridge:
 

@@ -149,7 +149,6 @@ export class MySqlScoliaBridgeRepository {
         if (!leasedToTest && !tournamentActive) continue;
         if (leasedToTest) activeTestLeases += 1;
         else activeTournamentClubs.add(clubId);
-        const forceConnect = row.force_connect_override == null ? numberValue(row.force_connect) : numberValue(row.force_connect_override);
         const forwardMessages = row.forward_messages_override == null
           ? numberValue(row.forward_messages_to_scolia)
           : numberValue(row.forward_messages_override);
@@ -165,7 +164,8 @@ export class MySqlScoliaBridgeRepository {
           mode: "live",
           auto_fallback_to_manual: numberValue(row.auto_fallback_to_manual || 1),
           access_token: stringValue(row.access_token),
-          force_connect: leasedToTest ? 1 : forceConnect,
+          // Never take over a direct Scolia session, even for a TEST lease.
+          force_connect: 0,
           forward_messages_to_scolia: forwardMessages,
           disconnect_fallback_enabled: numberValue(row.disconnect_fallback_enabled || 1),
           target_api_base: leasedToTest

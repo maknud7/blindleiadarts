@@ -4,6 +4,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createCoalescingRunner } from "./coalescing-runner.js";
 import {
+  scoliaConnectionUrl,
   hasScoliaPhysicalStatus,
   normalizeScoliaStatusPayload,
   resolvePendingScoliaCommand,
@@ -189,7 +190,6 @@ class BoardConnection {
     return JSON.stringify({
       serial_number: this.config.serial_number,
       access_token: this.config.access_token,
-      force_connect: Number(this.config.force_connect || 0),
       forward_messages_to_scolia: Number(this.config.forward_messages_to_scolia || 0),
       mode: this.config.mode,
       kiosk_id: Number(this.config.kiosk_id || 0),
@@ -221,10 +221,7 @@ class BoardConnection {
     const token = String(this.config.access_token || "");
     if (!serial || !token) return;
 
-    const url = new URL(SCOLIA_WSS_URL);
-    url.searchParams.set("serialNumber", serial);
-    url.searchParams.set("accessToken", token);
-    if (Number(this.config.force_connect || 0) === 1) url.searchParams.set("forceConnect", "true");
+    const url = scoliaConnectionUrl(SCOLIA_WSS_URL, serial, token);
 
     this.state = "connecting";
     this.ws = new WebSocket(url);
