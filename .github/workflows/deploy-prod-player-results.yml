@@ -31,6 +31,8 @@ jobs:
           player/portal-content.js
           player/statistics-ux.js
           player/statistics-desktop-match-cards.css
+          player/player-design-system.css
+          player/tournament-hub.js
           player/player-ux.js
           packages/ui-assets/user-guide.js
           packages/ui-assets/portal-menu.js
@@ -58,6 +60,12 @@ jobs:
               if [[ "$f" == player/* ]]; then node --input-type=module --check < "apps/$f"; else node --input-type=module --check < "$f"; fi
             fi
           done </tmp/player-files
+      - name: Run targeted competition browser regression tests
+        run: |
+          set -Eeuo pipefail
+          npm install --no-save --no-package-lock @playwright/test@1.56.1
+          npx playwright install --only-shell chromium
+          npx playwright test --config=tests/player-attendance-browser/playwright.config.mjs competition-polish.spec.mjs statistics-elo.spec.mjs
       - name: Build immutable release assets
         run: |
           bash infra/deploy/build-release.sh test
