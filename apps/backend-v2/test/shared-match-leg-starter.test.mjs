@@ -48,3 +48,30 @@ test("global numbering agrees with alternating order",()=>{
  const visits=[V(43,1,45,56),V(17,2,60,41),V(43,3,20,36),V(17,4,41,0)];
  assert.equal(ctx.resolveLegStarterId(completed,match,visits),43);
 });
+
+const statsCtx=vm.createContext({});
+vm.runInContext(src.slice(src.indexOf("function n("),src.indexOf("async function api("))+src.slice(src.indexOf("function firstNineAverage("),src.indexOf("function winningCheckout(")),statsCtx);
+const visit=(leg_number,player_id,visit_number,score,darts_used=3,is_bust=false)=>({leg_number,player_id,visit_number,score,darts_used,is_bust});
+test("First 9 averages each complete leg, not only the first leg",()=>{
+ const visits=[visit(1,17,1,45),visit(1,17,2,21),visit(1,17,3,99),visit(1,17,4,180),visit(2,17,1,60),visit(2,17,2,100),visit(2,17,3,140),visit(2,43,1,180)];
+ assert.equal(statsCtx.firstNineAverage(visits.reverse(),17,null),77.5);
+});
+test("First 9 handles interleaved numbering, busts and short legs",()=>{
+ const visits=[visit(1,43,2,60),visit(1,43,4,100,3,true),visit(1,43,6,120),visit(2,43,1,180),visit(2,43,2,121,2)];
+ assert.equal(statsCtx.firstNineAverage(visits,43),60);
+ assert.equal(statsCtx.firstNineAverage([visit(1,43,1,0),visit(1,43,2,0),visit(1,43,3,0)],43),0);
+});
+test("missing or inconsistent First 9 shows unknown, not a fabricated zero",()=>{
+ assert.equal(statsCtx.firstNineAverage([],17,null),null);
+ assert.equal(statsCtx.firstNineAverage([],17,0),null);
+ assert.equal(statsCtx.firstNineAverage([],17,71.25),71.25);
+ assert.equal(statsCtx.firstNineAverage([visit(1,17,1,60),visit(1,17,3,100),visit(1,17,4,60)],17),null);
+ assert.equal(statsCtx.val(null,2),"—");
+ assert.equal(statsCtx.val(0,2),"0.00");
+});
+test("shared mobile match header wraps full player names and keeps score separate",()=>{
+ assert.match(src,/\.bd-shared-player-link span:first-child\{[^}]*white-space:normal;overflow-wrap:anywhere/);
+ assert.doesNotMatch(src,/\.bd-shared-player-link span:first-child\{[^}]*text-overflow:ellipsis/);
+ assert.match(src,/\.bd-shared-match-title-score\{[^}]*white-space:nowrap/);
+ assert.match(src,/playerLink\(match\.player_a_id,nameA\).*playerLink\(match\.player_b_id,nameB\)/);
+});

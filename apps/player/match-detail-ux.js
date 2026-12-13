@@ -121,7 +121,6 @@ function enhanceCurrentMatch() {
   rowByLabel.get('Checkout')?.remove();
   rowByLabel.get('Høy checkout')?.remove();
 
-  populateFirstNine(rowByLabel.get('First 9'), playerAName, playerBName);
   addWinningCheckout(board, rowByLabel.get('First 9'), playerAName, playerBName);
   enhanceLegAverages(playerAName, playerBName);
 
@@ -153,38 +152,6 @@ function enhanceLegAverages(playerAName, playerBName) {
     }
     card.dataset.legAverageEnhanced = '1';
   });
-}
-
-function visitData() {
-  const byPlayer = new Map();
-  [...content.querySelectorAll('.leg-card')].forEach((legCard) => {
-    [...legCard.querySelectorAll('.visit-row')].forEach((row) => {
-      const spans = row.querySelectorAll('span');
-      const player = spans[0]?.textContent?.trim();
-      const score = Number(row.querySelector('strong')?.textContent?.trim());
-      const stateText = spans[1]?.textContent?.trim() || '';
-      if (!player || !Number.isFinite(score)) return;
-      if (!byPlayer.has(player)) byPlayer.set(player, []);
-      byPlayer.get(player).push({ score: /bust/i.test(stateText) ? 0 : score, stateText, row });
-    });
-  });
-  return byPlayer;
-}
-
-function firstNineAverage(visits) {
-  if (!Array.isArray(visits) || visits.length < 3) return null;
-  const firstThreeVisits = visits.slice(0, 3);
-  return firstThreeVisits.reduce((sum, visit) => sum + Number(visit.score || 0), 0) / 3;
-}
-
-function populateFirstNine(row, playerAName, playerBName) {
-  if (!row) return;
-  const byPlayer = visitData();
-  const a = firstNineAverage(byPlayer.get(playerAName));
-  const b = firstNineAverage(byPlayer.get(playerBName));
-  const values = row.querySelectorAll('strong');
-  if (values[0] && a !== null) values[0].textContent = a.toFixed(2);
-  if (values[1] && b !== null) values[1].textContent = b.toFixed(2);
 }
 
 function addWinningCheckout(board, anchorRow, playerAName, playerBName) {

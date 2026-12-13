@@ -29,6 +29,7 @@ jobs:
           packages/ui-assets/blindleia-palette.css
           packages/ui-assets/match-detail-card.js
           player/portal-content.js
+          player/match-detail-ux.js
           player/shared-match-card-adapter.js
           player/tournament-groups-detail.js
           player/tournament-discovery-ux.js

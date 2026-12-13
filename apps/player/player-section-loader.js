@@ -1,4 +1,4 @@
-const VERSION = "20261212-leg-starter-inference-02";
+const VERSION = "20261213-match-card-first9-01";
 const loaded = new Map();
 const deferredLoaded = new Set();
 

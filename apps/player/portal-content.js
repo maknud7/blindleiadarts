@@ -1,4 +1,4 @@
-import { resolveLegStarterId } from "../../packages/ui-assets/match-detail-card.js?v=20261212-leg-starter-inference-02";
+import { resolveLegStarterId, firstNineAverage } from "../../packages/ui-assets/match-detail-card.js?v=20261213-match-card-first9-01";
 const API_ROOT = "../api/v1";
 
 const state = {
@@ -483,7 +483,7 @@ async function openMatchDetail(matchId) {
       <div class="match-stat-board">
         <div class="match-stat-names"><strong>${esc(match.player_a_name)}</strong><span></span><strong>${esc(match.player_b_name)}</strong></div>
         ${renderPlayerMatchStat("3DA", a.average, b.average, 2)}
-        ${renderPlayerMatchStat("First 9", a.first_nine_average, b.first_nine_average, 2)}
+        ${renderPlayerMatchStat("First 9", firstNineAverage(visits, match.player_a_id, a.first_nine_average), firstNineAverage(visits, match.player_b_id, b.first_nine_average), 2)}
         ${renderPlayerMatchStat("Checkout", a.checkout_percentage, b.checkout_percentage, 1, "%")}
         ${renderPlayerMatchStat("Høy checkout", a.highest_checkout, b.highest_checkout)}
         ${renderPlayerMatchStat("100+", a.score_100_plus, b.score_100_plus)}
