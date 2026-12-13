@@ -177,6 +177,6 @@ test("PHP tournament frontdoor captures GET/PUT/PATCH elo-settings for TEST Node
   const source = readFileSync(path.join(here, "../../api/src/BackendV2TournamentProxyApplication.php"), "utf8");
   assert.match(
     source,
-    /in_array\(\$method, \['GET', 'PUT', 'PATCH'\], true\) && preg_match\('#\^\/v1\/tournaments\/\\d\+\/elo-settings\$#'/,
+    /in_array\(\$method, \['GET', 'PUT', 'PATCH'\], true\) && preg_match\('#\^\/v1\/tournaments\/\\d\+\/(?:elo-settings|\(\?:elo-settings\|season-settings\))\$#', \$path\) === 1\) return true;/,
   );
 });

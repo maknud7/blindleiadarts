@@ -59,6 +59,9 @@ test("Live wall reads canonical check-in roster every 3s with visible stale indi
 });
 
 test("Admin asset versions expose updated attendance controller on browser cache", () => {
-  assert.match(read("apps/admin/index.html"), /tournament-loader\.js\?v=20261130-phase-workspace-01/);
-  assert.match(read("apps/admin/tournament-loader.js"), /MODULE_VERSION = "20261130-phase-workspace-01"/);
+  const htmlVersion = read("apps/admin/index.html").match(/tournament-loader\.js\?v=((\d{8})-[\w-]+)/);
+  const moduleVersion = read("apps/admin/tournament-loader.js").match(/MODULE_VERSION = "(\d{8}-[\w-]+)"/);
+  assert.ok(htmlVersion && moduleVersion, "Both loader and imported modules must be versioned");
+  assert.ok(Number(htmlVersion[2]) >= 20261130, "Loader must not predate the attendance update");
+  assert.equal(htmlVersion[1], moduleVersion[1], "HTML and dynamic imports must use the same version");
 });
