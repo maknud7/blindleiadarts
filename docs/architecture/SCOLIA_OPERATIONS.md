@@ -28,6 +28,7 @@ Status: styrende krav. Verifisert i kildekode er ikke det samme som godkjent fys
 - [ ] Verifiser faktisk deployet bridge-versjon, PROD-router, hardwarekonfigurasjon og at forceConnect ikke sendes, også med gammel konfig eller TEST-lease.
 - [ ] Start og spill Local Game direkte uten Blindleia-kamp; la Blindleia være åpen på samme nettbrett uten å beslaglegge skiva.
 - [ ] Forsøk Blindleia-oppkobling mens en lokal kamp pågår: ingen tvangsovertakelse; tydelig konflikt/fallback.
+- [ ] Gjennomfør SC-OWN-01–10: test mulig overtakelse fra Scolia-appen, konto-/skivekonflikt, reconnect og selvstendig gjenoppretting.
 - [ ] Avslutt lokal kamp, start Blindleia-kamp: rett skive, spiller, visit, checkout, leg og resultat.
 - [ ] Avslutt Blindleia-kamp; bekreft faktisk frigivelse og start Local Game igjen uten omparing.
 - [ ] Frikoble/koble til fra ordinær klubbadmin. Verifiser at skive/serienummer/paring beholdes.
@@ -36,6 +37,39 @@ Status: styrende krav. Verifisert i kildekode er ikke det samme som godkjent fys
 - [ ] Kjør blandet turnering med én Scolia-skive og øvrige manuelle; sjekk kampavslutning, sluttspill, ELO, Live og responstid.
 - [ ] La minst to andre operatører gjennomføre rutinen uten veiledning fra utvikler. Noter hvem, dato, resultat, avvik og ansvarlig for oppfølging.
 - [ ] Først etter godkjent pilot: utvid gradvis til flere Scolia-skiver. Ved kritisk avvik går klubben tilbake til manuell scoring, uten å avbryte turneringen.
+
+## Eget testscenario: Scolia-appen forsøker å overta Blindleia
+
+**Uavklart leverandøratferd:** Det er ikke fastslått om åpning av Scolia-appen, valg av skive, oppstart av Local Game, kontoens samtidige sesjoner eller andre handlinger kan bryte en aktiv External API-forbindelse. Tidligere observasjoner av konflikt mellom nettbrett er hypoteser, ikke bevis for hvilken handling som utløser dette. Test begge retninger uavhengig. Ikke bruk en ekte turneringskamp.
+
+### Arkitekturkrav ved konflikt
+
+- Blindleia skal ikke tvangsovertake en ekstern sesjon eller havne i en gjentatt kamp om eierskap. Reconnect skal være ikke-preemptiv, med begrenset backoff og tydelig manuell fallback. Verifiser at ordinær reconnect faktisk respekterer ekstern sesjon; fravær av forceConnect alene er ikke fysisk bevis.
+- Hvis API-forbindelsen brytes under kamp, må det oppdages og vises lokalt på kiosken. Behold bokførte visits og kampstatus, gå til manuell fallback og sperr automatisk scoring til eksplisitt avstemming.
+- Skille mellom dokumentert eierskapskonflikt og ukjent nettverksfeil. Ikke påstå at en bruker har overtatt skiva uten leverandørbevis; vis heller at Scolia-forbindelsen er brutt eller opptatt.
+- Dersom en ny forbindelse kan forstyrre den eksterne sesjonen, skal automatisk reconnect sperres etter konflikt inntil operatøren frigir skiva eller velger en kontrollert ny tilkobling. Ingen avbrudd, omparing, SQL eller teknisk administrator skal kreves for å fullføre kampen manuelt.
+- Ved gjenopptakelse: fysisk tilgjengelighet, rett kamp/skive/spiller, gjenværende poeng og eventuell uferdig visit må kontrolleres. Gamle eller dupliserte hendelser må ikke føres som nye kast. Ikke anta at leverandøren kan replaye hendelser.
+
+### Fysisk testmatrise
+
+Forutsetning: én avsatt pilotskive (f.eks. skive 4), kontrollert testkamp med aktive kast, to nettbrett/mobiler, autoriserte Scolia-kontoer, lokal operatør og observatør. Ingen TEST-lease eller annen kamp på skiva med mindre det er selve scenarioet. Registrer baseline for WebSocket, canonical kamp/visit og kioskstatus. Gjenta fra ren baseline for hver test, også med delvis registrert visit. Vent på observerbar respons mellom handlingene.
+
+| ID | Handling | Registrer |
+|---|---|---|
+| SC-OWN-01 | Åpne Scolia-appen uten å velge skive mens Blindleia scorer | Endring i socket, status, scoring |
+| SC-OWN-02 | Velg den aktive pilotskiva i Scolia, uten å starte spill | Første handling som eventuelt bryter forbindelsen |
+| SC-OWN-03 | Forsøk å starte Local Game på samme skive | Om appen avviser, tillater eller overtar; konsekvens på kiosken |
+| SC-OWN-04 | Gjenta 01–03 på annet nettbrett med samme Scolia-konto | Konto-/sesjonskonflikt vs skivekonflikt |
+| SC-OWN-05 | Gjenta 01–03 med en annen autorisert Scolia-konto | Om konflikten er kontouavhengig |
+| SC-OWN-06 | Bruk en annen fysisk skive i Scolia mens pilotkampen pågår | Om andre skiver påvirkes ved felles konto |
+| SC-OWN-07 | Gjenta oppkobling fra Blindleia mens Local Game allerede pågår | Ingen uventet tvangsovertakelse; tydelig fallback |
+| SC-OWN-08 | Utløs en eventuell påvist konflikt under uferdig visit og observer reconnect | Ingen doble kast, ingen gjentatt overtakelse, trygg manuell fortsettelse |
+| SC-OWN-09 | Avslutt ekstern Scolia-sesjon, avstem og gjenoppta på kiosk | Rett kamp/spiller/score, ingen gamle hendelser |
+| SC-OWN-10 | Avslutt Blindleia-kamp og start Local Game igjen | Faktisk frigivelse uten omparing |
+
+Logg per test: dato/tid, bridge-versjon, Scolia-appversjon, miljø, skivenummer, kamp-ID, konto som samme/annen (ikke brukernavn eller hemmeligheter), nøyaktig handling, WebSocket close code/reason dersom tilgjengelig (redigert for hemmeligheter), kioskstatus, tid til fallback, reconnect-forsøk, score før/etter, resultat og avvik. Ikke fastsett en bestemt leverandørtrigger før testen viser den.
+
+**Godkjenning:** Ingen stille feilscoring, ingen ukontrollert overtakelse i noen retning, ingen reconnect-sløyfe som forstyrrer andre brukere, ingen tap av bokførte visits, og operatøren kan fullføre kampen uten utviklerhjelp. Dersom Scolia-appen kan overta en aktiv API-forbindelse, må konkret begrensning og sikker operatørrutine dokumenteres, og eventuell manglende konfliktbeskyttelse implementeres før pilotgodkjenning. Gjennomføres av minst én operatør uten Magnus til stede.
 
 ## Åpne punkter
 
