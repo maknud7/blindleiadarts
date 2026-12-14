@@ -1,7 +1,7 @@
 import { DomainValidationError } from "../domain/errors.js";
 import type { SqlExecutor, QueryResultRow } from "./contracts.js";
 const ADDRESS="Storgata 18B, 4790 Lillesand";
-type Fence={enabled:number;configured:boolean;address:string;radius:number;latitude:number|null;longitude:number|null;clubId:string;status:string;slug:string};
+type Fence={enabled:number;configured:boolean;address:string;radius:number;latitude:number|null;longitude:number|null;clubId:string;status:string;slug:string;venueId:string|null;venueName:string};
 function fail(code:string,message:string,status=422):never{throw new DomainValidationError(code,message,status);}
 export function parsePosition(raw:unknown):{latitude:number;longitude:number;accuracy:number}{
   if(!raw||typeof raw!=="object")return fail("location_required","Posisjon mangler.");
@@ -16,28 +16,48 @@ export function distanceMeters(a:{latitude:number;longitude:number},b:{latitude:
   return 2*6371000*Math.asin(Math.sqrt(Math.max(0,Math.min(1,h))));
 }
 export function verifyGeofence(fence:Fence|null,raw:unknown):void{
-  if(!fence||!fence.enabled||!fence.configured||fence.status!=="draft"||fence.slug!=="blindleia-dartklubb"||fence.latitude===null||fence.longitude===null)return fail("geofence_disabled","GPS-innsjekk er ikke aktivert for denne turneringen.",409);
+  if(!fence||!fence.enabled||!fence.configured||fence.status!=="draft"||fence.latitude===null||fence.longitude===null)return fail("geofence_disabled","GPS-innsjekk er ikke aktivert for denne turneringen.",409);
   const p=parsePosition(raw);
   if(distanceMeters({latitude:fence.latitude,longitude:fence.longitude},p)+p.accuracy>fence.radius)return fail("outside_geofence","Posisjonen er utenfor sonen eller for usikker. Prøv på nytt eller bruk innsjekk-kode.",409);
 }
 export async function getGeofence(db:SqlExecutor,id:string):Promise<Fence|null>{
-  const row=(await db.query<QueryResultRow>("SELECT t.club_id,t.status,c.slug,v.latitude,v.longitude,v.radius_meters,COALESCE(g.enabled,0) AS enabled FROM bd_test_tournaments t JOIN bd_test_clubs c ON c.id=t.club_id LEFT JOIN bd_test_geofence_venues v ON v.club_id=t.club_id LEFT JOIN bd_test_tournament_geofence g ON g.tournament_id=t.id WHERE t.id=?",[id]))[0];
+  const row=(await db.query<QueryResultRow>("SELECT t.club_id,t.status,c.slug,v.id AS venue_id,v.name AS venue_name,v.address,v.latitude,v.longitude,v.radius_meters,COALESCE(g.enabled,0) AS enabled FROM bd_test_tournaments t JOIN bd_test_clubs c ON c.id=t.club_id LEFT JOIN bd_test_tournament_venues tv ON tv.tournament_id=t.id LEFT JOIN bd_test_venues dv ON dv.default_club_id=t.club_id AND dv.archived=0 LEFT JOIN bd_test_venues v ON v.id=COALESCE(tv.venue_id,dv.id) AND v.club_id=t.club_id LEFT JOIN bd_test_tournament_geofence g ON g.tournament_id=t.id WHERE t.id=?",[id]))[0];
   if(!row)return null;
-  const latitude=row.latitude===null||row.latitude===undefined?null:Number(row.latitude),longitude=row.longitude===null||row.longitude===undefined?null:Number(row.longitude);
-  return {clubId:String(row.club_id),status:String(row.status),slug:String(row.slug),enabled:Number(row.enabled),configured:latitude!==null&&longitude!==null&&Number.isFinite(latitude)&&Number.isFinite(longitude),address:ADDRESS,radius:Number(row.radius_meters??100),latitude,longitude};
+  const latitude=row.latitude==null?null:Number(row.latitude),longitude=row.longitude==null?null:Number(row.longitude);
+  return {clubId:String(row.club_id),status:String(row.status),slug:String(row.slug),enabled:Number(row.enabled),configured:latitude!==null&&longitude!==null&&Number.isFinite(latitude)&&Number.isFinite(longitude),address:String(row.address??""),radius:Number(row.radius_meters??100),latitude,longitude,venueId:row.venue_id==null?null:String(row.venue_id),venueName:String(row.venue_name??"")};
 }
-export function geofenceSummary(f:Fence|null){return {address:ADDRESS,configured:!!f?.configured,enabled:f?.enabled===1,radius_meters:f?.radius??100,available:f?.slug==="blindleia-dartklubb"&&f.status==="draft"};}
+export function geofenceSummary(f:Fence|null){return {address:f?.address??"",venue_id:f?.venueId??null,venue_name:f?.venueName??"",configured:!!f?.configured,enabled:f?.enabled===1,radius_meters:f?.radius??100,available:f?.status==="draft"};}
+export async function venueSettings(db:SqlExecutor,id:string){
+  const f=await getGeofence(db,id);if(!f)return null;
+  const venues=await db.query<QueryResultRow>("SELECT id,name,address,kind,(default_club_id IS NOT NULL) AS is_default,latitude IS NOT NULL AND longitude IS NOT NULL AS configured,radius_meters FROM bd_test_venues WHERE club_id=? AND archived=0 ORDER BY default_club_id IS NULL,name",[f.clubId]);
+  const equipment=await db.query<QueryResultRow>("SELECT k.id,k.name,k.board_number,hv.name AS home_venue,CASE WHEN tk.kiosk_id IS NOT NULL THEN 1 ELSE 0 END AS selected FROM bd_test_kiosks k LEFT JOIN bd_test_kiosk_home_venues kh ON kh.kiosk_id=k.id LEFT JOIN bd_test_venues hv ON hv.id=kh.venue_id AND hv.club_id=k.club_id LEFT JOIN bd_test_tournament_kiosks tk ON tk.kiosk_id=k.id AND tk.tournament_id=? WHERE k.club_id=? AND k.is_active=1 ORDER BY k.board_number",[id,f.clubId]);
+  return {...geofenceSummary(f),venues,equipment};
+}
+function boundedText(v:unknown,max:number,label:string){if(typeof v!=="string"||!v.trim()||v.trim().length>max)return fail("invalid_venue",label+" mangler eller er for langt.");return v.trim();}
 export async function saveGeofence(db:SqlExecutor,id:string,clubId:string,body:Record<string,unknown>):Promise<Fence|null>{
   const f=await getGeofence(db,id);
-  if(!f||f.clubId!==clubId||f.slug!=="blindleia-dartklubb"||f.status!=="draft")return fail("geofence_unavailable","Kun åpne TEST-turneringer i Blindleia kan konfigureres.",409);
+  if(!f||f.clubId!==clubId||f.status!=="draft")return fail("geofence_unavailable","Kun åpne TEST-turneringer kan konfigureres.",409);
   if(typeof body.enabled!=="boolean")return fail("invalid_setting","Velg om GPS-innsjekk skal være aktiv.");
+  let venueId=body.venue_id===undefined?f.venueId:String(body.venue_id);
+  if(body.new_venue!==undefined){
+    if(!body.new_venue||typeof body.new_venue!=="object"||Array.isArray(body.new_venue))return fail("invalid_venue","Ugyldig spillested.");
+    const v=body.new_venue as Record<string,unknown>;
+    const name=boundedText(v.name,120,"Navn"),address=boundedText(v.address,255,"Adresse");
+    if(v.kind!=="permanent"&&v.kind!=="temporary")return fail("invalid_venue","Velg type spillested.");
+    const result=await db.execute("INSERT INTO bd_test_venues(club_id,name,address,kind) VALUES (?,?,?,?)",[clubId,name,address,v.kind]);
+    venueId=String(result.insertId??"");
+  }
+  if(!venueId||!/^[1-9][0-9]*$/.test(venueId))return fail("invalid_venue","Velg spillested.");
+  const venue=(await db.query<QueryResultRow>("SELECT id,latitude,longitude FROM bd_test_venues WHERE id=? AND club_id=? AND archived=0",[venueId,clubId]))[0];
+  if(!venue)return fail("invalid_venue","Spillestedet tilhører ikke klubben.",404);
   if(body.venue_position!==undefined){
-    if(body.confirm_at_venue!==true)return fail("venue_confirmation_required","Bekreft at du står i klubblokalene.");
+    if(body.confirm_at_venue!==true)return fail("venue_confirmation_required","Bekreft at du står på valgt spillested.");
     const p=parsePosition(body.venue_position);
     const radius=body.radius_meters??100;
     if(typeof radius!=="number"||!Number.isInteger(radius)||radius<50||radius>250)return fail("invalid_radius","Radius må være mellom 50 og 250 meter.");
-    await db.execute("INSERT INTO bd_test_geofence_venues(club_id,latitude,longitude,radius_meters) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE latitude=VALUES(latitude),longitude=VALUES(longitude),radius_meters=VALUES(radius_meters)",[clubId,p.latitude,p.longitude,radius]);
-  }else if(body.enabled&&!f.configured)return fail("venue_not_configured","Bekreft først posisjonen i klubblokalene.");
+    await db.execute("UPDATE bd_test_venues SET latitude=?,longitude=?,radius_meters=? WHERE id=? AND club_id=?",[p.latitude,p.longitude,radius,venueId,clubId]);
+  }else if(body.enabled&&(venue.latitude==null||venue.longitude==null))return fail("venue_not_configured","Bekreft først posisjonen på valgt spillested.");
+  await db.execute("INSERT INTO bd_test_tournament_venues(tournament_id,venue_id) VALUES (?,?) ON DUPLICATE KEY UPDATE venue_id=VALUES(venue_id)",[id,venueId]);
   await db.execute("INSERT INTO bd_test_tournament_geofence(tournament_id,enabled) VALUES (?,?) ON DUPLICATE KEY UPDATE enabled=VALUES(enabled)",[id,body.enabled?1:0]);
   return getGeofence(db,id);
 }

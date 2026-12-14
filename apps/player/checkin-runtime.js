@@ -284,7 +284,7 @@ function ensureDialog() {
   const dialog = document.createElement("dialog");
   dialog.id = "checkinCodeDialog";
   dialog.className = "ci-dialog";
-  dialog.innerHTML = `<form method="dialog" class="ci-body" id="checkinCodeForm"><div><p class="eyebrow">Turneringsinnsjekk</p><h3>Sjekk inn</h3></div><p id="ciHelp" class="muted"></p><div id="ciGeoPanel" hidden><p class="muted">Er du i klubblokalene? Bruk posisjonen din til innsjekk. Vi lagrer bare innsjekkmetoden, ikke GPS-posisjonen.</p><button id="ciGeoSubmit" type="button">Sjekk inn med GPS</button><p class="muted">Eller bruk koden fra Live-skjermen:</p></div><input id="ciCode" class="ci-code" inputmode="text" autocomplete="one-time-code" maxlength="12" placeholder="KODE"><div id="ciMessage" class="muted ci-message"></div><div class="ci-actions"><button id="ciCancel" type="button" class="ghost">Avbryt</button><button id="ciSubmit" type="submit">Sjekk inn</button></div></form>`;
+  dialog.innerHTML = `<form method="dialog" class="ci-body" id="checkinCodeForm"><div><p class="eyebrow">Turneringsinnsjekk</p><h3>Sjekk inn</h3></div><p id="ciHelp" class="muted"></p><div id="ciGeoPanel" hidden><p class="muted">Er du på spillestedet? Bruk posisjonen din til innsjekk. Vi lagrer bare innsjekkmetoden, ikke GPS-posisjonen.</p><button id="ciGeoSubmit" type="button">Sjekk inn med GPS</button><p class="muted">Eller bruk koden fra Live-skjermen:</p></div><input id="ciCode" class="ci-code" inputmode="text" autocomplete="one-time-code" maxlength="12" placeholder="KODE"><div id="ciMessage" class="muted ci-message"></div><div class="ci-actions"><button id="ciCancel" type="button" class="ghost">Avbryt</button><button id="ciSubmit" type="submit">Sjekk inn</button></div></form>`;
   document.body.appendChild(dialog);
   document.getElementById("ciCancel").addEventListener("click", () => dialog.close());
   document.getElementById("ciGeoSubmit").addEventListener("click", submitGeo);
@@ -319,7 +319,7 @@ async function openCheckin(tournamentId) {
   window.setTimeout(() => codeInput.focus(), 50);
   if(location.hostname.startsWith("test.")&&navigator.geolocation){
     api(`/tournaments/${tournamentId}/geofence`).then(geo=>{
-      if(dialog.open&&activeTournamentId===tournamentId&&geo.enabled===true)geoPanel.hidden=false;
+      if(dialog.open&&activeTournamentId===tournamentId&&geo.enabled===true){geoPanel.hidden=false;document.getElementById("ciHelp").textContent=geo.address?`Sjekk inn med posisjon på ${geo.address}, eller bruk innsjekk-koden.`:"Velg posisjon eller innsjekk-kode.";}
     }).catch(()=>{});
   }
 }

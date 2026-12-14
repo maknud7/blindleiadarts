@@ -40,6 +40,10 @@ jobs:
           node --input-type=module --check < apps/admin/tournament-checkin-admin.js
           php -l apps/api/src/BackendV2TournamentProxyApplication.php
           php -l infra/sql/migrations/0093_test_geofence.php
+          php -l infra/sql/migrations/0094_test_venues.php
+          node --input-type=module --check < apps/player/app.js
+          node --input-type=module --check < apps/player/home-dashboard-ux.js
+          node --input-type=module --check < apps/player/player-breaks.js
 
       - name: Validate deployment configuration
         env:

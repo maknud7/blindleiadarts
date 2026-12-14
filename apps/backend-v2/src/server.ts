@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { getGeofence, saveGeofence, geofenceSummary } from "./mysql/test-geofence.js";
+import { getGeofence, saveGeofence, venueSettings } from "./mysql/test-geofence.js";
 import { handleTestPush } from "./runtime/test-push.js";
 
 import type { ScoringSource } from "./contracts/canonical-scoring.js";
@@ -248,13 +248,13 @@ async function dispatch(request: IncomingMessage, response: ServerResponse): Pro
       if(!tournament)throw new RuntimeAccessError(404,"tournament_not_found","Turneringen ble ikke funnet.");
       await requireClubAdmin(request,String(tournament.club_id));
       if(method==="GET"){
-        const settings=await sessions.withConnection(db=>getGeofence(db,tournamentId));
-        sendJson(response,200,{ok:true,settings:geofenceSummary(settings)});return;
+        const settings=await sessions.withConnection(db=>venueSettings(db,tournamentId));
+        sendJson(response,200,{ok:true,settings});return;
       }
       if(method==="PUT"){
         const body=await readJsonObject(request);
-        const settings=await sessions.withTransaction(db=>saveGeofence(db,tournamentId,String(tournament.club_id),body));
-        sendJson(response,200,{ok:true,settings:geofenceSummary(settings)});return;
+        const settings=await sessions.withTransaction(async db=>{await saveGeofence(db,tournamentId,String(tournament.club_id),body);return venueSettings(db,tournamentId);});
+        sendJson(response,200,{ok:true,settings});return;
       }
     }else{
       const playerId=safeIdString(user.player_id);
