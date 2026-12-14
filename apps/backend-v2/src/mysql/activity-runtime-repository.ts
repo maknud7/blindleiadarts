@@ -219,12 +219,13 @@ function sanitizeMetadata(value: unknown): Record<string, boolean | number | str
   const allowed = [
     "element_id","element_tag","action","href_path","portal_view","status","source",
     "endpoint","method","http_status","error_code","error_message","elapsed_ms","timeout","phase","module",
-    "source_file","line","column","stack","resource_type","severity","fingerprint",
+    "source_file","line","column","stack","resource_type","severity","fingerprint","display_mode",
   ];
   const clean: Record<string, boolean | number | string> = {};
   for (const key of allowed) {
     if (!Object.prototype.hasOwnProperty.call(input, key)) continue;
     const item = input[key];
+    if (key === "display_mode" && item !== "pwa" && item !== "browser" && item !== "unknown") continue;
     if (typeof item === "boolean" || typeof item === "number") clean[key] = item;
     else if (typeof item === "string") clean[key] = item.slice(0, key === "stack" ? 1400 : 300);
   }

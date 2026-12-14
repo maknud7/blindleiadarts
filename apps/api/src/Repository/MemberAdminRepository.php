@@ -49,16 +49,13 @@ final class MemberAdminRepository
                     ua.invited_at,
                     ua.claimed_at,
                     ua.last_login_at,
-                    (SELECT ae.occurred_at
-                       FROM `{$activity}` ae
-                      WHERE ae.user_account_id=ua.id
-                        AND p.id IS NOT NULL
-                        AND ae.club_id=p.club_id
-                        AND ae.auth_session_id IS NOT NULL
-                        AND ae.surface IN ('player','admin','site','live','onboarding')
-                        AND ae.event_name IN ('page_view','navigation','action','form_submit')
-                      ORDER BY ae.occurred_at DESC
-                      LIMIT 1) AS last_active_at,
+                    latest.occurred_at AS last_active_at,
+                    latest.device_class AS last_device_class,
+                    latest.metadata_json AS last_activity_metadata,
+                    usage30.pwa_days,
+                    usage30.mobile_browser_days,
+                    usage30.other_browser_days,
+                    usage30.unknown_days,
                     (SELECT COUNT(*) FROM `{$users}` uac WHERE uac.member_id=m.id) AS account_count,
                     CASE
                         WHEN ua.id IS NOT NULL AND EXISTS (
@@ -98,10 +95,39 @@ final class MemberAdminRepository
                         ua0.id DESC
                     LIMIT 1
                 )
+                LEFT JOIN `{$activity}` latest ON latest.id=(
+                    SELECT ae.id
+                      FROM `{$activity}` ae
+                     WHERE ae.user_account_id=ua.id
+                       AND p.id IS NOT NULL
+                       AND ae.club_id=p.club_id
+                       AND ae.auth_session_id IS NOT NULL
+                       AND ae.surface IN ('player','admin','site','live','onboarding')
+                       AND ae.event_name IN ('page_view','navigation','action','form_submit')
+                     ORDER BY ae.occurred_at DESC, ae.id DESC LIMIT 1
+                )
+                LEFT JOIN (
+                    SELECT a.user_account_id,
+                        COUNT(DISTINCT CASE WHEN a.display_mode='pwa' THEN DATE(a.occurred_at) END) AS pwa_days,
+                        COUNT(DISTINCT CASE WHEN a.display_mode='browser' AND a.device_class='mobile' THEN DATE(a.occurred_at) END) AS mobile_browser_days,
+                        COUNT(DISTINCT CASE WHEN a.display_mode='browser' AND a.device_class IN ('tablet','desktop') THEN DATE(a.occurred_at) END) AS other_browser_days,
+                        COUNT(DISTINCT CASE WHEN a.display_mode IS NULL OR a.display_mode NOT IN ('pwa','browser') OR (a.display_mode='browser' AND (a.device_class IS NULL OR a.device_class NOT IN ('mobile','tablet','desktop'))) THEN DATE(a.occurred_at) END) AS unknown_days
+                    FROM (
+                        SELECT ae.user_account_id,ae.occurred_at,ae.device_class,
+                          JSON_UNQUOTE(JSON_EXTRACT(CASE WHEN JSON_VALID(ae.metadata_json) THEN ae.metadata_json ELSE '{}' END,'$.display_mode')) AS display_mode
+                        FROM `{$activity}` ae
+                        WHERE ae.club_id=?
+                          AND ae.user_account_id IS NOT NULL
+                          AND ae.auth_session_id IS NOT NULL
+                          AND ae.surface IN ('player','admin','site','live','onboarding')
+                          AND ae.event_name IN ('page_view','navigation','action','form_submit')
+                          AND ae.occurred_at BETWEEN DATE_SUB(CURDATE(), INTERVAL 29 DAY) AND NOW()
+                    ) a GROUP BY a.user_account_id
+                ) usage30 ON usage30.user_account_id=ua.id AND p.id IS NOT NULL
                 ORDER BY m.navn ASC, m.id ASC";
 
         $stmt = $this->connection->prepare($sql);
-        $stmt->bind_param('iii', $identityClubId, $identityClubId, $clubId);
+        $stmt->bind_param('iiii', $identityClubId, $identityClubId, $clubId, $clubId);
         $stmt->execute();
         $result = $stmt->get_result();
 
@@ -139,6 +165,9 @@ final class MemberAdminRepository
                 $summary[$status]++;
             }
 
+            $lastMetadata = json_decode((string) ($row['last_activity_metadata'] ?? ''), true);
+            $lastMode = is_array($lastMetadata) ? ($lastMetadata['display_mode'] ?? null) : null;
+            $lastDevice = $row['last_device_class'] ?? null;
             $items[] = [
                 'member_id' => $memberId,
                 'member_name' => (string) ($row['member_name'] ?? ''),
@@ -156,6 +185,14 @@ final class MemberAdminRepository
                     'claimed_at' => $row['claimed_at'],
                     'last_login_at' => $row['last_login_at'],
                     'last_active_at' => $row['last_active_at'],
+                    'last_display_mode' => in_array($lastMode, ['pwa', 'browser'], true) ? $lastMode : null,
+                    'last_device_class' => in_array($lastDevice, ['mobile','tablet','desktop'], true) ? $lastDevice : null,
+                    'usage_days_30' => [
+                        'pwa' => (int) ($row['pwa_days'] ?? 0),
+                        'mobile_browser' => (int) ($row['mobile_browser_days'] ?? 0),
+                        'other_browser' => (int) ($row['other_browser_days'] ?? 0),
+                        'unknown' => (int) ($row['unknown_days'] ?? 0),
+                    ],
                     'invite_expires_at' => $row['invite_expires_at'],
                     'duplicate_account_count' => (int) ($row['account_count'] ?? 0),
                 ] : null,

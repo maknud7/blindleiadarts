@@ -25,7 +25,7 @@ const sectionModules = Object.freeze({
     "./club-live-admin.js?v=20260920-admin-perf-01",
   ],
   players: [
-    "./member-onboarding-admin.js?v=20261213-member-last-active-01",
+    "./member-onboarding-admin.js?v=20261214-member-usage-01",
   ],
   playerbase: [
     "./player-identity-admin.js?v=20260920-admin-perf-01",

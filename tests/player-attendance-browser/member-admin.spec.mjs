@@ -7,7 +7,7 @@ const member = (id, name, active = true) => ({
   member_id: id,
   member_name: name,
   membership: { is_active_member: active, member_number: String(id), paid_current: active },
-  account: active ? { id: id + 1000, status: "active", email: "qa@example.invalid", access_level: "player", last_login_at: "2026-09-01 10:00:00", last_active_at: id === 11 ? "2026-12-12 18:30:00" : null } : null,
+  account: active ? { id: id + 1000, status: "active", email: "qa@example.invalid", access_level: "player", last_login_at: "2026-09-01 10:00:00", last_active_at: id === 11 ? "2026-12-12 18:30:00" : null, last_display_mode: id === 11 ? "pwa" : null, last_device_class: id === 11 ? "mobile" : null, usage_days_30: {pwa: 12, mobile_browser: 3, other_browser: 1, unknown: 2} } : null,
   player: { display_name: name },
 });
 
@@ -117,4 +117,15 @@ test("Last active reflects the recorded activity timestamp, not the login or an 
   await expect(page.locator('#memberAccessRows tr[data-member-id="22"]')).toContainText("Sist aktiv —");
   expect(requests.every(({ method }) => method === "GET")).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test("Member usage differentiates PWA and mobile browser without labelling historical unknown activity as browser", async ({ page }) => {
+  await page.setViewportSize({width:1440,height:850});
+  await boot(page);
+  const row=page.locator('#memberAccessRows tr[data-member-id="11"]');
+  await expect(row).toContainText("PWA på mobil");
+  await row.getByText("Bruksdager siste 30 dager").click();
+  await expect(row.getByText("PWA: 12",{exact:true})).toBeVisible();
+  await expect(row.getByText("Mobilnettleser: 3",{exact:true})).toBeVisible();
+  await expect(row.getByText("Ukjent: 2",{exact:true})).toBeVisible();
 });

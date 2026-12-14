@@ -286,12 +286,13 @@ final class ActivityRepository
         $allowed = [
             'element_id','element_tag','action','href_path','portal_view','status','source',
             'endpoint','method','http_status','error_code','error_message','elapsed_ms','timeout','phase','module',
-            'source_file','line','column','stack','resource_type','severity','fingerprint',
+            'source_file','line','column','stack','resource_type','severity','fingerprint','display_mode',
         ];
         $clean = [];
         foreach ($allowed as $key) {
             if (!array_key_exists($key, $metadata)) continue;
             $value = $metadata[$key];
+            if ($key === 'display_mode' && !in_array($value, ['pwa', 'browser', 'unknown'], true)) continue;
             if (is_bool($value) || is_int($value) || is_float($value)) {
                 $clean[$key] = $value;
             } elseif (is_string($value)) {

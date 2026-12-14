@@ -68,6 +68,19 @@
     return "desktop";
   }
 
+  // Record launch/display context, not whether a PWA happens to be installed.
+  function displayMode() {
+    if (navigator.standalone === true) return "pwa";
+    if (typeof window.matchMedia === "function") {
+      for (const mode of ["standalone", "minimal-ui", "window-controls-overlay"]) {
+        if (window.matchMedia("(display-mode: " + mode + ")").matches) return "pwa";
+      }
+      if (window.matchMedia("(display-mode: browser)").matches) return "browser";
+    }
+    if (navigator.standalone === false) return "browser";
+    return "unknown";
+  }
+
   function referrerHost() {
     if (!document.referrer) return null;
     try { return new URL(document.referrer).host.slice(0, 190); }
@@ -142,7 +155,7 @@
       club_id: selectedClubId(),
       club_slug: selectedClubSlug(),
       tournament_id: selectedTournamentId(),
-      metadata,
+      metadata: { ...metadata, display_mode: displayMode() },
     });
 
     if (diagnosticEvent(eventName)) {
