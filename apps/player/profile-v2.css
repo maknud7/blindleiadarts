@@ -109,3 +109,28 @@
   .profile-vipps-guide{grid-column:1/-1}
   .profile-stats-disclosure .stats-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
+/* Notifications: one clear invitation, choice cards, test controls kept separate. */
+#profilePushSettings{gap:13px}
+.push-summary-hint{font-weight:500;font-size:.76rem;color:#627b8b;margin-left:auto}
+.push-benefit-head{display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;align-items:start}
+.push-icon{width:44px;height:44px;display:grid;place-items:center;border-radius:12px;background:#e8f2f7;color:#174f71}
+.push-icon svg{width:24px;height:24px}
+.push-benefit-head h3{margin:0 0 4px;font-size:1.08rem;color:#0b314c}
+.push-benefit-head p,.push-note{font-size:.83rem;line-height:1.45;color:#52677f;margin:0}
+.push-choice-list{display:grid;gap:8px}
+.push-choice{display:grid!important;grid-template-columns:minmax(0,1fr) 42px;align-items:center;gap:12px;border:1px solid #dbe4ef;padding:12px;border-radius:12px;cursor:pointer;background:#fff}
+.push-choice-copy{display:grid;gap:4px;min-width:0}
+.push-choice-copy strong{font-size:.92rem;color:#0b314c}
+.push-choice-copy small{font-size:.78rem;color:#52677f;line-height:1.35}
+.push-choice input[type=checkbox]{appearance:auto!important;width:22px!important;height:22px!important;min-height:0!important;padding:0!important;justify-self:center;accent-color:#174f71;margin:0}
+.push-device{display:grid;gap:8px}
+.push-device button,.push-test-tools button{min-height:44px;width:100%}
+#pushToggle:not(:disabled){background:#174f71;color:#fff}
+#pushLater{font-weight:500}
+#pushLater[hidden]{display:none!important}
+.push-test-tools{border-top:1px solid #dbe4ef;padding-top:10px}
+.push-test-tools>summary{cursor:pointer;font-size:.82rem;font-weight:700;color:#52677f}
+.push-test-tools[open]{display:grid;gap:9px}
+.push-test-tools select{width:100%;min-height:44px}
+#pushMessage:empty{display:none}
+@media(max-width:420px){.push-summary-hint{display:none}.push-choice{padding:10px}.push-benefit-head{grid-template-columns:38px minmax(0,1fr)}.push-icon{width:38px;height:38px}}
