@@ -51,14 +51,14 @@
       <div id="memberAccountCard" class="stack"><p class="muted">Logg inn for å se medlemskap, betalinger og egne tall.</p></div>
     </section>
 
-    <section id="playerBreakSection" data-portal-section="home" class="card stack"><div class="section-head"><div><p class="eyebrow">Under turneringen</p><h2>Spillerpause</h2></div></div><div id="playerBreakCard" class="mini-card"><p class="muted">Logg inn og sjekk inn i en aktiv turnering for å bruke 7 minutters spillerpause.</p></div></section>
+    <section id="playerBreakSection" hidden data-portal-section="home" class="card stack"><div class="section-head"><div><p class="eyebrow">Under turneringen</p><h2>Spillerpause</h2></div></div><div id="playerBreakCard" class="mini-card"><p class="muted">Henter pausestatus …</p></div></section>
 
-    <section data-portal-section="home" class="card stack"><div class="section-head"><div><p class="eyebrow">Mine tall</p><h2>Statistikk og ranking</h2></div></div><div id="statsGrid" class="stats-grid"></div><div id="rankingList" class="stack"></div></section>
+    <section data-portal-section="home" class="card stack"><div class="section-head"><div><p class="eyebrow">Mine tall</p><h2>Statistikk og ranking</h2></div></div><div id="statsGrid" class="stats-grid" aria-busy="true"><p class="muted" role="status">Henter dine spillerdata …</p></div><div id="rankingList" class="stack"></div></section>
 
     <section id="signup" data-portal-section="tournaments" class="card stack">
       <div class="section-head"><div><p class="eyebrow">Mine turneringer</p><h2>Påmelding og innsjekk</h2></div></div>
       <div class="mini-card"><strong>Innsjekk i lokalet</strong><p class="muted">Turneringsleder kan sjekke deg inn, eller du kan taste koden som vises på Live-skjermen når innsjekk åpner. Du kan fortsatt melde deg av fram til turneringen startes.</p></div>
-      <div id="registrationList" class="stack"></div>
+      <div id="registrationList" class="stack"><p class="muted" role="status">Henter påmeldinger …</p></div>
     </section>
 
     <section data-portal-section="tournaments" class="card stack"><div class="section-head"><div><p class="eyebrow">Turneringer</p><h2>Åpne turneringer</h2></div></div><div id="tournamentList" class="stack"></div></section>
@@ -122,10 +122,10 @@
 
   <script src="./network-guard.js?v=20260829-1900"></script>
   <script src="./api-rate-guard.js?v=20260831-0855"></script>
-  <script src="./app.js?v=20261104-player-journey-01" type="module"></script>
+  <script src="./app.js?v=20261214-home-ready-01" type="module"></script>
   <script src="./pwa-install.js?v=20260828-1210" type="module"></script>
   <script src="./player-mobile-consolidation.js?v=20260920-player-perf-02" type="module"></script>
   <script src="../packages/ui-assets/portal-menu.js?v=20261213-competition-polish-02" type="module"></script>
-  <script src="./player-section-loader.js?v=20261214-push-test-03" type="module"></script>
+  <script src="./player-section-loader.js?v=20261214-home-ready-01" type="module"></script>
 </body>
 </html>

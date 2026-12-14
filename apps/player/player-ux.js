@@ -595,6 +595,12 @@ async function loadPlayerNow() {
     const runtime = window.BlindleiaPlayerRuntime;
     if (runtime?.ready) await runtime.ready.catch(() => undefined);
     const snapshot = runtime?.snapshot?.() || {};
+    if(pxToken()&&(!snapshot.me||!snapshot.dashboard)){
+      if(snapshot.identityState==="error")throw new Error("Kunne ikke hente spillerdata. Prøv å oppdatere.");
+      setSituation("loading","Laster","Henter dine spillerdata …");
+      return;
+    }
+    const requestedToken=pxToken();
     const clubId = pxClubId() || Number(snapshot.selectedClubId || 0);
     const sameClub = Number(snapshot.selectedClubId || 0) === Number(clubId || 0);
     const tournaments = sameClub && Array.isArray(snapshot.tournaments)
@@ -613,8 +619,8 @@ async function loadPlayerNow() {
     }
 
     const [matchCallData, eligibilityData] = await Promise.all([
-      clubId ? pxApi(`/clubs/${clubId}/match-calls`).catch(() => ({ items: [] })) : Promise.resolve({ items: [] }),
-      pxApi("/me/eligibility", true).catch(() => ({ eligibility: null })),
+      clubId ? pxApi(`/clubs/${clubId}/match-calls`) : Promise.resolve({ items: [] }),
+      pxApi("/me/eligibility", true),
     ]);
 
     const dashboard = snapshot.dashboard ? {...snapshot.dashboard, registrations:(snapshot.dashboard.registrations||[]).filter(r=>!r.club_id||Number(r.club_id)===clubId)} : null;
@@ -622,7 +628,7 @@ async function loadPlayerNow() {
     const checkinId=Number(registration?.tournament_id||0);
     const checkinData=registration?.status==="registered"&&checkinId&&window.BlindleiaCheckinWindow?.getStatus?await window.BlindleiaCheckinWindow.getStatus(checkinId).catch(()=>null):null;
     if(pxClubId()&&pxClubId()!==clubId){window.setTimeout(loadPlayerNow,0);return;}
-    if(!homeActive())return;
+    if(!homeActive()||requestedToken!==pxToken())return;
     renderNow({
       checkinStatus:{id:checkinId,data:checkinData},
       me: snapshot.me || null,
@@ -637,7 +643,7 @@ async function loadPlayerNow() {
     const status = document.getElementById("playerNowStatus");
     if (status) { status.hidden=false; status.textContent = "Kunne ikke oppdatere"; }
     document.getElementById("playerNowCard")?.classList.remove("situational-hidden");
-    if (body) body.innerHTML = `<p class="muted">${pxEsc(error.message)}</p>`;
+    if (body && !body.querySelector(".player-now-copy")) body.innerHTML = `<p class="muted">${pxEsc(error.message)}</p>`;
   } finally {
     pxLoading = false;
   }

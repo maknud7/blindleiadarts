@@ -15,6 +15,17 @@ let refreshTimer = null;
 let refreshing = false;
 let modelCache = null;
 let lastPlayerId = 0;
+let renderedKey = "";
+let refreshAgain = false;
+function contextKey(){return JSON.stringify([token(),Number(document.getElementById("clubSelect")?.value || localStorage.getItem("bd:playerClubId") || 0)]);}
+function showLoading(message="Henter dine spillerdata …"){
+  if(!statsGrid)return;
+  statsGrid.className="stats-grid";
+  statsGrid.setAttribute("aria-busy",message.startsWith("Henter")?"true":"false");
+  statsGrid.innerHTML=`<p class="muted" role="status">${esc(message)}</p>`;
+  rankingList?.replaceChildren();
+  statsSection?.querySelector(".home-latest-match")?.remove();
+}
 
 function token() {
   return localStorage.getItem("bd:token") || "";
@@ -288,15 +299,16 @@ async function loadModel() {
   const snapshot = runtime?.snapshot?.() || {};
   const clubId = number(snapshot.selectedClubId) || await resolveClubId();
   const me = snapshot.me || null;
-  const dashboard = snapshot.dashboard || {};
+  if (!me || !snapshot.dashboard) throw new Error("Spillerdata er ikke klare.");
+  const dashboard = snapshot.dashboard;
   const playerId = number(me?.player?.id);
-  if (!playerId) return { clubId, me, dashboard, profile: null, season: null, seasonRow: null, totalPlayers: 0, tournamentElo: [] };
+  if (!playerId) throw new Error("Kontoen har ingen spillerprofil.");
 
   const [profile, seasonsData, tournamentEloData, clubEloData] = await Promise.all([
-    api(`/players/${playerId}/profile`).catch(() => null),
-    api(`/clubs/${clubId}/seasons`).catch(() => ({ items: [] })),
-    api(`/players/${playerId}/club-elo-tournaments`).catch(() => ({ items: [] })),
-    api(`/clubs/${clubId}/club-elo`).catch(() => ({ items: [] })),
+    api(`/players/${playerId}/profile`),
+    api(`/clubs/${clubId}/seasons`),
+    api(`/players/${playerId}/club-elo-tournaments`),
+    api(`/clubs/${clubId}/club-elo`),
   ]);
   const seasons = seasonsData?.items || [];
   const season = seasons.find((item) => item.is_active || item.status === "active") || seasons[0] || null;
@@ -305,8 +317,9 @@ async function loadModel() {
   let seasonRow = null;
   let totalPlayers = 0;
   if (season?.id) {
-    const standings = await api(`/seasons/${number(season.id)}/standings`).catch(() => null);
-    const rows = standings?.items || [];
+    const standings = await api(`/seasons/${number(season.id)}/standings`);
+    if(!Array.isArray(standings?.items))throw new Error("Sesongstatistikk mangler.");
+    const rows = standings.items;
     totalPlayers = rows.length;
     const aliases = new Set((profile?.player?.alias_player_ids || [playerId]).map(number));
     seasonRow = rows.find((row) => aliases.has(number(row.id)))
@@ -338,10 +351,10 @@ function renderStats(model) {
   const streak = currentStreak(recent);
   const latestTournament = latestTournamentElo(model);
 
-  const matches = row.matches_played ?? stats.matches_played ?? 0;
-  const wins = row.wins ?? stats.matches_won ?? 0;
+  const matches = model.season ? (row.matches_played ?? 0) : (stats.matches_played ?? 0);
+  const wins = model.season ? (row.wins ?? 0) : (stats.matches_won ?? 0);
   const winPct = number(matches) > 0 ? (number(wins) / number(matches)) * 100 : number(profileStats.win_percentage);
-  const threeDa = number(row.three_dart_average || profileStats.three_dart_average, 0);
+  const threeDa = number(model.season ? row.three_dart_average : profileStats.three_dart_average, 0);
   const elo = number(model.clubEloRow?.elo_rating ?? latestTournament?.rating_after ?? 1000, 1000);
   const position = number(row.position, 0);
   const eloDelta = latestTournament?.delta;
@@ -349,6 +362,7 @@ function renderStats(model) {
     ? ""
     : `<b class="home-stat-trend ${number(eloDelta) > 0 ? "positive" : number(eloDelta) < 0 ? "negative" : "neutral"}">${number(eloDelta) > 0 ? "↑" : number(eloDelta) < 0 ? "↓" : "•"} ${number(eloDelta) > 0 ? "+" : ""}${formatNumber(eloDelta, 1)}</b>`;
 
+  statsGrid.removeAttribute("aria-busy");
   statsGrid.className = "stats-grid home-dashboard-grid";
   statsGrid.innerHTML = [
     statCard("K", "Kamper", formatNumber(matches), model.season ? `I ${model.season.name}` : "Registrert totalt"),
@@ -519,7 +533,7 @@ function connectObserver() {
   if (!observer) {
     observer = new MutationObserver(() => scheduleRefresh());
   }
-  [statsGrid, rankingList, matchList].filter(Boolean).forEach((node) => observer.observe(node, { childList: true, subtree: true }));
+  [matchList].filter(Boolean).forEach((node) => observer.observe(node, { childList: true, subtree: true }));
 }
 
 function render(model) {
@@ -536,43 +550,33 @@ function render(model) {
 }
 
 async function refresh() {
-  if (refreshing) return;
+  if (refreshing) { refreshAgain=true; return; }
   refreshing = true;
+  const key=contextKey();
+  if(renderedKey!==key){modelCache=null;lastPlayerId=0;renderedKey="";showLoading(token()?"Henter dine spillerdata …":"Logg inn for å se dine tall.");}
   try {
     const model = await loadModel();
-    if (!model) {
-      modelCache = null;
-      lastPlayerId = 0;
-      return;
-    }
+    if(contextKey()!==key){refreshAgain=true;return;}
+    if (!model) { modelCache=null;lastPlayerId=0;return; }
     modelCache = model;
     lastPlayerId = number(model.me?.player?.id);
+    renderedKey=key;
     render(model);
   } catch {
-    if (modelCache) render(modelCache);
+    if(contextKey()!==key){refreshAgain=true;return;}
+    if (!modelCache) {
+      disconnectObserver();
+      try{showLoading("Kunne ikke hente spillerdata. Prøv å oppdatere.");}finally{connectObserver();}
+    }
   } finally {
     refreshing = false;
+    if(refreshAgain){refreshAgain=false;window.setTimeout(()=>refresh().catch(()=>undefined),0);}
   }
 }
 
 function scheduleRefresh(delay = 120) {
   window.clearTimeout(refreshTimer);
-  refreshTimer = window.setTimeout(() => {
-    if (modelCache && token() && lastPlayerId) {
-      disconnectObserver();
-      try {
-        enhanceSectionChrome();
-        renderStats(modelCache);
-        renderLatestMatch(modelCache);
-        renderSeasonOverview(modelCache);
-        decorateMatches(modelCache);
-      } finally {
-        connectObserver();
-      }
-      return;
-    }
-    refresh().catch(() => undefined);
-  }, delay);
+  refreshTimer = window.setTimeout(() => refresh().catch(() => undefined), delay);
 }
 
 function initialize() {
@@ -584,13 +588,10 @@ function initialize() {
   });
   window.addEventListener("storage", (event) => {
     if (!["bd:token", "bd:playerClubId"].includes(event.key)) return;
-    modelCache = null;
-    lastPlayerId = 0;
     if ((document.body.dataset.portalActive || "home") === "home") refresh().catch(() => undefined);
   });
   window.addEventListener("bd:player-data", () => {
-    modelCache = null;
-    lastPlayerId = 0;
+    if(contextKey()!==renderedKey && renderedKey){modelCache=null;renderedKey="";showLoading(token()?"Henter dine spillerdata …":"Logg inn for å se dine tall.");}
     if ((document.body.dataset.portalActive || "home") === "home") scheduleRefresh(20);
   });
   refresh().catch(() => undefined);
