@@ -42,6 +42,20 @@ final class MemberAdminRepository
         $pushSelect = $this->dataPrefix === 'bd_test_'
             ? "(SELECT COUNT(*) FROM bd_test_push_subscriptions ps WHERE ps.user_account_id=ua.id) AS push_devices,"
             : "NULL AS push_devices,";
+        $pushAuditSelect = $this->dataPrefix === 'bd_test_'
+            ? "pushlog.dues_accepted,pushlog.registration_accepted,pushlog.dues_failed,pushlog.registration_failed,pushlog.unconfirmed,pushlog.last_accepted_at,"
+            : "NULL AS dues_accepted,NULL AS registration_accepted,NULL AS dues_failed,NULL AS registration_failed,NULL AS unconfirmed,NULL AS last_accepted_at,";
+        $pushAuditJoin = $this->dataPrefix === 'bd_test_' ? "
+            LEFT JOIN (
+                SELECT user_account_id,
+                    SUM(notification_type='dues' AND status='accepted') AS dues_accepted,
+                    SUM(notification_type='registration' AND status='accepted') AS registration_accepted,
+                    SUM(notification_type='dues' AND status='failed') AS dues_failed,
+                    SUM(notification_type='registration' AND status='failed') AS registration_failed,
+                    SUM(status IN ('pending','unknown')) AS unconfirmed,
+                    MAX(CASE WHEN status='accepted' THEN finished_at END) AS last_accepted_at
+                FROM bd_test_push_delivery_log GROUP BY user_account_id
+            ) pushlog ON pushlog.user_account_id=ua.id AND p.id IS NOT NULL" : "";
         $sql = "SELECT
                     m.id AS member_id,
                     m.navn AS member_name,
@@ -54,6 +68,7 @@ final class MemberAdminRepository
                     ua.claimed_at,
                     ua.last_login_at,
                     {$pushSelect}
+                    {$pushAuditSelect}
                     latest.occurred_at AS last_active_at,
                     latest.device_class AS last_device_class,
                     latest.metadata_json AS last_activity_metadata,
@@ -129,6 +144,7 @@ final class MemberAdminRepository
                           AND ae.occurred_at BETWEEN DATE_SUB(CURDATE(), INTERVAL 29 DAY) AND NOW()
                     ) a GROUP BY a.user_account_id
                 ) usage30 ON usage30.user_account_id=ua.id AND p.id IS NOT NULL
+                {$pushAuditJoin}
                 ORDER BY m.navn ASC, m.id ASC";
 
         $stmt = $this->connection->prepare($sql);
@@ -190,7 +206,15 @@ final class MemberAdminRepository
                     'claimed_at' => $row['claimed_at'],
                     'last_login_at' => $row['last_login_at'],
                     'last_active_at' => $row['last_active_at'],
-                    'push_devices' => $row['push_devices'] === null ? null : (int)$row['push_devices'],
+                    'push_devices' => $row['push_devices'] === null || $row['player_id'] === null ? null : (int)$row['push_devices'],
+                    'push_delivery' => $this->dataPrefix === 'bd_test_' && $row['player_id'] !== null ? [
+                        'dues_accepted' => (int)($row['dues_accepted'] ?? 0),
+                        'registration_accepted' => (int)($row['registration_accepted'] ?? 0),
+                        'dues_failed' => (int)($row['dues_failed'] ?? 0),
+                        'registration_failed' => (int)($row['registration_failed'] ?? 0),
+                        'unconfirmed' => (int)($row['unconfirmed'] ?? 0),
+                        'last_accepted_at' => $row['last_accepted_at'],
+                    ] : null,
                     'last_display_mode' => in_array($lastMode, ['pwa', 'browser'], true) ? $lastMode : null,
                     'last_device_class' => in_array($lastDevice, ['mobile','tablet','desktop'], true) ? $lastDevice : null,
                     'usage_days_30' => [

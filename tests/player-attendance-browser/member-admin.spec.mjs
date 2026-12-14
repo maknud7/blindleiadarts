@@ -7,7 +7,7 @@ const member = (id, name, active = true) => ({
   member_id: id,
   member_name: name,
   membership: { is_active_member: active, member_number: String(id), paid_current: active },
-  account: active ? { id: id + 1000, status: "active", email: "qa@example.invalid", access_level: "player", last_login_at: "2026-09-01 10:00:00", last_active_at: id === 11 ? "2026-12-12 18:30:00" : null, last_display_mode: id === 11 ? "pwa" : null, last_device_class: id === 11 ? "mobile" : null, usage_days_30: {pwa: 12, mobile_browser: 3, other_browser: 1, unknown: 2} } : null,
+  account: active ? { id: id + 1000, status: "active", email: "qa@example.invalid", access_level: "player", last_login_at: "2026-09-01 10:00:00", last_active_at: id === 11 ? "2026-12-12 18:30:00" : null, last_display_mode: id === 11 ? "pwa" : null, last_device_class: id === 11 ? "mobile" : null, usage_days_30: {pwa: 12, mobile_browser: 3, other_browser: 1, unknown: 2}, push_delivery: {dues_accepted:2,registration_accepted:3,dues_failed:1,registration_failed:0,unconfirmed:1} } : null,
   player: { display_name: name },
 });
 
@@ -129,3 +129,5 @@ test("Member usage differentiates PWA and mobile browser without labelling histo
   await expect(row.getByText("Mobilnettleser: 3",{exact:true})).toBeVisible();
   await expect(row.getByText("Ukjent: 2",{exact:true})).toBeVisible();
 });
+
+test("Member push audit distinguishes accepted and failed notifications",async({page})=>{await page.setViewportSize({width:1440,height:850});await boot(page);const row=page.locator('#memberAccessRows tr[data-member-id="11"]');await row.getByText("Pushvarsler (TEST): 5").click();await expect(row.getByText("Kontingent: 2 akseptert · 1 feilet")).toBeVisible();await expect(row.getByText("Påmelding: 3 akseptert · 0 feilet")).toBeVisible();await expect(row.getByText("Uavklart: 1")).toBeVisible();});

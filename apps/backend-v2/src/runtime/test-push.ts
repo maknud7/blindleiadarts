@@ -41,7 +41,7 @@ export async function handleTestPush(sessions:MySqlSessionProvider,user:string,b
       }catch{}
       return {id:String(row.endpoint_hash),provider,updated_at:row.updated_at};
     });
-    return {dues:Number(p?.dues)===1,registration:Number(p?.registration)===1,public_key:k?.public_key??null,devices:Number(n?.n??0),registered_devices};
+    return {preferences_configured:!!p,dues:Number(p?.dues)===1,registration:Number(p?.registration)===1,public_key:k?.public_key??null,devices:Number(n?.n??0),registered_devices};
   });
   const action=body.action;
   if(action==="preferences"){
@@ -83,19 +83,25 @@ export async function handleTestPush(sessions:MySqlSessionProvider,user:string,b
       const k=(await db.query("SELECT public_key,private_key FROM bd_test_push_vapid WHERE id=1"))[0];
       if(!k)return fail(503,"push_key_missing","Push er ikke konfigurert.");
       const raw=typeof sub.subscription_json==="string"?JSON.parse(sub.subscription_json):sub.subscription_json;
-      return {subscription:validateSubscription(raw),publicKey:String(k.public_key),privateKey:String(k.private_key)};
+      const subscription=validateSubscription(raw);
+      const audit=await db.execute("INSERT INTO bd_test_push_delivery_log(user_account_id,notification_type,status) VALUES (?,?,'pending')",[user,type]);
+      if(!audit.insertId)throw new Error("Push audit ID missing");
+      return {subscription,publicKey:String(k.public_key),privateKey:String(k.private_key),auditId:audit.insertId};
     });
+    const finish=async(status:string)=>sessions.withConnection(db=>db.execute("UPDATE bd_test_push_delivery_log SET status=?,finished_at=NOW() WHERE id=? AND user_account_id=? AND status='pending'",[status,delivery.auditId,user]));
     // Network is deliberately outside the DB transaction and scoring paths.
     try{
       await push.sendNotification(delivery.subscription,JSON.stringify({type}),{TTL:60,timeout:5000,vapidDetails:{subject:"https://test.blindleiadarts.ingenting.org",publicKey:delivery.publicKey,privateKey:delivery.privateKey}});
     }catch(error){
       const status=Number((error as {statusCode?:number})?.statusCode);
+      await finish(Number.isInteger(status)&&status>=400&&status<600?"failed":"unknown");
       if(status===404||status===410){
         await sessions.withConnection(db=>db.execute("DELETE FROM bd_test_push_subscriptions WHERE endpoint_hash=? AND user_account_id=?",[key,user]));
         return fail(409,"subscription_expired","Abonnementet er utløpt. Slå push av og på igjen.");
       }
       return fail(502,"push_delivery_failed","Push-leverandøren godtok ikke testvarselet.");
     }
+    await finish("accepted");
     return {accepted:true};
   }
   return fail(422,"invalid_action","Ugyldig handling.");
