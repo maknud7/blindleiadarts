@@ -21,12 +21,13 @@ export function mountPushSettings(panel, accountKey=""){
   panel.dataset.pushBound="1";
   const root=panel.querySelector("#profilePushSettings");
   if(!root)return;
-  let busy=false;
+  let busy=false, loading=false;
   const dismissKey="bd:test:push-intro-dismissed:"+String(accountKey||"device");
   const dismissed=()=>{try{return localStorage.getItem(dismissKey)==="1";}catch{return false;}};
   const dismiss=()=>{try{localStorage.setItem(dismissKey,"1");}catch{}};
   async function render(){
-    if(!panel.isConnected||busy)return;
+    if(!panel.isConnected||busy||loading)return;
+    loading=true;
     root.textContent="Laster varslingsinnstillinger …";
     try{
       const data=await api();
@@ -40,7 +41,7 @@ export function mountPushSettings(panel, accountKey=""){
           <label class="push-choice"><span class="push-choice-copy"><strong>Kontingent og betaling</strong><small>Få en bekreftelse når klubben har registrert innbetalingen din.</small></span><input type="checkbox" id="pushDues" aria-label="Kontingent og betaling"></label>
           <label class="push-choice"><span class="push-choice-copy"><strong>Turneringspåmelding</strong><small>Få beskjed når en ny turnering åpner for påmelding.</small></span><input type="checkbox" id="pushRegistration" aria-label="Turneringspåmelding"></label>
         </div>
-        <p class="push-note">Du velger selv hva du vil motta, og kan endre valgene når som helst.</p>
+        <p class="push-note">Du velger selv hva du vil motta, og kan endre valgene når som helst.</p><p class="push-note">TEST: Bare testvarsler sendes foreløpig.</p>
         <div class="push-device"><p id="pushDeviceStatus" class="muted"></p><button type="button" id="pushToggle">Aktiver varsler</button><button type="button" class="ghost" id="pushSave">Lagre varselvalg</button><button type="button" class="ghost" id="pushLater">Ikke nå</button></div>
         <details class="push-test-tools"><summary>Testverktøy (kun TEST)</summary><p class="push-note">Ingen ekte betalings- eller turneringsvarsler sendes. Velg en enhet på din egen konto.</p><label class="profile-v2-field"><span>Motta testvarsel på</span><select id="pushTarget"></select></label><p id="pushTargetHint" class="muted"></p><button type="button" class="ghost" id="pushTestDues">Test kontingentvarsel</button><button type="button" class="ghost" id="pushTestRegistration">Test påmeldingsvarsel</button></details>
         <p id="pushMessage" role="status" class="muted"></p>
@@ -104,7 +105,7 @@ export function mountPushSettings(panel, accountKey=""){
       for(const [id,type] of [["pushTestDues","dues"],["pushTestRegistration","registration"]]){
         el(id).onclick=()=>run(async()=>{const target=el("pushTarget").value;if(!target)throw new Error("Velg en registrert enhet.");await save();try{await api({action:"send_test_registered",type,device_id:target});}catch(e){await refreshTargets().catch(()=>{});throw e;}return "Testvarsel akseptert av push-leverandøren for valgt enhet. Sjekk varslingssenteret.";});
       }
-    }catch(e){root.textContent=e.message||"Kunne ikke laste varsler.";}
+    }catch(e){root.textContent=e.message||"Kunne ikke laste varsler.";}finally{loading=false;}
   }
   panel.addEventListener("toggle",()=>{if(panel.open)render();});
   // A visible invitation, never an automatic system permission prompt.
