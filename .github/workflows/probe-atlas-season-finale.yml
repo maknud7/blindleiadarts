@@ -1,0 +1,49 @@
+name: Probe Atlas Season Finale Source
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/probe-atlas-season-finale.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atlas-season-finale-source
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Fetch source through established Atlas proxy
+        run: |
+          set -Eeuo pipefail
+          base=https://test.blindleiadarts.ingenting.org/api
+          curl -fsS --connect-timeout 10 --max-time 120 "$base/atlas-tournament-probe.php?tournament=EbSPXUvABewV" -o /tmp/finale.json
+          python3 - <<'PY'
+          import json
+          d=json.load(open('/tmp/finale.json'))
+          assert d['tournament_external_id']=='EbSPXUvABewV'
+          for name,p in d['pages'].items():
+              print('PAGE',name,p['status'])
+              if name in ('root','groups','results'):
+                  print('VISIBLE',p['visible_text'])
+              if p['matches'] or p['players']:
+                  print('PLAYERS',json.dumps(p['players'],ensure_ascii=False))
+                  for mid,label in p['matches'].items():
+                      print('MATCH',mid,label)
+          PY
+          sleep 12
+          curl -fsS --connect-timeout 10 --max-time 120 "$base/atlas-season-probe.php?season=rFByCgOqI1rq" -o /tmp/season.json
+          python3 - <<'PY'
+          import json
+          d=json.load(open('/tmp/season.json'))
+          assert d['season_external_id']=='rFByCgOqI1rq'
+          for name in ('results','root'):
+              p=d['pages'][name]
+              print('SEASON_PAGE',name,p['source_status'],p['visible_text'])
+          PY
