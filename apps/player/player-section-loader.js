@@ -1,4 +1,4 @@
-const VERSION = "20261214-geofence-test-01";
+const VERSION = "20261214-venue-home-01";
 const loaded = new Map();
 const deferredLoaded = new Set();
 

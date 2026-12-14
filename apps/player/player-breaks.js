@@ -4,6 +4,9 @@ const card = document.getElementById("playerBreakCard");
 const section = document.getElementById("playerBreakSection");
 
 let context = null;
+let contextResolved = false;
+let contextToken = "";
+let contextRequest = null;
 let fetchedAt = 0;
 let refreshBusy = false;
 let ticker = null;
@@ -61,7 +64,8 @@ function ensureStyles() {
   const style = document.createElement("style");
   style.id = "playerBreakStyles";
   style.textContent = `
-    #playerBreakSection.player-break-available{display:block!important}
+    #playerBreakSection[hidden]{display:none!important}
+    #playerBreakSection.player-break-available:not([hidden]){display:block!important}
     .break-countdown{font-size:clamp(2.7rem,12vw,5rem);line-height:1;font-weight:900;letter-spacing:-.05em;margin:.25rem 0}
     .break-state{display:grid;gap:.65rem}
     .break-state button{width:100%}
@@ -174,6 +178,7 @@ function patchActiveTournamentRendering() {
 function render() {
   ensureStyles();
   section?.classList.toggle("player-break-available", Boolean(token() && context));
+  if(section) section.hidden = !token() || !contextResolved || !context;
   if (!card) {
     patchActiveTournamentRendering();
     return;
@@ -184,7 +189,7 @@ function render() {
     return;
   }
   if (!context) {
-    card.innerHTML = `<p class="muted">Ingen aktiv turnering der du er checket inn akkurat nå.</p>`;
+    card.innerHTML = contextResolved ? "" : `<p class="muted" role="status">Henter pausestatus …</p>`;
     patchActiveTournamentRendering();
     return;
   }
@@ -247,27 +252,23 @@ function breakViewActive() {
 }
 
 async function refresh() {
-  if (refreshBusy && !context) return;
   if (!breakViewActive()) return;
-  if (!token()) {
-    context = null;
-    lastError = "";
-    render();
-    return;
-  }
-  try {
-    const data = await api("/me/break-context");
-    context = data.context || null;
-    fetchedAt = Date.now();
-    render();
-  } catch (error) {
-    if (Number(error.status) === 401) {
-      context = null;
-      lastError = "";
-      render();
-      return;
+  const auth=token();
+  if(contextToken!==auth){context=null;contextResolved=false;contextToken=auth;lastError="";render();}
+  if(!auth){context=null;contextResolved=true;render();return;}
+  if(contextRequest)return contextRequest;
+  const request=(async()=>{
+    try{
+      const data=await api("/me/break-context");
+      if(token()!==auth)return;
+      context=data.context||null;contextResolved=true;fetchedAt=Date.now();render();
+    }catch(error){
+      if(token()!==auth)return;
+      if(Number(error.status)===401){context=null;contextResolved=true;lastError="";render();}
     }
-  }
+  })();
+  contextRequest=request;
+  try{await request;}finally{if(contextRequest===request)contextRequest=null;}
 }
 
 function startTicker() {
@@ -299,6 +300,9 @@ function observeBreakTargets() {
 }
 observeBreakTargets();
 
+window.addEventListener("bd:player-data", () => {
+  if(contextToken!==token())refresh().catch(()=>undefined);
+});
 window.addEventListener("storage", (event) => {
   if (event.key === TOKEN_KEY && breakViewActive()) refresh().catch(() => undefined);
 });
