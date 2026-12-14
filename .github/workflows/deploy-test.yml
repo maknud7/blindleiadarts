@@ -97,6 +97,7 @@ jobs:
           REALTIME_PUBLISH_URL: ${{ vars.TEST_REALTIME_PUBLISH_URL || 'https://blindleia-realtime-test.onrender.com/publish' }}
           REALTIME_PUBLISH_SECRET: ${{ secrets.REALTIME_PUBLISH_SECRET }}
           SCOLIA_BRIDGE_SECRET: ${{ secrets.SCOLIA_BRIDGE_SECRET }}
+          BACKEND_V2_INTERNAL_TOKEN: ${{ secrets.SCOLIA_BRIDGE_SECRET }}
           BACKEND_V2_EQUIPMENT_ROUTING_MODE: node
           BACKEND_V2_BASE_URL: ${{ vars.TEST_BACKEND_V2_BASE_URL || 'https://blindleia-backend-v2-test.onrender.com' }}
           DB_HOST: ${{ secrets.DB_HOST }}
@@ -126,6 +127,7 @@ jobs:
 
       - name: Package sanity check
         env:
+          EXPECTED_INTERNAL_TOKEN: ${{ secrets.SCOLIA_BRIDGE_SECRET }}
           TEST_BACKEND_V2_BASE_URL: ${{ vars.TEST_BACKEND_V2_BASE_URL || 'https://blindleia-backend-v2-test.onrender.com' }}
         run: |
           set -Eeuo pipefail
@@ -214,6 +216,7 @@ jobs:
           grep -Fq "'identity_table_prefix' => 'bd_prod_'" dist/test/api/config.php
           grep -Fq "'hardware_table_prefix' => 'bd_prod_'" dist/test/api/config.php
           grep -Fq "'equipment_routing_mode' => 'node'" dist/test/api/config.php
+          php -r '$c=require "dist/test/api/config.php"; $actual=trim((string)($c["backend_v2"]["internal_token"]??"")); $expected=trim((string)getenv("EXPECTED_INTERNAL_TOKEN")); if ($expected==="" || !hash_equals($expected,$actual)) {fwrite(STDERR,"Missing or mismatched TEST internal authentication configuration.\n"); exit(1);}'
           php -r '$c=require "dist/test/api/config.php"; $b=$c["backend_v2"]??[]; if (($b["base_url"]??null)!==getenv("TEST_BACKEND_V2_BASE_URL")) exit(1); if (($b["scoring_routing_mode"]??null)!=="php") exit(1);'
           grep -Fq "'test_player' ELSE 'prod_identity'" dist/test/api/test-player-candidates.php
           grep -Fq 'alle aktive spillere i TEST' dist/test/admin/test-tournament-tools.js
@@ -346,4 +349,16 @@ jobs:
             echo "Verification failed: activity endpoint did not accept a test event." >&2
             exit 1
           fi
+          echo "VERIFY: TEST push internal authentication and account authorization"
+          push_response="$(mktemp)"
+          # A random invalid account token must reach the account authorization
+          # gate (403), never pass it or fail the internal service authentication.
+          push_status="$(curl -sS --max-time 20 -o "$push_response" -w '%{http_code}' -H "Authorization: Bearer $(openssl rand -hex 32)" "$base/api/push-preferences.php")"
+          if [[ "$push_status" != "403" ]] || ! jq -e '.ok == false and .error.code == "test_push_admin_only"' "$push_response" >/dev/null; then
+            echo "TEST push service authentication/authorization check failed (HTTP $push_status)."
+            rm -f "$push_response"
+            exit 1
+          fi
+          rm -f "$push_response"
+          echo "TEST_PUSH_INTERNAL_AUTH_OK=yes"
           echo "VERIFY: all deployed test checks passed"
