@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { getGeofence, saveGeofence, geofenceSummary } from "./mysql/test-geofence.js";
 import { handleTestPush } from "./runtime/test-push.js";
 
 import type { ScoringSource } from "./contracts/canonical-scoring.js";
@@ -235,6 +236,43 @@ async function dispatch(request: IncomingMessage, response: ServerResponse): Pro
   const method = request.method ?? "GET";
   const url = new URL(request.url ?? "/", "http://backend-v2.internal");
   const publicPath = normalizePublicPath(url.pathname);
+  const geoMatch=/^\/v1\/tournaments\/([1-9][0-9]*)\/geofence(?:\/(settings|check-in))?$/.exec(publicPath);
+  if(geoMatch){
+    if(config.environment!=="test"||config.prefixes.runtime!=="bd_test_"||!mutationsAllowed(config))throw new RuntimeAccessError(404,"not_found","GPS-innsjekk er kun tilgjengelig i TEST.");
+    assertInternalToken(config,header(request,"x-bd-backend-v2-token"));
+    const tournamentId=geoMatch[1]!;
+    const action=geoMatch[2]||"status";
+    const user=await requireIdentityUser(request,false);
+    if(action==="settings"){
+      const tournament=await tournamentAttendance.findTournament(tournamentId);
+      if(!tournament)throw new RuntimeAccessError(404,"tournament_not_found","Turneringen ble ikke funnet.");
+      await requireClubAdmin(request,String(tournament.club_id));
+      if(method==="GET"){
+        const settings=await sessions.withConnection(db=>getGeofence(db,tournamentId));
+        sendJson(response,200,{ok:true,settings:geofenceSummary(settings)});return;
+      }
+      if(method==="PUT"){
+        const body=await readJsonObject(request);
+        const settings=await sessions.withTransaction(db=>saveGeofence(db,tournamentId,String(tournament.club_id),body));
+        sendJson(response,200,{ok:true,settings:geofenceSummary(settings)});return;
+      }
+    }else{
+      const playerId=safeIdString(user.player_id);
+      if(!playerId)throw new RuntimeAccessError(422,"player_profile_missing","Kontoen er ikke koblet til en spillerprofil.");
+      if(action==="status"&&method==="GET"){
+        const status=await tournamentAttendance.statusForPlayer(tournamentId,playerId);
+        const settings=await sessions.withConnection(db=>getGeofence(db,tournamentId));
+        sendJson(response,200,{ok:true,enabled:settings?.enabled===1&&settings.configured&&status.method!=="admin_only"&&status.registration_status==="registered"&&status.window_state==="open",address:settings?.address??null});return;
+      }
+      if(action==="check-in"&&method==="POST"){
+        const body=await readJsonObject(request);
+        if(!body.location||typeof body.location!=="object")throw new RuntimeAccessError(422,"location_required","Posisjon mangler.");
+        const registration=await tournamentAttendance.checkInPlayer(tournamentId,playerId,null,body.location);
+        sendJson(response,200,{ok:true,registration});return;
+      }
+    }
+    throw new RuntimeAccessError(405,"method_not_allowed","Metoden støttes ikke.");
+  }
 
   if (publicPath === "/v1/me/test-push") {
     if (config.environment !== "test" || config.prefixes.runtime !== "bd_test_" || !mutationsAllowed(config)) {
