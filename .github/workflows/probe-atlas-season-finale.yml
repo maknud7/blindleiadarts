@@ -34,7 +34,7 @@ jobs:
                   print('VISIBLE',p['visible_text'])
               if p['matches'] or p['players']:
                   print('PLAYERS',json.dumps(p['players'],ensure_ascii=False))
-                  for mid,label in p['matches'].items():
+                  for mid,label in (p['matches'] or {}).items():
                       print('MATCH',mid,label)
           PY
           sleep 12
