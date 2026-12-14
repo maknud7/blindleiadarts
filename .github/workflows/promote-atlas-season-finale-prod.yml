@@ -1,0 +1,221 @@
+name: Promote Verified Atlas Season Finale To PROD
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/promote-atlas-season-finale-prod.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: import-atlas-season-finale-production
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      TEST_BASE_URL: https://test.blindleiadarts.ingenting.org
+      PROD_BASE_URL: https://blindleiadarts.ingenting.org
+      MANIFEST: infra/atlas/manifests/mandagsserien-2026-finale.json
+      EXTERNAL_ID: EbSPXUvABewV
+      DB_HOST: ${{ secrets.DB_HOST }}
+      DB_PORT: ${{ secrets.DB_PORT }}
+      DB_NAME: ${{ secrets.DB_NAME }}
+      DB_USERNAME: ${{ secrets.DB_USERNAME }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+    steps:
+      - name: Checkout exact import commit
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mysqli, mbstring
+          coverage: none
+
+      - name: Verify frozen TEST migration and final counts
+        env:
+          DB_TABLE_PREFIX: bd_test_
+        run: |
+          set -Eeuo pipefail
+          php infra/sql/atlas_history_verify.php --external="$EXTERNAL_ID" --expected-matches=48 --expected-players=10 --phase=final --require-visits=1 --require-playoff=1
+          php infra/sql/atlas_history_lifecycle_verify.php --external="$EXTERNAL_ID"
+          php infra/sql/atlas_format_metadata_verify.php --external="$EXTERNAL_ID"
+      - name: Editorial evidence from all nineteen verified historical TEST tournaments
+        env:
+          DB_TABLE_PREFIX: bd_test_
+        run: |
+          php <<'PHP'
+          <?php
+          mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+          $db=new mysqli(getenv('DB_HOST'),getenv('DB_USERNAME'),getenv('DB_PASSWORD'),getenv('DB_NAME'),(int)getenv('DB_PORT'));$db->set_charset('utf8mb4');$p='bd_test_';
+          $ids=['fpC4m4hIZdjZ','FHHAnnuO8txa','PvGa73emrY6e','jort2WSBWFwN','xPoP3xqp9n73','JaqLpRQCCeLi','wigXPiwRIME4','X52gn3ioRLKD','CR1whrYUxIxa','6ZCTzHFc6rpe','UXrldvixowK6','4tYQmbBuqaUI','sh8pT3wP9xtJ','QQX4SvRoRraC','0fmSE0TTFOX4','q1tqlAbpuSwG','3FPcyJaGb71k','ELUhqw9GhBJB','EbSPXUvABewV'];
+          $tids=[];$sid=null;$finale=0;
+          $s=$db->prepare("SELECT t.id,t.season_id,t.status,t.end_at FROM {$p}external_references e JOIN {$p}tournaments t ON t.id=e.internal_id WHERE e.external_system='dartsatlas' AND e.external_entity_type='tournament' AND e.external_id=?");
+          foreach($ids as $id){$s->bind_param('s',$id);$s->execute();$rows=$s->get_result()->fetch_all(MYSQLI_ASSOC);if(count($rows)!==1||$rows[0]['status']!=='completed'||!$rows[0]['end_at'])throw new RuntimeException("Missing verified historical tournament $id");$t=$rows[0];$sid??=(int)$t['season_id'];if($sid!==(int)$t['season_id'])throw new RuntimeException('Season mismatch');$tids[]=(int)$t['id'];if($id===getenv('EXTERNAL_ID'))$finale=(int)$t['id'];}
+          $in=implode(',',$tids);
+          $q="SELECT p.display_name,COALESCE(p.nickname,'') nickname,COUNT(DISTINCT m.tournament_id) tournaments,COUNT(DISTINCT m.id) matches,SUM(m.winner_player_id=p.id) wins,ROUND(SUM(ms.average*ms.darts_thrown)/NULLIF(SUM(ms.darts_thrown),0),2) average,SUM(ms.darts_thrown) darts,MAX(ms.average) best_match,MAX(ms.highest_checkout) checkout,COALESCE(SUM(ms.score_180),0) n180 FROM {$p}matches m JOIN {$p}players p ON p.id IN (m.player_a_id,m.player_b_id) LEFT JOIN {$p}match_statistics ms ON ms.match_id=m.id AND ms.player_id=p.id WHERE m.tournament_id IN ($in) AND m.status='completed' GROUP BY p.id,p.display_name,p.nickname ORDER BY matches DESC,p.display_name";
+          foreach($db->query($q) as $row)echo 'SEASON_STATS='.json_encode($row,JSON_UNESCAPED_UNICODE)."\n";
+          $q="SELECT p.display_name,ROUND(SUM(e.points),0) points FROM {$p}season_ranking_events e JOIN {$p}players p ON p.id=e.player_id WHERE e.tournament_id IN ($in) AND e.status='applied' GROUP BY p.id,p.display_name ORDER BY points DESC,p.display_name";foreach($db->query($q) as $row)echo 'TEST_SEASON_POINTS='.json_encode($row,JSON_UNESCAPED_UNICODE)."\n";
+          $q="SELECT COUNT(*) matches,(SELECT COUNT(*) FROM {$p}legs l JOIN {$p}matches m ON m.id=l.match_id WHERE m.tournament_id IN ($in)) legs,(SELECT COUNT(*) FROM {$p}visits v JOIN {$p}matches m ON m.id=v.match_id WHERE m.tournament_id IN ($in)) visits,(SELECT SUM(v.darts_used) FROM {$p}visits v JOIN {$p}matches m ON m.id=v.match_id WHERE m.tournament_id IN ($in)) darts FROM {$p}matches WHERE tournament_id IN ($in)";
+          echo 'SEASON_TOTALS='.json_encode($db->query($q)->fetch_assoc())."\n";
+          $q="SELECT p.display_name,ROUND(SUM(ms.average*ms.darts_thrown)/NULLIF(SUM(ms.darts_thrown),0),2) average,MAX(ms.average) best_match,MAX(ms.highest_checkout) checkout,COALESCE(SUM(ms.score_180),0) n180 FROM {$p}match_statistics ms JOIN {$p}matches m ON m.id=ms.match_id JOIN {$p}players p ON p.id=ms.player_id WHERE m.tournament_id=$finale GROUP BY p.id,p.display_name ORDER BY average DESC";foreach($db->query($q) as $row)echo 'FINALE_STATS='.json_encode($row,JSON_UNESCAPED_UNICODE)."\n";
+          file_put_contents(getenv('GITHUB_ENV'),"TEST_TID=$finale\nTEST_SID=$sid\n",FILE_APPEND);
+          PHP
+      - name: Verify TEST public tournament, results, table, match detail and standings
+        run: |
+          set -Eeuo pipefail
+          python3 - <<'PY'
+          import json,urllib.request,os
+          base=os.environ['TEST_BASE_URL']+'/api/v1'
+          def get(path):
+              with urllib.request.urlopen(base+path,timeout=60) as r: d=json.load(r)
+              assert d.get('ok') is not False, path
+              return d.get('data',d)
+          tid=os.environ['TEST_TID'];sid=os.environ['TEST_SID']
+          t=get('/tournaments/'+tid)['tournament']
+          assert t['status']=='completed' and t['end_at'], t
+          for key,expected in [('planned_group_count',1),('planned_group_best_of_legs',1),('planned_qualifiers_per_group',4),('planned_playoff_best_of_legs',3)]:
+              assert int(t[key])==expected,(key,t)
+          g=get('/tournaments/'+tid+'/tables')['groups']
+          assert len(g)==1 and len(g[0]['rows'])==10 and all(int(x['played'])==9 for x in g[0]['rows']),g
+          m=get('/tournaments/'+tid+'/results')['items']
+          assert len(m)==48 and all(x['status']=='completed' for x in m)
+          f=[x for x in m if x.get('round_label')=='Final' or x.get('bracket_label')=='Final'];assert len(f)==1,f
+          assert f[0]['player_a_name']=='Thomas Kildal' and int(f[0]['player_a_legs'])==2 and int(f[0]['player_b_legs'])==1,f
+          for x in (m[0],f[0]):
+              d=get('/matches/'+str(x['id'])+'/detail')
+              assert d['legs'] and d['visits'] and d['player_a_stats'] and d['player_b_stats']
+          history=get('/players/'+str(f[0]['player_a_id'])+'/matches')['items']
+          assert any(str(x.get('id',x.get('match_id')))==str(f[0]['id']) for x in history)
+          s=get('/seasons/'+sid+'/standings')['items']
+          assert s and any(float(x.get('three_dart_average',0))>0 for x in s)
+          print('FINALE_TEST_PUBLIC_OK=yes')
+          PY
+      - name: Freeze verified TEST totals
+        env:
+          DB_TABLE_PREFIX: bd_test_
+        run: |
+          php <<'PHP'
+          <?php
+          mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+          $db=new mysqli(getenv('DB_HOST'),getenv('DB_USERNAME'),getenv('DB_PASSWORD'),getenv('DB_NAME'),(int)getenv('DB_PORT'));$p='bd_test_';$x=getenv('EXTERNAL_ID');
+          $s=$db->prepare("SELECT internal_id FROM `{$p}external_references` WHERE external_system='dartsatlas' AND external_entity_type='tournament' AND external_id=? LIMIT 1");$s->bind_param('s',$x);$s->execute();$tid=(int)($s->get_result()->fetch_assoc()['internal_id']??0);if($tid<1)throw new RuntimeException('Season finale TEST ref missing');
+          $players=(int)$db->query("SELECT COUNT(*) c FROM `{$p}tournament_players` WHERE tournament_id={$tid}")->fetch_assoc()['c'];$matches=(int)$db->query("SELECT COUNT(*) c FROM `{$p}matches` WHERE tournament_id={$tid}")->fetch_assoc()['c'];$legs=(int)$db->query("SELECT COUNT(*) c FROM `{$p}legs` l JOIN `{$p}matches` m ON m.id=l.match_id WHERE m.tournament_id={$tid}")->fetch_assoc()['c'];$visits=(int)$db->query("SELECT COUNT(*) c FROM `{$p}visits` v JOIN `{$p}matches` m ON m.id=v.match_id WHERE m.tournament_id={$tid}")->fetch_assoc()['c'];
+          if($players!==10||$matches!==48||$legs!==54||$visits!==1220)throw new RuntimeException('Final TEST count drift');
+          $promotion=['mode'=>'incremental_existing_season','source_prefix'=>'bd_test_','target_prefix'=>'bd_prod_','club_slug'=>'blindleia-dartklubb','season_external_id'=>'rFByCgOqI1rq','tournaments'=>[['external_id'=>$x,'name'=>'Mandagsserien - Sesongfinale','expected_players'=>$players,'expected_matches'=>$matches,'expected_legs'=>$legs,'expected_visits'=>$visits]],'expected_totals'=>['tournaments'=>1,'matches'=>$matches,'legs'=>$legs,'visits'=>$visits,'atlas_player_references'=>10]];
+          file_put_contents('/tmp/season-finale-promotion.json',json_encode($promotion,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));echo "FINALE_TEST_FROZEN=yes tournament_id={$tid} players={$players} matches={$matches} legs={$legs} visits={$visits}\n";
+          PHP
+
+      - name: Guard canonical PROD before promotion
+        env:
+          DB_TABLE_PREFIX: bd_prod_
+        run: |
+          php <<'PHP'
+          <?php
+          mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+          $db=new mysqli(getenv('DB_HOST'),getenv('DB_USERNAME'),getenv('DB_PASSWORD'),getenv('DB_NAME'),(int)getenv('DB_PORT'));$p='bd_prod_';
+          $activeT=(int)$db->query("SELECT COUNT(*) c FROM `{$p}tournaments` WHERE status IN ('ready','in_progress')")->fetch_assoc()['c'];$activeM=(int)$db->query("SELECT COUNT(*) c FROM `{$p}matches` WHERE status IN ('pending','assigned','in_progress')")->fetch_assoc()['c'];if($activeT!==0||$activeM!==0)throw new RuntimeException('Active PROD runtime exists');
+          $present=['fpC4m4hIZdjZ','FHHAnnuO8txa','PvGa73emrY6e','jort2WSBWFwN','xPoP3xqp9n73','JaqLpRQCCeLi','wigXPiwRIME4','X52gn3ioRLKD','CR1whrYUxIxa','6ZCTzHFc6rpe','UXrldvixowK6','4tYQmbBuqaUI','sh8pT3wP9xtJ','QQX4SvRoRraC','0fmSE0TTFOX4','q1tqlAbpuSwG','3FPcyJaGb71k','ELUhqw9GhBJB'];$absent=getenv('EXTERNAL_ID');$s=$db->prepare("SELECT COUNT(*) c FROM `{$p}external_references` WHERE external_system='dartsatlas' AND external_entity_type='tournament' AND external_id=?");foreach($present as $x){$s->bind_param('s',$x);$s->execute();if((int)$s->get_result()->fetch_assoc()['c']!==1)throw new RuntimeException("Missing canonical PROD tournament {$x}");}$s->bind_param('s',$absent);$s->execute();if((int)$s->get_result()->fetch_assoc()['c']!==0)throw new RuntimeException('Season finale is already present in PROD');
+          $matches=(int)$db->query("SELECT COUNT(*) c FROM `{$p}matches`")->fetch_assoc()['c'];if($matches<793)throw new RuntimeException("Existing PROD match total unexpectedly low: {$matches}");file_put_contents(getenv('GITHUB_ENV'),"BASE_PROD_MATCHES={$matches}\n",FILE_APPEND);
+          $dups=(int)$db->query("SELECT COUNT(*) c FROM (SELECT club_id,LOWER(TRIM(display_name)) n FROM `{$p}players` WHERE is_active=1 AND merged_into_player_id IS NULL GROUP BY club_id,n HAVING COUNT(*)>1)x")->fetch_assoc()['c'];if($dups!==0)throw new RuntimeException("PROD active player duplicates remain: {$dups}");
+          $sourcePoints=['Arild Eidesund'=>67,'Thomas Kildal'=>53,'Jon-Henning Næss'=>35,'Andre Kendrick'=>33,'Vetle Ribe Davidsen'=>33,'Magnus Knudsen'=>32,'Tormod Haga'=>30,'Andreas Tingstveit Hansen'=>28];
+          $s=$db->prepare("SELECT internal_id FROM {$p}external_references WHERE external_system='dartsatlas' AND external_entity_type='season' AND external_id='rFByCgOqI1rq'");$s->execute();$sid=(int)($s->get_result()->fetch_assoc()['internal_id']??0);if($sid<1)throw new RuntimeException('PROD season missing');
+          $points=[];foreach($db->query("SELECT p.display_name,SUM(e.points) points FROM {$p}season_ranking_events e JOIN {$p}players p ON p.id=e.player_id WHERE e.season_id=$sid AND e.status='applied' GROUP BY p.id,p.display_name") as $r)$points[$r['display_name']]=(int)$r['points'];
+          $m=json_decode(file_get_contents(getenv('MANIFEST')),true,512,JSON_THROW_ON_ERROR);foreach($m['ranking_points'] as $id=>$n){$name=$m['players'][$id];$points[$name]=($points[$name]??0)+$n;}
+          echo 'PREDICTED_PROD_POINTS='.json_encode($points,JSON_UNESCAPED_UNICODE)."\n";
+          foreach($sourcePoints as $name=>$expected)if(($points[$name]??null)!==$expected)throw new RuntimeException("Season points differ for $name: ".($points[$name]??'missing')." vs $expected; stop before PROD");
+          echo "FINALE_PROD_PREFLIGHT_OK=yes history_matches={$matches}\n";
+          PHP
+
+      - name: Snapshot existing PROD tables
+        env:
+          DB_TABLE_PREFIX: bd_prod_
+          ALLOW_PROD_SNAPSHOT_BACKUP: yes
+        run: |
+          set -Eeuo pipefail
+          backup_prefix="bd_backup_$(date -u +%Y%m%d_%H%M%S)_"
+          BACKUP_TABLE_PREFIX="$backup_prefix" php infra/sql/prod_snapshot_backup.php | tee /tmp/prod-snapshot.txt
+          grep -Fq 'PROD_SNAPSHOT_BACKUP_OK=yes' /tmp/prod-snapshot.txt
+          echo "PROD_BACKUP_PREFIX=$backup_prefix" >> "$GITHUB_ENV"
+
+      - name: Promote exact verified TEST season finale
+        env:
+          DB_TABLE_PREFIX: bd_prod_
+          ALLOW_PROD_ATLAS_PROMOTION: yes
+        run: |
+          php infra/sql/atlas_promote_test_history_to_prod.php /tmp/season-finale-promotion.json | tee /tmp/season-finale-prod-promotion.txt
+          grep -Fq 'ATLAS_PROD_PROMOTION_STAGED=yes' /tmp/season-finale-prod-promotion.txt
+
+      - name: Verify finalize and rebuild canonical PROD
+        env:
+          DB_TABLE_PREFIX: bd_prod_
+          ALLOW_PROD_ATLAS_FINALIZE: yes
+        run: |
+          set -Eeuo pipefail
+          php infra/sql/atlas_history_verify.php --external="$EXTERNAL_ID" --expected-matches=48 --expected-players=10 --phase=data --require-visits=1 --require-playoff=1
+          php infra/sql/atlas_history_finalize.php --external="$EXTERNAL_ID"
+          php infra/sql/run_php_migration.php infra/sql/migrations/0053_rebuild_elo_in_logical_match_order.php bd_prod_
+          php infra/sql/run_php_migration.php infra/sql/migrations/0074_add_tournament_elo_snapshots.php bd_prod_
+          php infra/sql/elo_ledger_doctor.php
+          php infra/sql/atlas_history_verify.php --external="$EXTERNAL_ID" --expected-matches=48 --expected-players=10 --phase=final --require-visits=1 --require-playoff=1
+          php infra/sql/atlas_history_lifecycle_verify.php --external="$EXTERNAL_ID"
+          php infra/sql/atlas_format_metadata_verify.php --external="$EXTERNAL_ID"
+          php <<'PHP'
+          <?php
+          mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+          $db=new mysqli(getenv('DB_HOST'),getenv('DB_USERNAME'),getenv('DB_PASSWORD'),getenv('DB_NAME'),(int)getenv('DB_PORT'));$p='bd_prod_';$x=getenv('EXTERNAL_ID');
+          $s=$db->prepare("SELECT internal_id FROM `{$p}external_references` WHERE external_system='dartsatlas' AND external_entity_type='tournament' AND external_id=? LIMIT 1");$s->bind_param('s',$x);$s->execute();$tid=(int)($s->get_result()->fetch_assoc()['internal_id']??0);if($tid<1)throw new RuntimeException('Season finale PROD ref missing');
+          $matches=(int)$db->query("SELECT COUNT(*) c FROM `{$p}matches`")->fetch_assoc()['c'];$roundMatches=(int)$db->query("SELECT COUNT(*) c FROM `{$p}matches` WHERE tournament_id={$tid}")->fetch_assoc()['c'];$legs=(int)$db->query("SELECT COUNT(*) c FROM `{$p}legs` l JOIN `{$p}matches` m ON m.id=l.match_id WHERE m.tournament_id={$tid}")->fetch_assoc()['c'];$elo=(int)$db->query("SELECT COUNT(*) c FROM `{$p}elo_match_events` e JOIN `{$p}matches` m ON m.id=e.match_id WHERE m.tournament_id={$tid}")->fetch_assoc()['c'];$snapshots=(int)$db->query("SELECT COUNT(*) c FROM `{$p}tournament_elo_snapshots` WHERE tournament_id={$tid}")->fetch_assoc()['c'];$dups=(int)$db->query("SELECT COUNT(*) c FROM (SELECT club_id,LOWER(TRIM(display_name)) n FROM `{$p}players` WHERE is_active=1 AND merged_into_player_id IS NULL GROUP BY club_id,n HAVING COUNT(*)>1)x")->fetch_assoc()['c'];
+          $v=(int)$db->query("SELECT COUNT(*) c FROM {$p}visits v JOIN {$p}matches m ON m.id=v.match_id WHERE m.tournament_id={$tid}")->fetch_assoc()['c'];if($v!==1220)throw new RuntimeException('PROD visit count mismatch');
+          $expectedTotal=(int)getenv('BASE_PROD_MATCHES')+48;if($matches!==$expectedTotal||$roundMatches!==48||$legs!==54||$elo!==48||$snapshots!==10||$dups!==0)throw new RuntimeException('Final PROD integrity failed: '.json_encode(compact('matches','expectedTotal','roundMatches','legs','elo','snapshots','dups')));
+          echo "FINALE_PROD_FINAL_OK=yes tournament_id={$tid} matches={$roundMatches} legs={$legs} elo_events={$elo} elo_snapshots={$snapshots} backup=".getenv('PROD_BACKUP_PREFIX')."\n";
+          PHP
+
+      - name: Canonical PROD editorial report
+        env:
+          DB_TABLE_PREFIX: bd_prod_
+        run: |
+          php <<'PHP'
+          <?php
+          mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+          $db=new mysqli(getenv('DB_HOST'),getenv('DB_USERNAME'),getenv('DB_PASSWORD'),getenv('DB_NAME'),(int)getenv('DB_PORT'));$p='bd_prod_';$ext=getenv('EXTERNAL_ID');
+          $s=$db->prepare("SELECT internal_id FROM {$p}external_references WHERE external_system='dartsatlas' AND external_entity_type='tournament' AND external_id=? LIMIT 1");$s->bind_param('s',$ext);$s->execute();$tid=(int)($s->get_result()->fetch_assoc()['internal_id']??0);if($tid<1)throw new RuntimeException('Season finale missing');
+          $t=$db->query("SELECT id,season_id,name,status,start_at,end_at FROM {$p}tournaments WHERE id={$tid}")->fetch_assoc();$sid=(int)$t['season_id'];echo 'FINALE_PROD='.json_encode($t,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)."\n";
+          $q="SELECT COUNT(*) matches,(SELECT COUNT(*) FROM {$p}legs l JOIN {$p}matches x ON x.id=l.match_id WHERE x.tournament_id={$tid}) legs,(SELECT COUNT(*) FROM {$p}visits v JOIN {$p}matches x ON x.id=v.match_id WHERE x.tournament_id={$tid}) visits,(SELECT COALESCE(SUM(v.darts_used),0) FROM {$p}visits v JOIN {$p}matches x ON x.id=v.match_id WHERE x.tournament_id={$tid}) darts FROM {$p}matches WHERE tournament_id={$tid}";echo 'COUNTS='.json_encode($db->query($q)->fetch_assoc(),JSON_UNESCAPED_UNICODE)."\n";
+          echo "GROUP_TABLE_BEGIN\n";$q="SELECT p.display_name,COALESCE(p.nickname,''),COUNT(*) played,SUM(m.winner_player_id=p.id) wins,SUM(m.winner_player_id<>p.id) losses,ROUND(SUM(ms.average*ms.darts_thrown)/NULLIF(SUM(ms.darts_thrown),0),2) average FROM {$p}tournament_players tp JOIN {$p}players p ON p.id=tp.player_id JOIN {$p}matches m ON m.tournament_id=tp.tournament_id AND m.tournament_group_id IS NOT NULL AND (m.player_a_id=p.id OR m.player_b_id=p.id) LEFT JOIN {$p}match_statistics ms ON ms.match_id=m.id AND ms.player_id=p.id WHERE tp.tournament_id={$tid} GROUP BY p.id,p.display_name,p.nickname ORDER BY wins DESC,average DESC,p.display_name";foreach($db->query($q) as $r)echo implode('|',$r)."\n";echo "GROUP_TABLE_END\n";
+          echo "PLAYOFFS_BEGIN\n";$q="SELECT COALESCE(m.bracket_label,m.round_label) stage,pa.display_name player_a,pb.display_name player_b,SUM(l.winner_player_id=m.player_a_id) score_a,SUM(l.winner_player_id=m.player_b_id) score_b,pw.display_name winner FROM {$p}matches m JOIN {$p}players pa ON pa.id=m.player_a_id JOIN {$p}players pb ON pb.id=m.player_b_id JOIN {$p}players pw ON pw.id=m.winner_player_id LEFT JOIN {$p}legs l ON l.match_id=m.id WHERE m.tournament_id={$tid} AND m.tournament_group_id IS NULL GROUP BY m.id,m.bracket_label,m.round_label,pa.display_name,pb.display_name,pw.display_name ORDER BY COALESCE(m.finished_at,m.starts_at,m.created_at),m.id";foreach($db->query($q) as $r)echo implode('|',$r)."\n";echo "PLAYOFFS_END\n";
+          echo "PLAYER_STATS_BEGIN\n";$q="SELECT p.display_name,COALESCE(p.nickname,''),ROUND(SUM(ms.average*ms.darts_thrown)/NULLIF(SUM(ms.darts_thrown),0),2) round_average,MAX(ms.average) best_match_average,MAX(ms.first_nine_average) best_first_nine,MAX(ms.highest_checkout) highest_checkout,SUM(ms.score_180) score_180 FROM {$p}match_statistics ms JOIN {$p}matches m ON m.id=ms.match_id JOIN {$p}players p ON p.id=ms.player_id WHERE m.tournament_id={$tid} GROUP BY p.id,p.display_name,p.nickname ORDER BY round_average DESC,p.display_name";foreach($db->query($q) as $r)echo implode('|',array_map(fn($v)=>$v===null?'':$v,$r))."\n";echo "PLAYER_STATS_END\n";
+          echo "CHECKOUTS_BEGIN\n";$q="SELECT p.display_name,v.score,CASE WHEN m.player_a_id=p.id THEN pb.display_name ELSE pa.display_name END opponent,COALESCE(m.bracket_label,m.round_label) stage FROM {$p}visits v JOIN {$p}legs l ON l.id=v.leg_id AND l.winner_player_id=v.player_id JOIN {$p}matches m ON m.id=v.match_id JOIN {$p}players p ON p.id=v.player_id JOIN {$p}players pa ON pa.id=m.player_a_id JOIN {$p}players pb ON pb.id=m.player_b_id WHERE m.tournament_id={$tid} AND v.remaining_after=0 ORDER BY v.score DESC,v.id";foreach($db->query($q) as $r)echo implode('|',$r)."\n";echo "CHECKOUTS_END\n";
+          echo "VISIT_180_BEGIN\n";$q="SELECT p.display_name,COUNT(*) total FROM {$p}visits v JOIN {$p}matches m ON m.id=v.match_id JOIN {$p}players p ON p.id=v.player_id WHERE m.tournament_id={$tid} AND v.score=180 AND v.is_bust=0 GROUP BY p.id,p.display_name ORDER BY total DESC,p.display_name";foreach($db->query($q) as $r)echo implode('|',$r)."\n";echo "VISIT_180_END\n";
+          $season180=(int)$db->query("SELECT COUNT(*) c FROM {$p}visits v JOIN {$p}matches m ON m.id=v.match_id JOIN {$p}tournaments t ON t.id=m.tournament_id WHERE t.season_id={$sid} AND v.score=180 AND v.is_bust=0")->fetch_assoc()['c'];echo "SEASON_180_TOTAL={$season180}\n";$q180="SELECT p.display_name,t.name,COUNT(*) total FROM {$p}visits v JOIN {$p}matches m ON m.id=v.match_id JOIN {$p}tournaments t ON t.id=m.tournament_id JOIN {$p}players p ON p.id=v.player_id WHERE t.season_id={$sid} AND v.score=180 AND v.is_bust=0 GROUP BY p.id,p.display_name,t.id,t.name ORDER BY t.start_at,p.display_name";foreach($db->query($q180) as $r)echo 'SEASON_180_DETAIL='.implode('|',$r)."\n";$seasonHigh=$db->query("SELECT p.display_name,v.score,t.name FROM {$p}visits v JOIN {$p}legs l ON l.id=v.leg_id AND l.winner_player_id=v.player_id JOIN {$p}matches m ON m.id=v.match_id JOIN {$p}tournaments t ON t.id=m.tournament_id JOIN {$p}players p ON p.id=v.player_id WHERE t.season_id={$sid} AND v.remaining_after=0 ORDER BY v.score DESC,v.id LIMIT 1")->fetch_assoc();echo 'SEASON_HIGH_CHECKOUT='.implode('|',$seasonHigh)."\n";
+          echo "ROUND_ELO_BEGIN\n";$q="SELECT p.display_name,ROUND(s.elo_before,1),ROUND(s.elo_after,1),ROUND(s.elo_after-s.elo_before,1),s.matches_before,s.matches_after FROM {$p}tournament_elo_snapshots s JOIN {$p}players p ON p.id=s.player_id WHERE s.tournament_id={$tid} ORDER BY s.elo_after DESC,p.display_name";foreach($db->query($q) as $r)echo implode('|',$r)."\n";echo "ROUND_ELO_END\n";
+          echo "FULL_ELO_BEGIN\n";$q="SELECT p.display_name,COALESCE(p.nickname,''),ROUND(e.rating,1),e.matches_played FROM {$p}elo_current_ratings e JOIN {$p}players p ON p.id=e.player_id WHERE e.season_id={$sid} AND p.is_active=1 AND p.merged_into_player_id IS NULL ORDER BY e.rating DESC,p.display_name";foreach($db->query($q) as $r)echo implode('|',$r)."\n";echo "FULL_ELO_END\n";
+          echo "SEASON_STANDINGS_BEGIN\n";$q="SELECT p.display_name,ROUND(SUM(e.points),0) points,COUNT(*) rounds FROM {$p}season_ranking_events e JOIN {$p}players p ON p.id=e.player_id WHERE e.season_id={$sid} AND e.status='applied' GROUP BY p.id,p.display_name ORDER BY points DESC,rounds DESC,p.display_name";foreach($db->query($q) as $r)echo implode('|',$r)."\n";echo "SEASON_STANDINGS_END\n";
+          $dups=(int)$db->query("SELECT COUNT(*) c FROM (SELECT club_id,LOWER(TRIM(display_name)) n FROM {$p}players WHERE is_active=1 AND merged_into_player_id IS NULL GROUP BY club_id,n HAVING COUNT(*)>1)x")->fetch_assoc()['c'];echo "ACTIVE_PLAYER_DUPLICATES={$dups}\n";
+          PHP
+
+      - name: Verify public PROD readback
+        run: |
+          set -Eeuo pipefail
+          for attempt in $(seq 1 12); do
+            tournaments="$(curl -fsS --connect-timeout 5 --max-time 20 "${PROD_BASE_URL%/}/api/v1/clubs/1/tournaments?cb=$RANDOM" || true)"
+            elo="$(curl -fsS --connect-timeout 5 --max-time 20 "${PROD_BASE_URL%/}/api/v1/clubs/1/elo?cb=$RANDOM" || true)"
+            if readback="$(TOURNAMENTS="$tournaments" ELO="$elo" php -r '
+              $t=json_decode(getenv("TOURNAMENTS"),true);$e=json_decode(getenv("ELO"),true);$items=$t["data"]["items"]??[];$tid=0;foreach($items as $x)if(($x["name"]??"")==="Mandagsserien - Sesongfinale"&&($x["status"]??"")==="completed"&&(int)($x["match_count"]??0)===48)$tid=(int)$x["id"];$names=[];$dups=0;foreach(($e["data"]["items"]??[]) as $x){$n=mb_strtolower(trim((string)($x["display_name"]??"")));if(isset($names[$n]))$dups++;$names[$n]=1;}if($tid<1||$dups!==0)exit(1);echo $tid;
+            ')"; then
+              tournament_elo="$(curl -fsS --connect-timeout 5 --max-time 20 "${PROD_BASE_URL%/}/api/tournament-elo.php?tournament_id=${readback}&cb=$RANDOM" || true)"
+              if TOURNAMENT_ELO="$tournament_elo" php -r '$d=json_decode(getenv("TOURNAMENT_ELO"),true);exit(count($d["data"]["players"]??[])===10?0:1);'; then
+                echo "FINALE_PUBLIC_READBACK_OK=yes tournament_id=${readback} elo_players=10"
+                exit 0
+              fi
+            fi
+            sleep 10
+          done
+          echo "Public PROD readback did not expose season finale cleanly." >&2
+          exit 1
