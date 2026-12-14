@@ -1,0 +1,154 @@
+name: Import Atlas Season Finale Into TEST Only
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/import-atlas-season-finale-test.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: import-atlas-season-finale-test
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      TEST_BASE_URL: https://test.blindleiadarts.ingenting.org
+      MANIFEST: infra/atlas/manifests/mandagsserien-2026-finale.json
+      EXTERNAL_ID: EbSPXUvABewV
+      DB_HOST: ${{ secrets.DB_HOST }}
+      DB_PORT: ${{ secrets.DB_PORT }}
+      DB_NAME: ${{ secrets.DB_NAME }}
+      DB_USERNAME: ${{ secrets.DB_USERNAME }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+    steps:
+      - name: Checkout exact import commit
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mysqli, mbstring
+          coverage: none
+
+      - name: Validate frozen season-finale request
+        run: |
+          set -Eeuo pipefail
+          php -l infra/sql/import_atlas_manifest_test.php
+          php -l infra/sql/import_atlas_match_visits_test.php
+          php -l infra/sql/import_atlas_match_visits_batch_test.php
+          php -l infra/sql/atlas_history_verify.php
+          php -l infra/sql/atlas_history_finalize.php
+          php -l infra/sql/atlas_promote_test_history_to_prod.php
+          php -r '
+            $m=json_decode(file_get_contents(getenv("MANIFEST")),true,512,JSON_THROW_ON_ERROR);
+            if(($m["tournament_external_id"]??"")!==getenv("EXTERNAL_ID")||($m["season_external_id"]??"")!=="rFByCgOqI1rq")throw new RuntimeException("Wrong frozen source");
+            if(($m["tournament_date"]??"")!=="2026-12-14"||($m["expected_players"]??0)!==10||($m["expected_matches"]??0)!==48||($m["expected_legs"]??0)!==54)throw new RuntimeException("Wrong frozen counts");
+            $ids=[];foreach($m["groups"] as $g)foreach($g["match_ids"] as $id)$ids[]=$id;foreach($m["playoff"]["match_ids"] as $id)$ids[]=$id;
+            if(count($ids)!==48||count(array_unique($ids))!==48||count($m["players"]??[])!==10||($m["winner_only_match_ids"]??[])!==[])throw new RuntimeException("Frozen manifest is incomplete");
+            if(($m["playoff"]["champion_external_id"]??"")!=="DUq32rNObrUk")throw new RuntimeException("Wrong champion");
+            echo "FINALE_MANIFEST_OK=yes\n";
+          '
+
+      - name: Verify existing TEST history before any new import
+        env:
+          DB_TABLE_PREFIX: bd_test_
+        run: |
+          set -Eeuo pipefail
+          for spec in fpC4m4hIZdjZ:63:16 FHHAnnuO8txa:49:14 ELUhqw9GhBJB:48:10; do
+            IFS=: read -r id matches players <<< "$spec"
+            php infra/sql/atlas_history_verify.php --external="$id" --expected-matches="$matches" --expected-players="$players" --phase=final --require-visits=1 --require-playoff=1
+            php infra/sql/atlas_history_lifecycle_verify.php --external="$id"
+          done
+
+      - name: Fetch and validate season-finale tournament source
+        run: |
+          set -Eeuo pipefail
+          target=/tmp/season-finale-probe.json
+          fetched=no
+          for attempt in $(seq 1 12); do
+            status="$(curl -sS -L --connect-timeout 8 --max-time 120 -o "$target" -w '%{http_code}' "${TEST_BASE_URL%/}/api/atlas-tournament-probe.php?tournament=${EXTERNAL_ID}&cb=$RANDOM" || true)"
+            if [[ "$status" == 200 ]] && php -r '
+              $d=json_decode(file_get_contents($argv[1]),true);$p=$d["pages"]??[];
+              exit(is_array($d)&&($d["ok"]??false)===true&&($p["root"]["status"]??0)===200&&($p["group-1"]["status"]??0)===200&&($p["results"]["status"]??0)===200?0:1);
+            ' "$target"; then fetched=yes; break; fi
+            echo "Retrying tournament probe: HTTP $status, attempt $attempt/12"
+            sleep $((30 + attempt * 10))
+          done
+          [[ "$fetched" == yes ]] || { echo "Could not fetch complete season-finale source." >&2; exit 1; }
+          php -r '
+            $d=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);$p=$d["pages"];
+            $group1=count($p["group-1"]["matches"]??[]);$playoff=count($p["results"]["matches"]??[]);$players=count(array_unique(array_keys($p["group-1"]["players"]??[])));
+            if($group1!==45||$playoff!==3||$players!==10)throw new RuntimeException("Source count drift: players={$players} group1={$group1} playoff={$playoff}");
+            
+            echo "FINALE_SOURCE_OK=yes players={$players} matches=".($group1+$playoff)."\n";
+          ' "$target"
+
+      - name: Import season-finale skeleton into TEST
+        env:
+          DB_TABLE_PREFIX: bd_test_
+        run: php infra/sql/import_atlas_manifest_test.php "$MANIFEST" /tmp/season-finale-probe.json
+
+      - name: Fetch every season-finale leg and visit through TEST
+        run: |
+          set -Eeuo pipefail
+          mkdir -p /tmp/season-finale-matches
+          mapfile -t ids < <(php -r '$m=json_decode(file_get_contents(getenv("MANIFEST")),true,512,JSON_THROW_ON_ERROR);$skip=array_fill_keys($m["winner_only_match_ids"]??[],true);foreach($m["groups"] as $g)foreach($g["match_ids"] as $id)if(!isset($skip[$id]))echo $id,"\n";foreach($m["playoff"]["match_ids"] as $id)if(!isset($skip[$id]))echo $id,"\n";')
+          for id in "${ids[@]}"; do
+            target="/tmp/season-finale-matches/${id}.json"
+            fetched=no
+            for attempt in $(seq 1 10); do
+              status="$(curl -sS -L --connect-timeout 8 --max-time 90 -o "$target" -w '%{http_code}' "${TEST_BASE_URL%/}/api/atlas-match-visits.php?match=${id}&cb=$RANDOM" || true)"
+              if [[ "$status" == 200 ]] && php -r '$d=json_decode(file_get_contents($argv[1]),true);exit(is_array($d)&&($d["ok"]??false)===true&&($d["external_id"]??"")===$argv[2]?0:1);' "$target" "$id"; then fetched=yes; break; fi
+              echo "Retrying $id: HTTP $status, attempt $attempt/10"
+              sleep $((30 + attempt * 10))
+            done
+            [[ "$fetched" == yes ]] || { echo "Could not fetch verified match detail for $id." >&2; exit 1; }
+            php -r '$d=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);printf("FETCHED_MATCH id=%s legs=%d visits=%d darts=%d\n",$d["external_id"],$d["leg_count"],$d["visit_count"],$d["darts_count"]);' "$target"
+            sleep 12
+          done
+          php -r '
+            $m=json_decode(file_get_contents(getenv("MANIFEST")),true,512,JSON_THROW_ON_ERROR);$skip=array_fill_keys($m["winner_only_match_ids"]??[],true);$ids=[];foreach($m["groups"] as $g)foreach($g["match_ids"] as $id)if(!isset($skip[$id]))$ids[]=$id;foreach($m["playoff"]["match_ids"] as $id)if(!isset($skip[$id]))$ids[]=$id;
+            $legs=$visits=$darts=0;foreach($ids as $id){$d=json_decode(file_get_contents("/tmp/season-finale-matches/{$id}.json"),true,512,JSON_THROW_ON_ERROR);$legs+=(int)$d["leg_count"];$visits+=(int)$d["visit_count"];$darts+=(int)$d["darts_count"];}
+            if(count($ids)!==48||$legs!==54||$visits<108)throw new RuntimeException("Round-eighteen detail drift: matches=".count($ids)." legs={$legs} visits={$visits}");
+            echo "FINALE_FETCH_OK=yes matches_with_visits=48 winner_only=0 legs={$legs} visits={$visits} darts={$darts}\n";
+          '
+
+      - name: Import canonical legs visits and statistics into TEST
+        env:
+          DB_TABLE_PREFIX: bd_test_
+        run: |
+          set -Eeuo pipefail
+          mapfile -t ids < <(php -r '$m=json_decode(file_get_contents(getenv("MANIFEST")),true,512,JSON_THROW_ON_ERROR);$skip=array_fill_keys($m["winner_only_match_ids"]??[],true);foreach($m["groups"] as $g)foreach($g["match_ids"] as $id)if(!isset($skip[$id]))echo $id,"\n";foreach($m["playoff"]["match_ids"] as $id)if(!isset($skip[$id]))echo $id,"\n";')
+          paths=()
+          for id in "${ids[@]}"; do paths+=("/tmp/season-finale-matches/${id}.json"); done
+          php infra/sql/import_atlas_match_visits_batch_test.php "$MANIFEST" "${paths[@]}"
+          echo "FINALE_BATCH_TEST_IMPORT_OK=yes matches=${#paths[@]} connections=1"
+
+      - name: Verify finalize and prove idempotent TEST season finale
+        env:
+          DB_TABLE_PREFIX: bd_test_
+        run: |
+          set -Eeuo pipefail
+          verify() {
+            php infra/sql/atlas_history_verify.php --external="$EXTERNAL_ID" --expected-matches=48 --expected-players=10 --phase=data --require-visits=1 --require-playoff=1
+            php infra/sql/atlas_history_finalize.php --external="$EXTERNAL_ID"
+            php infra/sql/atlas_history_verify.php --external="$EXTERNAL_ID" --expected-matches=48 --expected-players=10 --phase=final --require-visits=1 --require-playoff=1
+            php infra/sql/atlas_history_lifecycle_verify.php --external="$EXTERNAL_ID"
+            php infra/sql/atlas_format_metadata_verify.php --external="$EXTERNAL_ID"
+          }
+          verify
+          php infra/sql/import_atlas_manifest_test.php "$MANIFEST" /tmp/season-finale-probe.json
+          mapfile -t ids < <(php -r '$m=json_decode(file_get_contents(getenv("MANIFEST")),true,512,JSON_THROW_ON_ERROR);$skip=array_fill_keys($m["winner_only_match_ids"]??[],true);foreach($m["groups"] as $g)foreach($g["match_ids"] as $id)if(!isset($skip[$id]))echo $id,"\n";foreach($m["playoff"]["match_ids"] as $id)if(!isset($skip[$id]))echo $id,"\n";')
+          paths=()
+          for id in "${ids[@]}"; do paths+=("/tmp/season-finale-matches/${id}.json"); done
+          php infra/sql/import_atlas_match_visits_batch_test.php "$MANIFEST" "${paths[@]}"
+          verify
+          echo "FINALE_TEST_IDEMPOTENT_OK=yes"
+
