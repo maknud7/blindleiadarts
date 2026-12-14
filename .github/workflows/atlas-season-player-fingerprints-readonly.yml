@@ -1,0 +1,60 @@
+name: Season player fingerprints (read-only PROD)
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/atlas-season-player-fingerprints-readonly.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: atlas-season-player-fingerprints-readonly
+  cancel-in-progress: false
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DB_HOST: ${{ secrets.DB_HOST }}
+      DB_PORT: ${{ secrets.DB_PORT }}
+      DB_NAME: ${{ secrets.DB_NAME }}
+      DB_USERNAME: ${{ secrets.DB_USERNAME }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+    steps:
+      - name: Read canonical season visit patterns and player strengths
+        run: |
+          php <<'PHP'
+          <?php
+          mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+          $db=new mysqli(getenv('DB_HOST'),getenv('DB_USERNAME'),getenv('DB_PASSWORD'),getenv('DB_NAME'),(int)getenv('DB_PORT'));
+          $db->set_charset('utf8mb4');
+          $db->query("START TRANSACTION READ ONLY");
+          $p='bd_prod_';
+          $ids=['fpC4m4hIZdjZ','FHHAnnuO8txa','PvGa73emrY6e','jort2WSBWFwN','xPoP3xqp9n73','JaqLpRQCCeLi','wigXPiwRIME4','X52gn3ioRLKD','CR1whrYUxIxa','6ZCTzHFc6rpe','UXrldvixowK6','4tYQmbBuqaUI','sh8pT3wP9xtJ','QQX4SvRoRraC','0fmSE0TTFOX4','q1tqlAbpuSwG','3FPcyJaGb71k','ELUhqw9GhBJB','EbSPXUvABewV'];
+          $s=$db->prepare("SELECT t.id,t.season_id,t.status,t.end_at FROM {$p}external_references e JOIN {$p}tournaments t ON t.id=e.internal_id WHERE e.external_system='dartsatlas' AND e.external_entity_type='tournament' AND e.external_id=?");
+          $tids=[];
+          foreach($ids as $id){$s->bind_param('s',$id);$s->execute();$r=$s->get_result()->fetch_all(MYSQLI_ASSOC);if(count($r)!==1||$r[0]['status']!=='completed'||!$r[0]['end_at']||(int)$r[0]['season_id']!==3)throw new RuntimeException("Historical season incomplete: $id");$tids[]=(int)$r[0]['id'];}
+          $in=implode(',',$tids);
+          $q="SELECT p.id,p.display_name,v.score,v.darts_used,v.is_bust,v.remaining_after,v.visit_number,v.leg_id,l.winner_player_id,t.name tournament FROM {$p}visits v JOIN {$p}matches m ON m.id=v.match_id JOIN {$p}tournaments t ON t.id=m.tournament_id JOIN {$p}legs l ON l.id=v.leg_id JOIN {$p}players p ON p.id=v.player_id WHERE m.tournament_id IN ($in) AND m.status='completed' ORDER BY v.leg_id,v.player_id,v.visit_number,v.id";
+          $out=[];$previous=[];$n=0;$darts=0;
+          foreach($db->query($q) as $r){
+            $id=(int)$r['id'];$score=(int)$r['score'];$used=(int)$r['darts_used'];$bust=(int)$r['is_bust'];$remaining=(int)$r['remaining_after'];$leg=(int)$r['leg_id'];$n++;$darts+=$used;
+            if(!isset($out[$id]))$out[$id]=['name'=>$r['display_name'],'visits'=>0,'darts'=>0,'eligible'=>0,'all26'=>0,'n26'=>0,'n100'=>0,'n140'=>0,'n180'=>0,'busts'=>0,'hist'=>[],'checkout_hist'=>[],'opening_hist'=>[],'opening_n'=>0,'opening_sum'=>0,'checkout_n'=>0,'checkout_1dart'=>0,'checkout_2dart'=>0,'checkout_3dart'=>0,'legs'=>0,'legs_won'=>0,'three26_streak_max'=>0];
+            $a=&$out[$id];$a['visits']++;$a['darts']+=$used;$a['busts']+=$bust;
+            if($score===26&&!$bust)$a['all26']++;
+            $key=$id.':'.$leg;
+            if(!isset($previous[$key])){$a['legs']++;$a['legs_won']+=(int)((int)$r['winner_player_id']===$id);$previous[$key]=0;if(!$bust&&$used===3&&$remaining>0){$a['opening_n']++;$a['opening_sum']+=$score;$a['opening_hist'][$score]=($a['opening_hist'][$score]??0)+1;}}
+            if(!$bust&&$remaining===0&&(int)$r['winner_player_id']===$id){$a['checkout_n']++;$a['checkout_hist'][$score]=($a['checkout_hist'][$score]??0)+1;if($used>=1&&$used<=3)$a['checkout_'.$used.'dart']++;}
+            if(!$bust&&$used===3&&$remaining>0){$a['eligible']++;$a['hist'][$score]=($a['hist'][$score]??0)+1;$a['n26']+=(int)($score===26);$a['n100']+=(int)($score>=100);$a['n140']+=(int)($score>=140);$a['n180']+=(int)($score===180);$previous[$key]=$score===26?$previous[$key]+1:0;$a['three26_streak_max']=max($a['three26_streak_max'],$previous[$key]);}else $previous[$key]=0;
+            unset($a);
+          }
+          foreach($out as &$a){
+            foreach(['hist','checkout_hist','opening_hist'] as $h){arsort($a[$h]);$a[$h]=array_slice($a[$h],0,8,true);}
+            $a['rate26']=round(100*$a['n26']/max(1,$a['eligible']),2);
+            $a['rate100']=round(100*$a['n100']/max(1,$a['eligible']),2);
+            $a['opening_avg']=round($a['opening_sum']/max(1,$a['opening_n']),2);
+            echo 'PLAYER_PATTERN='.json_encode($a,JSON_UNESCAPED_UNICODE)."\n";
+          }unset($a);
+          echo 'PATTERN_TOTALS='.json_encode(['players'=>count($out),'tournaments'=>count($tids),'visits'=>$n,'darts'=>$darts])."\n";
+          $db->rollback();
+          PHP
