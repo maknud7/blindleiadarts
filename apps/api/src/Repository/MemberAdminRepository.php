@@ -38,6 +38,10 @@ final class MemberAdminRepository
         $globalRoles = $this->identityPrefix . 'global_user_roles';
         $clubRoles = $this->identityPrefix . 'club_user_roles';
 
+        // TEST subscriptions are runtime-local; no PROD table or status is assumed.
+        $pushSelect = $this->dataPrefix === 'bd_test_'
+            ? "(SELECT COUNT(*) FROM bd_test_push_subscriptions ps WHERE ps.user_account_id=ua.id) AS push_devices,"
+            : "NULL AS push_devices,";
         $sql = "SELECT
                     m.id AS member_id,
                     m.navn AS member_name,
@@ -49,6 +53,7 @@ final class MemberAdminRepository
                     ua.invited_at,
                     ua.claimed_at,
                     ua.last_login_at,
+                    {$pushSelect}
                     latest.occurred_at AS last_active_at,
                     latest.device_class AS last_device_class,
                     latest.metadata_json AS last_activity_metadata,
@@ -185,6 +190,7 @@ final class MemberAdminRepository
                     'claimed_at' => $row['claimed_at'],
                     'last_login_at' => $row['last_login_at'],
                     'last_active_at' => $row['last_active_at'],
+                    'push_devices' => $row['push_devices'] === null ? null : (int)$row['push_devices'],
                     'last_display_mode' => in_array($lastMode, ['pwa', 'browser'], true) ? $lastMode : null,
                     'last_device_class' => in_array($lastDevice, ['mobile','tablet','desktop'], true) ? $lastDevice : null,
                     'usage_days_30' => [

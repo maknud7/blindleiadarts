@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { handleTestPush } from "./runtime/test-push.js";
 
 import type { ScoringSource } from "./contracts/canonical-scoring.js";
 import { asDbId, type DbId, type VisitInput } from "./contracts/scoring.js";
@@ -234,6 +235,26 @@ async function dispatch(request: IncomingMessage, response: ServerResponse): Pro
   const method = request.method ?? "GET";
   const url = new URL(request.url ?? "/", "http://backend-v2.internal");
   const publicPath = normalizePublicPath(url.pathname);
+
+  if (publicPath === "/v1/me/test-push") {
+    if (config.environment !== "test" || config.prefixes.runtime !== "bd_test_" || !mutationsAllowed(config)) {
+      throw new RuntimeAccessError(404, "not_found", "Varsler er ikke tilgjengelig her.");
+    }
+    assertInternalToken(config, header(request, "x-bd-backend-v2-token"));
+    const token = bearerToken(request);
+    const user = token ? await identityRepository.findBySessionToken(token, false) : null;
+    if (!user || user.role !== "super_admin") throw new RuntimeAccessError(403, "test_push_admin_only", "Push-test er foreløpig bare tilgjengelig for superadmin i TEST.");
+    if (method !== "GET" && method !== "POST") throw new RuntimeAccessError(405, "method_not_allowed", "Metoden støttes ikke.");
+    try {
+      const result = await handleTestPush(sessions, String(user.id), method === "GET" ? {} : await readJsonObject(request), method);
+      sendJson(response, 200, {ok:true, ...result});
+    } catch (error) {
+      if (error instanceof RuntimeAccessError) throw error;
+      // Never log push endpoint URLs, auth keys, subscription material or SQL values.
+      throw new RuntimeAccessError(503, "push_test_unavailable", "Push-test er midlertidig utilgjengelig.");
+    }
+    return;
+  }
 
   if (method === "GET" && url.pathname === "/health") {
     sendJson(response, 200, {

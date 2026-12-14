@@ -1,0 +1,88 @@
+import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
+import type { MySqlSessionProvider } from "../mysql/contracts.js";
+import { RuntimeAccessError } from "./config.js";
+const require = createRequire(import.meta.url);
+type Subscription = {endpoint:string; keys:{p256dh:string;auth:string}};
+type Keys = {publicKey:string;privateKey:string};
+const push = require("web-push") as {
+  generateVAPIDKeys():Keys;
+  sendNotification(s:Subscription,payload:string,options:{TTL:number;timeout:number;vapidDetails:Keys & {subject:string}}):Promise<unknown>;
+};
+const fail=(status:number,code:string,message:string):never=>{throw new RuntimeAccessError(status,code,message);};
+export function validateSubscription(input:unknown):Subscription {
+  if(!input || typeof input!=="object") return fail(422,"invalid_subscription","Ugyldig push-abonnement.");
+  const value=input as Record<string,unknown>;
+  const endpoint=typeof value.endpoint==="string"?value.endpoint:"";
+  const keys=value.keys as Record<string,unknown>|undefined;
+  let u:URL;
+  try { u=new URL(endpoint); } catch { return fail(422,"invalid_subscription","Ugyldig push-adresse."); }
+  const allowed=u.hostname==="fcm.googleapis.com" || u.hostname==="updates.push.services.mozilla.com" || u.hostname==="web.push.apple.com" || u.hostname.endsWith(".push.apple.com") || u.hostname.endsWith(".notify.windows.com");
+  if(!allowed || u.protocol!=="https:" || u.username || u.password || u.port || u.hash || endpoint.length>2048) return fail(422,"invalid_subscription","Push-leverandøren støttes ikke.");
+  const p256dh=typeof keys?.p256dh==="string"?keys.p256dh:"";
+  const auth=typeof keys?.auth==="string"?keys.auth:"";
+  if(!/^[A-Za-z0-9_-]{87}$/.test(p256dh) || !/^[A-Za-z0-9_-]{22}$/.test(auth)) return fail(422,"invalid_subscription","Ugyldig push-nøkkel.");
+  return {endpoint,keys:{p256dh,auth}};
+}
+const hash=(endpoint:string)=>createHash("sha256").update(endpoint).digest("hex");
+export async function handleTestPush(sessions:MySqlSessionProvider,user:string,body:Record<string,unknown>,method:string):Promise<Record<string,unknown>> {
+  if(!/^[1-9][0-9]*$/.test(user)) return fail(403,"invalid_user","Ugyldig konto.");
+  if(method==="GET") return sessions.withConnection(async db=>{
+    const p=(await db.query("SELECT dues,registration FROM bd_test_push_preferences WHERE user_account_id=?",[user]))[0];
+    const k=(await db.query("SELECT public_key FROM bd_test_push_vapid WHERE id=1"))[0];
+    const n=(await db.query("SELECT COUNT(*) AS n FROM bd_test_push_subscriptions WHERE user_account_id=?",[user]))[0];
+    return {dues:Number(p?.dues)===1,registration:Number(p?.registration)===1,public_key:k?.public_key??null,devices:Number(n?.n??0)};
+  });
+  const action=body.action;
+  if(action==="preferences"){
+    if(typeof body.dues!=="boolean" || typeof body.registration!=="boolean")return fail(422,"invalid_preferences","Velg varseltyper.");
+    await sessions.withConnection(db=>db.execute("INSERT INTO bd_test_push_preferences (user_account_id,dues,registration) VALUES (?,?,?) ON DUPLICATE KEY UPDATE dues=VALUES(dues),registration=VALUES(registration)",[user,body.dues?1:0,body.registration?1:0]));
+    return {saved:true};
+  }
+  if(action==="prepare"){
+    return sessions.withConnection(async db=>{
+      let k=(await db.query("SELECT public_key FROM bd_test_push_vapid WHERE id=1"))[0];
+      if(!k){const generated=push.generateVAPIDKeys();await db.execute("INSERT IGNORE INTO bd_test_push_vapid(id,public_key,private_key) VALUES (1,?,?)",[generated.publicKey,generated.privateKey]);k=(await db.query("SELECT public_key FROM bd_test_push_vapid WHERE id=1"))[0];}
+      return {public_key:k?.public_key??null};
+    });
+  }
+  if(action==="subscribe" || action==="unsubscribe" || action==="send_test"){
+    const subscription=validateSubscription(body.subscription);
+    const key=hash(subscription.endpoint);
+    if(action==="subscribe"){
+      await sessions.withConnection(db=>db.execute("INSERT INTO bd_test_push_subscriptions(endpoint_hash,user_account_id,subscription_json) VALUES (?,?,?) ON DUPLICATE KEY UPDATE user_account_id=VALUES(user_account_id),subscription_json=VALUES(subscription_json)",[key,user,JSON.stringify(subscription)]));
+      return {subscribed:true};
+    }
+    if(action==="unsubscribe"){
+      await sessions.withConnection(db=>db.execute("DELETE FROM bd_test_push_subscriptions WHERE endpoint_hash=? AND user_account_id=?",[key,user]));
+      return {subscribed:false};
+    }
+    const type=body.type;
+    if(type!=="dues" && type!=="registration") return fail(422,"invalid_type","Ugyldig varseltype.");
+    const delivery=await sessions.withTransaction(async db=>{
+      const sub=(await db.query("SELECT subscription_json FROM bd_test_push_subscriptions WHERE endpoint_hash=? AND user_account_id=?",[key,user]))[0];
+      if(!sub)return fail(409,"not_subscribed","Aktiver push på denne enheten først.");
+      const pref=(await db.query("SELECT dues,registration FROM bd_test_push_preferences WHERE user_account_id=? FOR UPDATE",[user]))[0];
+      if(Number(pref?.[type])!==1)return fail(409,"preference_disabled","Aktiver denne varseltypen først.");
+      const updated=await db.execute("UPDATE bd_test_push_preferences SET last_test_at=NOW() WHERE user_account_id=? AND (last_test_at IS NULL OR last_test_at < DATE_SUB(NOW(),INTERVAL 60 SECOND))",[user]);
+      if(updated.affectedRows!==1)return fail(429,"test_push_rate_limit","Vent minst ett minutt mellom testvarsler.");
+      const k=(await db.query("SELECT public_key,private_key FROM bd_test_push_vapid WHERE id=1"))[0];
+      if(!k)return fail(503,"push_key_missing","Push er ikke konfigurert.");
+      const raw=typeof sub.subscription_json==="string"?JSON.parse(sub.subscription_json):sub.subscription_json;
+      return {subscription:validateSubscription(raw),publicKey:String(k.public_key),privateKey:String(k.private_key)};
+    });
+    // Network is deliberately outside the DB transaction and scoring paths.
+    try{
+      await push.sendNotification(delivery.subscription,JSON.stringify({type}),{TTL:60,timeout:5000,vapidDetails:{subject:"https://test.blindleiadarts.ingenting.org",publicKey:delivery.publicKey,privateKey:delivery.privateKey}});
+    }catch(error){
+      const status=Number((error as {statusCode?:number})?.statusCode);
+      if(status===404||status===410){
+        await sessions.withConnection(db=>db.execute("DELETE FROM bd_test_push_subscriptions WHERE endpoint_hash=? AND user_account_id=?",[key,user]));
+        return fail(409,"subscription_expired","Abonnementet er utløpt. Slå push av og på igjen.");
+      }
+      return fail(502,"push_delivery_failed","Push-leverandøren godtok ikke testvarselet.");
+    }
+    return {accepted:true};
+  }
+  return fail(422,"invalid_action","Ugyldig handling.");
+}

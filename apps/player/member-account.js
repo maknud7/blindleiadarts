@@ -146,8 +146,10 @@ function renderProfile(profile) {
           <div id="profilePasswordMessage" class="profile-v2-message hidden"></div>
         </form>
       </div>
-    </details>`;
+    </details>
+    ${location.hostname.startsWith("test.") ? '<details id="profilePushPanel" class="profile-v2-panel"><summary>Varslinger (TEST)</summary><div class="profile-v2-panel-body" id="profilePushSettings"></div></details>' : ""}`;
 
+  if(location.hostname.startsWith("test.")) import("./push-preferences.js?v=20261214-push-test-01").then(m=>m.mountPushSettings(node.querySelector("#profilePushPanel"))).catch(()=>{const el=node.querySelector("#profilePushSettings");if(el)el.textContent="Varslingsinnstillingene kunne ikke lastes.";});
   node.querySelector("[data-profile-edit]")?.addEventListener("click", () => openPanel("profileEditPanel"));
   node.querySelector("[data-profile-password]")?.addEventListener("click", () => openPanel("profilePasswordPanel"));
   node.querySelector("#profileEditForm")?.addEventListener("submit", saveProfile);

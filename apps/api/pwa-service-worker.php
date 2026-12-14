@@ -78,6 +78,27 @@ function isCacheableAsset(request, url) {
     && (url.pathname.includes("/player/") || url.pathname.includes("/packages/ui-assets/") || url.pathname.includes("/static/"));
 }
 
+// TEST-only notifications. No production events are connected to this worker.
+self.addEventListener("push", (event) => {
+  if (APP_ENV !== "test") return;
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (_) {}
+  const type = data.type === "registration" ? "registration" : "dues";
+  const title = type === "registration" ? "TEST – Påmeldingen er åpen" : "TEST – Kontingent mottatt";
+  const body = type === "registration" ? "Eksempel på varsel om turneringspåmelding." : "Eksempel på betalingsbekreftelse. Ingen virkelig betaling er registrert.";
+  event.waitUntil(self.registration.showNotification(title, { body, icon: "/static/club-logos/blindleia-dartklubb-test.svg", tag: "bd-test-" + type, data: {type} }));
+});
+self.addEventListener("notificationclick", (event) => {
+  if (APP_ENV !== "test" || !String(event.notification.tag).startsWith("bd-test-")) return;
+  event.notification.close();
+  const target = new URL(event.notification.data?.type === "registration" ? "/#tournaments" : "/#profile", self.location.origin).href;
+  event.waitUntil(self.clients.matchAll({type:"window",includeUncontrolled:true}).then(async clients => {
+    const client = clients.find(c=>new URL(c.url).origin===self.location.origin);
+    if(client) { await client.navigate(target); return client.focus(); }
+    return self.clients.openWindow(target);
+  }));
+});
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
