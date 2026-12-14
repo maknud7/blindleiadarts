@@ -531,7 +531,11 @@ function disconnectObserver() {
 
 function connectObserver() {
   if (!observer) {
-    observer = new MutationObserver(() => scheduleRefresh());
+    observer = new MutationObserver(() => {
+      if(!modelCache||renderedKey!==contextKey())return;
+      disconnectObserver();
+      try{decorateMatches(modelCache);}finally{connectObserver();}
+    });
   }
   [matchList].filter(Boolean).forEach((node) => observer.observe(node, { childList: true, subtree: true }));
 }
@@ -592,7 +596,7 @@ function initialize() {
   });
   window.addEventListener("bd:player-data", () => {
     if(contextKey()!==renderedKey && renderedKey){modelCache=null;renderedKey="";showLoading(token()?"Henter dine spillerdata …":"Logg inn for å se dine tall.");}
-    if ((document.body.dataset.portalActive || "home") === "home") scheduleRefresh(20);
+    if ((document.body.dataset.portalActive || "home") === "home") scheduleRefresh(120);
   });
   refresh().catch(() => undefined);
 }

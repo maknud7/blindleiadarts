@@ -207,7 +207,10 @@ async function loadCurrentUser() {
     }
     // Preserve existing identity, dashboard and registration states on failure.
     // A later refresh will reconcile the UI with canonical backend state.
-    if (!state.me || !state.dashboard) state.identityState = "error";
+    if (!state.me || !state.dashboard) {
+      state.identityState = "error";
+      elements.registrationList.innerHTML = '<p class="muted" role="status">Kunne ikke hente påmeldinger. Prøv å oppdatere.</p>';
+    }
     emitPlayerData("user_refresh_error");
     setStatus(`Kunne ikke oppdatere spillerdata. Innloggingen er beholdt. ${error?.message || ""}`, "error");
   }

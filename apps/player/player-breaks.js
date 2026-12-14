@@ -300,6 +300,9 @@ function observeBreakTargets() {
 }
 observeBreakTargets();
 
+window.addEventListener("bd:player-data", () => {
+  if(contextToken!==token())refresh().catch(()=>undefined);
+});
 window.addEventListener("storage", (event) => {
   if (event.key === TOKEN_KEY && breakViewActive()) refresh().catch(() => undefined);
 });
