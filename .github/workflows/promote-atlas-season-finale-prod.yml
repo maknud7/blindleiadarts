@@ -80,8 +80,11 @@ jobs:
           tid=os.environ['TEST_TID'];sid=os.environ['TEST_SID']
           t=get('/tournaments/'+tid)['tournament']
           assert t['status']=='completed' and t['end_at'], t
-          for key,expected in [('planned_group_count',1),('planned_group_best_of_legs',1),('planned_qualifiers_per_group',4),('planned_playoff_best_of_legs',3)]:
-              assert int(t[key])==expected,(key,t)
+          catalog=t['matches']
+          assert len(catalog)==48
+          assert sum(int(x['best_of_legs'])==1 for x in catalog)==45
+          assert sum(int(x['best_of_legs'])==3 for x in catalog)==3
+          assert len(t['registrations'])==10
           g=get('/tournaments/'+tid+'/tables')['groups']
           assert len(g)==1 and len(g[0]['rows'])==10 and all(int(x['played'])==9 for x in g[0]['rows']),g
           m=get('/tournaments/'+tid+'/results')['items']
