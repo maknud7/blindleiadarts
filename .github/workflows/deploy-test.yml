@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - develop
+      - feat/push-geofence-test
     paths-ignore:
       - '.github/prod-release-request'
       - '.github/prod-snapshot-request'
@@ -31,6 +32,15 @@ jobs:
           extensions: mysqli, mbstring, curl, dom
           coverage: none
 
+      - name: Verify feature branch browser and PHP syntax
+        if: github.ref_name == 'feat/push-geofence-test'
+        run: |
+          set -Eeuo pipefail
+          node --input-type=module --check < apps/player/checkin-runtime.js
+          node --input-type=module --check < apps/admin/tournament-checkin-admin.js
+          php -l apps/api/src/BackendV2TournamentProxyApplication.php
+          php -l infra/sql/migrations/0093_test_geofence.php
+
       - name: Validate deployment configuration
         env:
           BASE_URL: ${{ vars.TEST_BASE_URL || 'https://test.blindleiadarts.ingenting.org' }}
@@ -50,6 +60,14 @@ jobs:
           test -n "$SFTP_USERNAME"
           test -n "$SFTP_PASSWORD"
 
+          if [[ "$GITHUB_REF_NAME" == "feat/push-geofence-test" ]]; then
+            for attempt in {1..90}; do
+              candidate="$(curl -fsS --max-time 20 "${TEST_BACKEND_V2_BASE_URL%/}/health" || true)"
+              if jq -e --arg sha "$GITHUB_SHA" '.release_sha == $sha and .environment=="test" and .writes_armed==true' <<<"$candidate" >/dev/null 2>&1; then break; fi
+              if [[ "$attempt" == 90 ]]; then echo 'Feature backend release not verified; stopping frontend deployment'; exit 1; fi
+              sleep 5
+            done
+          fi
           health="$(curl -fsS --max-time 20 "${TEST_BACKEND_V2_BASE_URL%/}/health")"
           jq -e '.ok == true and .environment == "test" and .mode == "test-write" and .writes_armed == true and .runtime_prefix == "bd_test_" and .identity_prefix == "bd_prod_" and .hardware_prefix == "bd_prod_" and .max_connections == 1 and .connection_mode == "idle-reuse"' <<<"$health" >/dev/null
 

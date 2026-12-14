@@ -30,10 +30,13 @@ if (host) {
           <label><span>Metode</span><select id="tcCheckinMethod"><option value="admin_or_code">Turneringsleder + kode</option><option value="admin_only">Kun turneringsleder</option><option value="code">Kun kode</option></select></label>
           <label><span>Innsjekk åpner</span><input id="tcCheckinOpens" type="datetime-local"></label>
           <div id="tcCheckinCodeBox" class="tc-code-box"><div><small class="muted">Innsjekk-kode</small><strong id="tcCheckinCode">—</strong></div><button id="tcRotateCode" type="button" class="button secondary">Ny kode</button></div>
+          ${location.hostname.startsWith("test.")?'<details id="tcGeoSettings" class="tc-disclosure"><summary>GPS-innsjekk (TEST)</summary><div class="stack"><strong>Storgata 18B, 4790 Lillesand</strong><p class="muted" id="tcGeoStatus">Henter innstillinger …</p><label><span>Bruk GPS som alternativ til kode i denne turneringen</span><input id="tcGeoEnabled" type="checkbox"></label><button id="tcGeoCapture" type="button" class="button secondary">Bekreft posisjonen i klubblokalene</button><label><span>Radius (meter)</span><input id="tcGeoRadius" type="number" min="50" max="250" value="100"></label><button id="tcGeoSave" type="button" class="button secondary">Lagre GPS-innstillinger</button></div></details>':""}
           <button id="tcSaveCheckin" type="button" class="button secondary">Lagre</button>
         </div>
       </details>`;
     document.getElementById("tcSaveCheckin")?.addEventListener("click", save);
+    document.getElementById("tcGeoSave")?.addEventListener("click",()=>saveGeo(false));
+    document.getElementById("tcGeoCapture")?.addEventListener("click",()=>saveGeo(true));
     document.getElementById("tcRotateCode")?.addEventListener("click", rotateCode);
     document.getElementById("tcCheckinMethod")?.addEventListener("change", renderCodeVisibility);
     return true;
@@ -68,7 +71,40 @@ if (host) {
         ? `${methodLabel(method)} · ${currentSettings.checkin_code}`
         : methodLabel(method);
       renderCodeVisibility();
+      if(document.getElementById("tcGeoSettings"))await loadGeo(id);
     } catch (error) { show(error.message, "error"); }
+  }
+
+  async function loadGeo(id){
+    const root=document.getElementById("tcGeoSettings");if(!root)return;
+    try{
+      const {settings:s}=await api(`/tournaments/${id}/geofence/settings`);
+      if(id!==tournamentId())return;
+      root.hidden=!s.available;
+      document.getElementById("tcGeoEnabled").checked=!!s.enabled;
+      document.getElementById("tcGeoRadius").value=Number(s.radius_meters||100);
+      document.getElementById("tcGeoStatus").textContent=s.configured?"Spillestedets sone er konfigurert. Kodeinnsjekk fungerer fortsatt.":"Posisjonen til klubblokalene må bekreftes én gang før GPS kan brukes.";
+    }catch(e){document.getElementById("tcGeoStatus").textContent=e.message||"GPS-innstillinger er utilgjengelige.";}
+  }
+  async function saveGeo(capture){
+    const id=tournamentId(),accountToken=token();if(!id||!accountToken)return;
+    const status=document.getElementById("tcGeoStatus"),buttons=[document.getElementById("tcGeoCapture"),document.getElementById("tcGeoSave")];
+    const body={enabled:document.getElementById("tcGeoEnabled").checked};
+    buttons.forEach(b=>b.disabled=true);
+    try{
+      if(capture){
+        if(!navigator.geolocation)throw new Error("Denne enheten støtter ikke GPS.");
+        if(!window.confirm("Står du fysisk i Blindleia sine klubblokaler i Storgata 18B nå? Posisjonen blir sentrum i klubbens geografiske sone."))return;
+        status.textContent="Henter posisjon …";
+        const p=await new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,()=>reject(new Error("Fikk ikke en nøyaktig GPS-posisjon. Prøv igjen.")),{enableHighAccuracy:true,maximumAge:0,timeout:15000}));
+        const {latitude,longitude,accuracy}=p.coords;
+        body.venue_position={latitude,longitude,accuracy};body.confirm_at_venue=true;body.radius_meters=Number(document.getElementById("tcGeoRadius").value);
+      }
+      if(tournamentId()!==id||token()!==accountToken)return;
+      await api(`/tournaments/${id}/geofence/settings`,{method:"PUT",body});
+      await loadGeo(id);
+      show("GPS-innstillinger er lagret i TEST.");
+    }catch(e){status.textContent=e.message||"Kunne ikke lagre GPS-innstillinger.";}finally{buttons.forEach(b=>b.disabled=false);}
   }
 
   async function save() {

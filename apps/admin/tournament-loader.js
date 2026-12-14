@@ -1,5 +1,5 @@
 const host = document.getElementById("tournaments");
-const MODULE_VERSION = "20261212-season-link-01";
+const MODULE_VERSION = "20261214-geofence-test-01";
 let requested = false;
 let loading = null;
 let waitTimer = null;

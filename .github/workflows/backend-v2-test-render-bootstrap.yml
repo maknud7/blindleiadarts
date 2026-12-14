@@ -3,8 +3,8 @@ name: Backend v2 TEST Render Bootstrap
 on:
   workflow_dispatch:
   push:
-    branches: [develop]
-    # TEST backend must match canonical develop source. Frontend SFTP releases
+    branches: [develop, feat/push-geofence-test]
+    # TEST can run the dedicated push/geofence feature branch. Frontend SFTP releases
     # alone cannot deploy changes to scoring or next-match on Render.
     paths:
       - 'apps/backend-v2/src/**'
@@ -31,6 +31,14 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Verify feature branch backend contract
+        if: github.ref_name == 'feat/push-geofence-test'
+        run: |
+          npm install --no-package-lock --ignore-scripts
+          npm run backend-v2:typecheck
+          npm run backend-v2:build
+          node --test apps/backend-v2/test/test-geofence.test.mjs apps/backend-v2/test/test-push.test.mjs
 
       - name: Validate required secrets
         env:
