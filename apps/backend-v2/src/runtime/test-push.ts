@@ -31,7 +31,17 @@ export async function handleTestPush(sessions:MySqlSessionProvider,user:string,b
     const p=(await db.query("SELECT dues,registration FROM bd_test_push_preferences WHERE user_account_id=?",[user]))[0];
     const k=(await db.query("SELECT public_key FROM bd_test_push_vapid WHERE id=1"))[0];
     const n=(await db.query("SELECT COUNT(*) AS n FROM bd_test_push_subscriptions WHERE user_account_id=?",[user]))[0];
-    return {dues:Number(p?.dues)===1,registration:Number(p?.registration)===1,public_key:k?.public_key??null,devices:Number(n?.n??0)};
+    const devices=await db.query("SELECT endpoint_hash,updated_at,subscription_json FROM bd_test_push_subscriptions WHERE user_account_id=? ORDER BY updated_at DESC,endpoint_hash LIMIT 50",[user]);
+    const registered_devices=devices.map(row=>{
+      let provider="Push-enhet";
+      try{
+        const sub=validateSubscription(typeof row.subscription_json==="string"?JSON.parse(row.subscription_json):row.subscription_json);
+        const host=new URL(sub.endpoint).hostname;
+        provider=host.endsWith(".push.apple.com")?"Apple":host==="fcm.googleapis.com"?"Google":host==="updates.push.services.mozilla.com"?"Firefox":host.endsWith(".notify.windows.com")?"Windows":"Push-enhet";
+      }catch{}
+      return {id:String(row.endpoint_hash),provider,updated_at:row.updated_at};
+    });
+    return {dues:Number(p?.dues)===1,registration:Number(p?.registration)===1,public_key:k?.public_key??null,devices:Number(n?.n??0),registered_devices};
   });
   const action=body.action;
   if(action==="preferences"){
@@ -46,7 +56,7 @@ export async function handleTestPush(sessions:MySqlSessionProvider,user:string,b
       return {public_key:k?.public_key??null};
     });
   }
-  if(action==="subscribe" || action==="unsubscribe" || action==="send_test"){
+  if(action==="subscribe" || action==="unsubscribe"){
     const subscription=validateSubscription(body.subscription);
     const key=hash(subscription.endpoint);
     if(action==="subscribe"){
@@ -57,11 +67,15 @@ export async function handleTestPush(sessions:MySqlSessionProvider,user:string,b
       await sessions.withConnection(db=>db.execute("DELETE FROM bd_test_push_subscriptions WHERE endpoint_hash=? AND user_account_id=?",[key,user]));
       return {subscribed:false};
     }
+  }
+  if(action==="send_test" || action==="send_test_registered"){
+    const key=action==="send_test"?hash(validateSubscription(body.subscription).endpoint):String(body.device_id??"");
+    if(!/^[a-f0-9]{64}$/.test(key))return fail(422,"invalid_device","Velg en registrert enhet.");
     const type=body.type;
     if(type!=="dues" && type!=="registration") return fail(422,"invalid_type","Ugyldig varseltype.");
     const delivery=await sessions.withTransaction(async db=>{
       const sub=(await db.query("SELECT subscription_json FROM bd_test_push_subscriptions WHERE endpoint_hash=? AND user_account_id=?",[key,user]))[0];
-      if(!sub)return fail(409,"not_subscribed","Aktiver push på denne enheten først.");
+      if(!sub)return fail(409,"not_subscribed","Enheten er ikke registrert på kontoen din.");
       const pref=(await db.query("SELECT dues,registration FROM bd_test_push_preferences WHERE user_account_id=? FOR UPDATE",[user]))[0];
       if(Number(pref?.[type])!==1)return fail(409,"preference_disabled","Aktiver denne varseltypen først.");
       const updated=await db.execute("UPDATE bd_test_push_preferences SET last_test_at=NOW() WHERE user_account_id=? AND (last_test_at IS NULL OR last_test_at < DATE_SUB(NOW(),INTERVAL 60 SECOND))",[user]);
