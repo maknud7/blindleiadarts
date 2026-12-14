@@ -1,0 +1,77 @@
+name: Season deep statistics (read-only PROD)
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/atlas-season-deep-stats-readonly.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: atlas-season-deep-stats-readonly
+  cancel-in-progress: false
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DB_HOST: ${{ secrets.DB_HOST }}
+      DB_PORT: ${{ secrets.DB_PORT }}
+      DB_NAME: ${{ secrets.DB_NAME }}
+      DB_USERNAME: ${{ secrets.DB_USERNAME }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+    steps:
+      - name: Calculate scoring recovery, finish opportunities, comeback and deciders
+        run: |
+          php <<'PHP'
+          <?php
+          mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+          $db=new mysqli(getenv('DB_HOST'),getenv('DB_USERNAME'),getenv('DB_PASSWORD'),getenv('DB_NAME'),(int)getenv('DB_PORT'));
+          $db->set_charset('utf8mb4');
+          $db->query("START TRANSACTION READ ONLY");
+          $p='bd_prod_';
+          $ids=['fpC4m4hIZdjZ','FHHAnnuO8txa','PvGa73emrY6e','jort2WSBWFwN','xPoP3xqp9n73','JaqLpRQCCeLi','wigXPiwRIME4','X52gn3ioRLKD','CR1whrYUxIxa','6ZCTzHFc6rpe','UXrldvixowK6','4tYQmbBuqaUI','sh8pT3wP9xtJ','QQX4SvRoRraC','0fmSE0TTFOX4','q1tqlAbpuSwG','3FPcyJaGb71k','ELUhqw9GhBJB','EbSPXUvABewV'];
+          $s=$db->prepare("SELECT t.id,t.season_id,t.status,t.end_at FROM {$p}external_references e JOIN {$p}tournaments t ON t.id=e.internal_id WHERE e.external_system='dartsatlas' AND e.external_entity_type='tournament' AND e.external_id=?");
+          $tids=[];
+          foreach($ids as $id){$s->bind_param('s',$id);$s->execute();$r=$s->get_result()->fetch_all(MYSQLI_ASSOC);if(count($r)!==1||$r[0]['status']!=='completed'||!$r[0]['end_at']||(int)$r[0]['season_id']!==3)throw new RuntimeException("Historical season incomplete: $id");$tids[]=(int)$r[0]['id'];}
+          $in=implode(',',$tids);
+          $q="SELECT v.id,v.leg_id,v.player_id,p.display_name,v.visit_number,v.score,v.darts_used,v.remaining_after,l.start_score,l.leg_number,l.starting_player_id,l.winner_player_id,l.match_id,m.best_of_legs,m.player_a_id,m.player_b_id,t.id tournament_id,t.name tournament,t.start_at FROM {$p}visits v JOIN {$p}matches m ON m.id=v.match_id JOIN {$p}tournaments t ON t.id=m.tournament_id JOIN {$p}legs l ON l.id=v.leg_id JOIN {$p}players p ON p.id=v.player_id WHERE m.tournament_id IN ($in) AND m.status='completed' ORDER BY l.match_id,l.leg_number,v.player_id,v.visit_number,v.id";
+          $legs=[];$out=[];$matchlegs=[];$n=0;$bogeys=[159,162,163,165,166,168,169];$finish=fn($s)=>$s>=2&&$s<=170&&!in_array($s,$bogeys,true);
+          foreach($db->query($q) as $r){$id=(int)$r['player_id'];$leg=(int)$r['leg_id'];$n++;$legs[$leg]['meta']=$r;$legs[$leg]['players'][$id][]=$r;$out[$id]??=['name'=>$r['display_name'],'legs'=>0,'wins'=>0,'first9_n'=>0,'first9_pts'=>0,'phase_n'=>0,'phase_pts'=>0,'phase_sq'=>0,'low'=>0,'high'=>0,'zero'=>0,'rebound26_n'=>0,'rebound26_100'=>0,'rebound26_pts'=>0,'high_streak'=>0,'bogey'=>0,'bogey_land_n'=>0,'finish_n'=>0,'finish_win'=>0,'single_finish_n'=>0,'single_finish_win'=>0,'ton_finish_n'=>0,'ton_finish_win'=>0,'fastest'=>null,'slowest'=>0,'won_30'=>0,'won_45'=>0,'behind9_n'=>0,'behind9_win'=>0,'behind100_n'=>0,'behind100_win'=>0,'pressure_n'=>0,'pressure_win'=>0,'steals'=>0,'lost_on_finish'=>0,'hold_n'=>0,'hold_win'=>0,'break_n'=>0,'break_win'=>0,'decider_n'=>0,'decider_win'=>0,'match_avg_n'=>0,'match_above_opp_loss'=>0,'match_below_opp_win'=>0,'tournament_stats'=>[],'opponents'=>[]];}
+          $ordered=0;$explicit=0;$inferred=0;$unresolved=0;
+          foreach($legs as $legId=>$L){
+            $m=$L['meta'];$ps=$L['players'];$winner=(int)$m['winner_player_id'];$a=(int)$m['player_a_id'];$b=(int)$m['player_b_id'];if(!isset($ps[$a],$ps[$b]))continue;
+            $early=[];$last=[];$matchlegs[(int)$m['match_id']][]=['winner'=>$winner,'a'=>$a,'b'=>$b,'best'=>(int)$m['best_of_legs'],'leg'=>(int)$m['leg_number']];
+            foreach([$a,$b] as $id){$x=&$out[$id];$x['legs']++;$x['wins']+=(int)($id===$winner);$prev=(int)$m['start_score'];$d=0;$first=0;$firstd=0;$streak=0;$last26=false;
+              foreach($ps[$id] as $v){$after=(int)$v['remaining_after'];$raw=(int)$v['score'];$used=(int)$v['darts_used'];$points=$prev-$after;$d+=$used;$tid=(int)$m['tournament_id'];$x['tournament_stats'][$tid]??=['name'=>$m['tournament'],'date'=>$m['start_at'],'pts'=>0,'darts'=>0];$x['tournament_stats'][$tid]['pts']+=$points;$x['tournament_stats'][$tid]['darts']+=$used;
+                if($d<=9){$first+=$points;$firstd+=$used;if($d===9){$early[$id]=$after;$x['first9_n']++;$x['first9_pts']+=$first;}}
+                if($last26&&$used===3&&$prev>170){$x['rebound26_n']++;$x['rebound26_pts']+=$points;$x['rebound26_100']+=(int)($points>=100);}
+                $last26=($prev>170&&$used===3&&$points===26);
+                if($prev>170&&$used===3){$x['phase_n']++;$x['phase_pts']+=$points;$x['phase_sq']+=$points*$points;$x['low']+=(int)($points<=26);$x['high']+=(int)($points>=100);$x['zero']+=(int)($points===0);$streak=$points>=100?$streak+1:0;$x['high_streak']=max($x['high_streak'],$streak);}
+                if($prev>170&&$after>=2&&$after<=170){$x['bogey_land_n']++;$x['bogey']+=(int)in_array($after,$bogeys,true);}
+                if($finish($prev)){$x['finish_n']++;$x['finish_win']+=(int)($after===0);if(($prev<=40&&$prev%2===0)||$prev===50){$x['single_finish_n']++;$x['single_finish_win']+=(int)($after===0);}if($prev>=100){$x['ton_finish_n']++;$x['ton_finish_win']+=(int)($after===0);}}
+                $prev=$after;
+              }
+              $last[$id]=$prev;
+              if($id===$winner&&$prev===0){if($x['fastest']===null||$d<$x['fastest']['darts'])$x['fastest']=['darts'=>$d,'tournament'=>$m['tournament'],'opponent'=>$out[$id===$a?$b:$a]['name']];$x['slowest']=max($x['slowest'],$d);$x['won_30']+=(int)($d<=30);$x['won_45']+=(int)($d>=45);}
+              unset($x);
+            }
+            foreach([$a,$b] as $id){$opp=$id===$a?$b:$a;$x=&$out[$id];if(isset($early[$id],$early[$opp])&&$early[$id]>$early[$opp]){$x['behind9_n']++;$x['behind9_win']+=(int)($winner===$id);if($early[$id]-$early[$opp]>=100){$x['behind100_n']++;$x['behind100_win']+=(int)($winner===$id);}}unset($x);}
+            $starter=(int)$m['starting_player_id'];$loser=$winner===$a?$b:$a;$nw=count($ps[$winner]);$nl=count($ps[$loser]);$candidate=$nw===$nl?$loser:($nw===$nl+1?$winner:0);
+            if($starter===$a||$starter===$b){$explicit++;if($candidate!==$starter){$unresolved++;continue;}}elseif($candidate){$starter=$candidate;$inferred++;}else{$unresolved++;continue;}
+            $ordered++;$other=$starter===$a?$b:$a;$out[$starter]['hold_n']++;$out[$starter]['hold_win']+=(int)($winner===$starter);$out[$other]['break_n']++;$out[$other]['break_win']+=(int)($winner===$other);
+            $remaining=[$a=>(int)$m['start_score'],$b=>(int)$m['start_score']];$ix=[$a=>0,$b=>0];$turn=$starter;
+            for($k=0;$k<$nw+$nl;$k++){$opp=$turn===$a?$b:$a;if(!isset($ps[$turn][$ix[$turn]]))break;$v=$ps[$turn][$ix[$turn]++];$before=$remaining[$turn];$after=(int)$v['remaining_after'];if($finish($before)&&$finish($remaining[$opp])){$out[$turn]['pressure_n']++;$out[$turn]['pressure_win']+=(int)($after===0);}if($after===0&&$finish($remaining[$opp])){$out[$turn]['steals']++;$out[$opp]['lost_on_finish']++;}$remaining[$turn]=$after;$turn=$opp;}
+          }
+          foreach($matchlegs as $ml){$first=$ml[0];$a=$first['a'];$b=$first['b'];$best=$first['best'];if($best>1&&$best%2===1&&count($ml)===$best){$w=$ml[count($ml)-1]['winner'];foreach([$a,$b] as $id){$out[$id]['decider_n']++;$out[$id]['decider_win']+=(int)($w===$id);}}}
+          $q="SELECT m.id,m.player_a_id a,m.player_b_id b,m.winner_player_id w,ma.average aa,mb.average ba FROM {$p}matches m JOIN {$p}match_statistics ma ON ma.match_id=m.id AND ma.player_id=m.player_a_id JOIN {$p}match_statistics mb ON mb.match_id=m.id AND mb.player_id=m.player_b_id WHERE m.tournament_id IN ($in) AND m.status='completed'";
+          foreach($db->query($q) as $r){$a=(int)$r['a'];$b=(int)$r['b'];$w=(int)$r['w'];if(!isset($out[$a],$out[$b]))continue;foreach([$a,$b] as $id){$opp=$id===$a?$b:$a;$x=&$out[$id];$x['opponents'][$opp]??=['name'=>$out[$opp]['name'],'n'=>0,'w'=>0];$x['opponents'][$opp]['n']++;$x['opponents'][$opp]['w']+=(int)($id===$w);if($r['aa']!==null&&$r['ba']!==null){$mine=(float)($id===$a?$r['aa']:$r['ba']);$theirs=(float)($id===$a?$r['ba']:$r['aa']);$x['match_avg_n']++;$x['match_above_opp_loss']+=(int)($mine>$theirs&&$id!==$w);$x['match_below_opp_win']+=(int)($mine<$theirs&&$id===$w);}unset($x);}}
+          foreach($out as &$x){
+            $x['first9_avg']=round($x['first9_pts']/max(1,$x['first9_n'])/3,2);$x['phase_avg']=round($x['phase_pts']/max(1,$x['phase_n']),2);$x['phase_sd']=round(sqrt(max(0,$x['phase_sq']/max(1,$x['phase_n'])-($x['phase_pts']/max(1,$x['phase_n']))**2)),2);$x['rebound_avg']=round($x['rebound26_pts']/max(1,$x['rebound26_n']),2);$x['finish_rate']=round(100*$x['finish_win']/max(1,$x['finish_n']),2);$x['pressure_rate']=round(100*$x['pressure_win']/max(1,$x['pressure_n']),2);
+            $ts=array_values($x['tournament_stats']);usort($ts,fn($a,$b)=>strcmp($a['date'],$b['date']));$half=intdiv(count($ts),2);$x['trend']=null;if($half>=3){$avg=fn($ss)=>round(3*array_sum(array_column($ss,'pts'))/max(1,array_sum(array_column($ss,'darts'))),2);$x['trend']=['early'=>$avg(array_slice($ts,0,$half)),'late'=>$avg(array_slice($ts,-$half)),'n_each'=>$half];}
+            $op=array_values($x['opponents']);$good=array_values(array_filter($op,fn($o)=>$o['n']>=4));usort($good,fn($a,$b)=>($b['w']/$b['n']<=>$a['w']/$a['n'])?:($b['n']<=>$a['n']));$x['favorite_rival']=$good[0]??null;$x['nemesis']=$good?end($good):null;unset($x['opponents'],$x['tournament_stats'],$x['phase_sq']);
+            echo 'DEEP_PLAYER='.json_encode($x,JSON_UNESCAPED_UNICODE)."\n";
+          }unset($x);
+          echo 'DEEP_TOTALS='.json_encode(['players'=>count($out),'visits'=>$n,'legs_with_visits'=>count($legs),'ordered'=>$ordered,'explicit'=>$explicit,'inferred'=>$inferred,'unresolved'=>$unresolved])."\n";
+          $db->rollback();
+          PHP
