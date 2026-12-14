@@ -106,6 +106,41 @@ final class UserAccountRepository
         return $row;
     }
 
+    /**
+     * Read-only authorization for the isolated TEST member-list endpoint.
+     * Identity and permissions stay canonical; TEST sessions are searched first.
+     * Never renew either environment's session or authorize a new write path.
+     */
+    public function findReadOnlyMemberListSession(string $token): ?array
+    {
+        if ($this->dataPrefix !== 'bd_test_' || $this->identityPrefix !== 'bd_prod_') {
+            throw new RuntimeException('Isolated TEST authorization required.');
+        }
+        $hash = hash('sha256', $token);
+        foreach ([$this->dataPrefix, $this->identityPrefix] as $sessionPrefix) {
+            $sql = $this->identitySelectSql(
+                'WHERE s.session_token_hash = ?
+                   AND s.revoked_at IS NULL
+                   AND s.expires_at > NOW()
+                   AND ua.is_active = 1
+                   AND ua.account_status = "active"
+                 LIMIT 1',
+                true,
+                $sessionPrefix
+            );
+            $statement = $this->connection->prepare($sql);
+            try {
+                $statement->bind_param('s', $hash);
+                $statement->execute();
+                $row = $statement->get_result()->fetch_assoc() ?: null;
+                if ($row !== null) return $row;
+            } finally {
+                $statement->close();
+            }
+        }
+        return null;
+    }
+
     public function updateEmail(int $userAccountId, string $email): void
     {
         $email = mb_strtolower(trim($email), 'UTF-8');
@@ -153,7 +188,7 @@ final class UserAccountRepository
         return ['token' => $token, 'expires_at' => $expiresAt];
     }
 
-    private function identitySelectSql(string $whereSql, bool $withSession): string
+    private function identitySelectSql(string $whereSql, bool $withSession, ?string $sessionPrefix = null): string
     {
         $users = $this->identityPrefix . 'user_accounts';
         $globalRoles = $this->identityPrefix . 'global_user_roles';
@@ -162,7 +197,7 @@ final class UserAccountRepository
         $identityClubs = $this->identityPrefix . 'clubs';
         $localPlayers = $this->dataPrefix . 'players';
         $localClubs = $this->dataPrefix . 'clubs';
-        $sessions = $this->identityPrefix . 'auth_sessions';
+        $sessions = ($sessionPrefix ?? $this->identityPrefix) . 'auth_sessions';
 
         if ($this->identityPrefix === $this->dataPrefix) {
             $adminClubIdsSql = "(SELECT GROUP_CONCAT(cur.club_id ORDER BY cur.club_id SEPARATOR ',')

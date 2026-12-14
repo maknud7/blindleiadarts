@@ -8,6 +8,8 @@ on:
     # alone cannot deploy changes to scoring or next-match on Render.
     paths:
       - 'apps/backend-v2/src/**'
+      - 'apps/api/member-onboarding.php'
+      - 'apps/api/src/Repository/UserAccountRepository.php'
       - 'apps/backend-v2/Dockerfile'
       - 'package.json'
       - 'package-lock.json'

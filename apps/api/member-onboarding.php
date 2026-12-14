@@ -146,7 +146,16 @@ try {
         $respond(['ok' => false, 'error' => ['code' => 'login_required', 'message' => 'Innlogging kreves.']], 401);
     }
     $users = new UserAccountRepository($database);
-    $currentUser = $users->findBySessionToken($sessionToken);
+    // TEST logins are issued by Node into bd_test_auth_sessions. Legacy PHP
+    // member reads must recognize them without touching shared PROD sessions.
+    // Do not extend this compatibility to role/account/invitation mutations.
+    $isolatedTestList = $request->method() === 'GET' && $action === 'list'
+        && $config->appEnv() === 'test'
+        && $prefix === 'bd_test_'
+        && $database->identityTablePrefix() === 'bd_prod_';
+    $currentUser = $isolatedTestList
+        ? $users->findReadOnlyMemberListSession($sessionToken)
+        : $users->findBySessionToken($sessionToken);
     if ($currentUser === null) {
         $respond(['ok' => false, 'error' => ['code' => 'invalid_session', 'message' => 'Sesjonen er ugyldig eller utløpt.']], 401);
     }
