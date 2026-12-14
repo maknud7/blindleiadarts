@@ -8,6 +8,7 @@ const state = {
   me: null,
   dashboard: null,
   token: localStorage.getItem("bd:token") || "",
+  identityState: "loading",
 };
 
 let runtimeReadyResolve;
@@ -21,6 +22,7 @@ function playerSnapshot() {
     me: state.me,
     dashboard: state.dashboard,
     token: state.token,
+    identityState: state.identityState,
   };
 }
 
@@ -120,6 +122,13 @@ function setStatus(message, tone = "info") {
 }
 
 function persistToken(token) {
+  if (state.token !== token) {
+    state.me = null;
+    state.dashboard = null;
+    state.identityState = token ? "loading" : "anonymous";
+    elements.statsGrid.innerHTML = '<p class="muted" role="status">Henter dine spillerdata …</p>';
+    elements.rankingList.innerHTML = "";
+  }
   state.token = token;
   if (token) localStorage.setItem("bd:token", token);
   else localStorage.removeItem("bd:token");
@@ -148,6 +157,7 @@ async function loadClubTournaments() {
 
 async function loadCurrentUser() {
   if (!state.token) {
+    state.identityState = "anonymous";
     state.me = null;
     state.dashboard = null;
     renderAuth();
@@ -157,6 +167,7 @@ async function loadCurrentUser() {
     return;
   }
 
+  const requestedToken = state.token;
   try {
     const sessionSnapshot = sharedApp?.session?.snapshot?.();
     const mePromise = sessionSnapshot?.resolved && sessionSnapshot.token === state.token && sessionSnapshot.user
@@ -168,17 +179,22 @@ async function loadCurrentUser() {
       mePromise,
       api("/me/dashboard", { auth: true }),
     ]);
-    state.me = user || null;
+    if (requestedToken !== state.token) return;
+    if (!user || !dashboardData?.dashboard) throw new Error("Spillerdata mangler i svaret.");
+    state.identityState = "ready";
+    state.me = user;
     state.dashboard = dashboardData.dashboard;
     renderAuth();
     renderDashboard();
     renderTournaments();
     emitPlayerData("user");
   } catch (error) {
+    if (requestedToken !== state.token) return;
     if (Number(error?.status || 0) === 401) {
       // Authentication is invalid only when the server explicitly says so.
       // A temporary 5xx/timeout must not log out a user who is checking in.
       persistToken("");
+      state.identityState = "anonymous";
       sharedApp?.session?.clear?.();
       state.me = null;
       state.dashboard = null;
@@ -191,6 +207,10 @@ async function loadCurrentUser() {
     }
     // Preserve existing identity, dashboard and registration states on failure.
     // A later refresh will reconcile the UI with canonical backend state.
+    if (!state.me || !state.dashboard) {
+      state.identityState = "error";
+      elements.registrationList.innerHTML = '<p class="muted" role="status">Kunne ikke hente påmeldinger. Prøv å oppdatere.</p>';
+    }
     emitPlayerData("user_refresh_error");
     setStatus(`Kunne ikke oppdatere spillerdata. Innloggingen er beholdt. ${error?.message || ""}`, "error");
   }
@@ -242,37 +262,18 @@ function renderAuth() {
 
 function renderDashboard() {
   if (!state.me || !state.dashboard) {
-    elements.statsGrid.innerHTML = `
-      <div class="stat-card"><small>Kamper</small><strong>-</strong></div>
-      <div class="stat-card"><small>Snitt per visit</small><strong>-</strong></div>
-      <div class="stat-card"><small>Legs vunnet</small><strong>-</strong></div>
-      <div class="stat-card"><small>Visits logget</small><strong>-</strong></div>
-    `;
-    elements.rankingList.innerHTML = `<div class="mini-card"><p class="muted">Logg inn for å se rangering og personlige tall.</p></div>`;
-    elements.registrationList.innerHTML = `<div class="mini-card"><p class="muted">Logg inn for å se egne påmeldinger.</p></div>`;
+    if (!state.token) {
+      elements.statsGrid.innerHTML = '<p class="muted">Logg inn for å se dine tall.</p>';
+      elements.rankingList.innerHTML = "";
+      elements.statsGrid.removeAttribute("aria-busy");
+    }
+    elements.registrationList.innerHTML = `<div class="mini-card"><p class="muted">${state.token ? "Henter dine påmeldinger …" : "Logg inn for å se egne påmeldinger."}</p></div>`;
     return;
   }
 
-  const stats = state.dashboard.stats || {};
-  const rankings = stats.rankings || [];
   const registrations = state.dashboard.registrations || [];
 
-  elements.statsGrid.innerHTML = `
-    <div class="stat-card"><small>Kamper</small><strong>${stats.matches_played || 0}</strong></div>
-    <div class="stat-card"><small>Seire</small><strong>${stats.matches_won || 0}</strong></div>
-    <div class="stat-card"><small>Legs vunnet</small><strong>${stats.legs_won || 0}</strong></div>
-    <div class="stat-card"><small>Snitt per visit</small><strong>${Number(stats.average_visit_score || 0).toFixed(2)}</strong></div>
-  `;
-
-  elements.rankingList.innerHTML = rankings.length
-    ? rankings.map((ranking) => `
-        <div class="list-item">
-          <div class="pill">${escapeHtml(ranking.ranking_type)}</div>
-          <p class="muted">${escapeHtml(ranking.scope_type)} · ${escapeHtml(ranking.points)} poeng${ranking.position ? ` · plass ${escapeHtml(ranking.position)}` : ""}</p>
-        </div>
-      `).join("")
-    : `<div class="mini-card"><p class="muted">Ingen rangeringer registrert ennå.</p></div>`;
-
+  // The home-dashboard module is the sole owner of statistics and ranking.
   elements.registrationList.innerHTML = registrations.length
     ? registrations.map((registration) => {
         const status = String(registration.status || "");
@@ -334,7 +335,7 @@ function renderTournaments() {
         } else if (status === "registered") {
           action = `<div class="stack"><p class="muted">Du har plass i turneringen.</p><button data-checkin="${tournament.id}">Sjekk inn</button><button class="ghost" data-withdraw="${tournament.id}">Meld av</button></div>`;
         } else if (!state.me) {
-          action = `<button disabled>Logg inn for å melde deg på</button>`;
+          action = `<button disabled>${state.token ? "Henter spillerstatus …" : "Logg inn for å melde deg på"}</button>`;
         } else if (registrationState === "open") {
           action = `<button data-register="${tournament.id}">Meld meg på</button>`;
         } else {
@@ -494,6 +495,7 @@ function bindEvents() {
     renderAuth();
     renderDashboard();
     renderTournaments();
+    emitPlayerData("anonymous");
     setStatus("Logget ut.", "success");
   });
 
