@@ -1,0 +1,109 @@
+name: Scolia bounded authentication check
+on:
+  push:
+    branches: [ops/scolia-auth-check-20261215]
+    paths: ['.github/workflows/scolia-auth-check-20261215.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated probe dependencies
+        run: npm install --prefix "$RUNNER_TEMP/scolia-probe" --ignore-scripts --no-audit --no-fund mysql2@3.24.4 ws@8.18.3
+      - name: Read canonical configuration and attempt non-forced handshake
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT || '3306' }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { createRequire } from 'node:module';
+          const require = createRequire(process.env.RUNNER_TEMP + '/scolia-probe/package.json');
+          const mysql = require('mysql2/promise');
+          const WebSocket = require('ws');
+          const report = (data) => console.log(JSON.stringify(data));
+          let db;
+          let targets = [];
+          let token = '';
+          try {
+            if (!process.env.DB_HOST || !process.env.DB_USERNAME || !process.env.DB_PASSWORD || !process.env.DB_NAME) {
+              report({status:'blocked_missing_database_configuration'});
+              process.exit(1);
+            }
+            db = await mysql.createConnection({
+              host: process.env.DB_HOST, port: Number(process.env.DB_PORT || 3306),
+              database: process.env.DB_NAME, user: process.env.DB_USERNAME,
+              password: process.env.DB_PASSWORD, connectTimeout: 7000
+            });
+            await db.query('SET TRANSACTION READ ONLY');
+            await db.beginTransaction();
+            const [clubs] = await db.query("SELECT id FROM bd_prod_clubs WHERE LOWER(name) LIKE '%blindleia%' OR LOWER(slug) LIKE '%blindleia%'");
+            if (clubs.length !== 1) {
+              report({status:'blocked_club_not_unique', matching_clubs:clubs.length});
+            } else {
+              const clubId = clubs[0].id;
+              const [settings] = await db.execute('SELECT enabled,access_token FROM bd_prod_scolia_club_settings WHERE club_id=? LIMIT 1',[clubId]);
+              token = String(settings[0]?.access_token || '').trim();
+              const [boards] = await db.execute("SELECT k.id,s.serial_number FROM bd_prod_scolia_board_settings s JOIN bd_prod_kiosks k ON k.id=s.kiosk_id WHERE k.club_id=? AND s.serial_number IS NOT NULL AND TRIM(s.serial_number)<>''",[clubId]);
+              const [active] = await db.execute("SELECT COUNT(*) AS n FROM bd_prod_tournaments WHERE club_id=? AND (status='in_progress' OR (status IN ('draft','ready') AND start_at BETWEEN DATE_SUB(NOW(3),INTERVAL 8 HOUR) AND DATE_ADD(NOW(3),INTERVAL 30 MINUTE)))",[clubId]);
+              const [leases] = await db.execute('SELECT COUNT(*) AS n FROM bd_prod_scolia_test_leases l JOIN bd_prod_kiosks k ON k.id=l.physical_kiosk_id WHERE k.club_id=? AND l.expires_at>NOW(3)',[clubId]);
+              targets = [...new Set(boards.map(x=>String(x.serial_number).trim()).filter(Boolean))];
+              report({status:'configuration_read',token_configured:!!token,enabled:Number(settings[0]?.enabled)===1,registered_boards:targets.length,active_tournament:Number(active[0]?.n)>0,active_test_lease:Number(leases[0]?.n)>0});
+              if (Number(active[0]?.n)>0 || Number(leases[0]?.n)>0) {
+                report({status:'skipped_active_tournament_or_lease'}); targets=[];
+              } else if (!token || targets.length===0) {
+                report({status:'blocked_missing_token_or_serial'}); targets=[];
+              } else if (targets.length>2) {
+                report({status:'blocked_unexpected_inventory'}); targets=[];
+              }
+            }
+          } catch {
+            report({status:'database_read_failed'}); process.exitCode=1; targets=[];
+          } finally {
+            if(db) {try{await db.rollback();}catch{} try{await db.end();}catch{}}
+          }
+          function probe(serial) {
+            return new Promise(resolve => {
+              let socket; let done=false; let opened=false;
+              const finish=(result)=>{
+                if(done)return; done=true; clearTimeout(timer);
+                try{if(socket?.readyState===WebSocket.OPEN)socket.close(1000);else if(socket?.readyState===WebSocket.CONNECTING)socket.terminate();}catch{}
+                resolve(result);
+              };
+              const timer=setTimeout(()=>finish({status:opened?'upgrade_without_hello':'timeout'}),8000);
+              try {
+                const url=new URL('wss://game.scoliadarts.com/api/v1/external');
+                url.searchParams.set('serialNumber',serial);
+                url.searchParams.set('accessToken',token);
+                // Never force ownership, issue a command, or retry.
+                socket=new WebSocket(url,{handshakeTimeout:6500,followRedirects:false});
+                socket.on('open',()=>{opened=true;});
+                socket.on('message',data=>{
+                  try {
+                    const type=String(JSON.parse(data.toString()).type || '').toUpperCase();
+                    if(type==='HELLO_CLIENT') finish({status:'provider_hello_received'});
+                  } catch {}
+                });
+                socket.on('unexpected-response',(_req,res)=>{
+                  const code=Number(res.statusCode);
+                  res.resume();
+                  finish({status:'upgrade_rejected',http_status:code});
+                });
+                socket.on('close',code=>finish({status:'closed_before_hello',close_code:Number(code),upgrade_received:opened}));
+                socket.on('error',()=>finish({status:'transport_error',upgrade_received:opened}));
+              } catch {finish({status:'transport_error'});}
+            });
+          }
+          for (let i=0;i<targets.length;i++) {
+            const result=await probe(targets[i]);
+            report({unit:i+1,...result});
+          }
+          if(targets.length===0)report({status:'authentication_not_tested'});
+          NODE
