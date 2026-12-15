@@ -74,3 +74,62 @@ test("bridge health reads the active runtime prefix and reports fresh connectivi
   assert.equal(state.boards[0].heartbeat_fresh, true);
   assert.ok(queries.some((sql) => sql.includes("FROM `bd_test_scolia_board_runtime`")));
 });
+
+
+test("health separates registered manual hardware from eligible live boards and historical authentication", async () => {
+  const queries = [];
+  const db = {
+    async query(sql) {
+      queries.push(sql);
+      if (sql.includes("FROM `bd_prod_tournaments`")) return [{ club_id: "1", tournament_active: 0, next_start_at: "2026-12-21 18:30:00" }];
+      if (sql.includes("AS enabled_clubs")) return [{ enabled_clubs: 1, token_clubs: 1, enabled_token_clubs: 1 }];
+      if (sql.includes("AS registered_boards")) return [{ registered_boards: 2 }];
+      if (sql.includes("AS last_hello_at")) {
+        return [{ last_hello_at: sql.includes("FROM `bd_prod_scolia_board_settings`") && sql.includes("`bd_test_scolia_events`")
+          ? "2026-12-10 18:00:00" : "2026-12-09 18:00:00" }];
+      }
+      if (sql.includes("FROM `bd_prod_scolia_board_settings`")) return [];
+      throw new Error("Unexpected SQL: " + sql);
+    },
+    async execute() { throw new Error("health must not write"); },
+  };
+  const repo = new MySqlScoliaBridgeRepository(new FakeSessions(db), "bd_test_", "bd_prod_");
+  const state = await repo.bridgeHealthState(true);
+  assert.equal(state.registered_scolia_boards, 2);
+  assert.equal(state.configured_boards, 0);
+  assert.equal(state.scolia_enabled, true);
+  assert.equal(state.access_token_configured, true);
+  assert.equal(state.authentication_status, "not_verified");
+  assert.equal(state.authentication_verified, null);
+  assert.equal(state.last_successful_handshake_recorded_at, "2026-12-10 18:00:00");
+  assert.equal(state.authentication_evidence, "historical_hello_client");
+  assert.equal(state.bridge_status, "sleeping");
+  assert.equal(state.bridge_required, false);
+  assert.deepEqual(state.boards, []);
+  const inventory = queries.find((sql) => sql.includes("AS registered_boards"));
+  assert.ok(!inventory.includes("s.mode"));
+  assert.ok(!queries.some((sql) => sql.includes("scolia_board_runtime")));
+});
+
+test("health does not claim verification or invent registered boards when no token or serial exists", async () => {
+  const db = {
+    async query(sql) {
+      if (sql.includes("AS enabled_clubs")) return [{ enabled_clubs: 0, token_clubs: 0, enabled_token_clubs: 0 }];
+      if (sql.includes("AS registered_boards")) return [{ registered_boards: 0 }];
+      if (sql.includes("AS last_hello_at")) throw new Error("No history query needed for zero registered boards");
+      return [];
+    },
+    async execute() { throw new Error("health must not write"); },
+  };
+  const repo = new MySqlScoliaBridgeRepository(new FakeSessions(db), "bd_prod_", "bd_prod_");
+  const state = await repo.bridgeHealthState(true);
+  assert.equal(state.registered_scolia_boards, 0);
+  assert.equal(state.configured_boards, 0);
+  assert.equal(state.scolia_enabled, false);
+  assert.equal(state.access_token_configured, false);
+  assert.equal(state.authentication_status, "not_configured");
+  assert.equal(state.authentication_verified, null);
+  assert.equal(state.last_successful_handshake_recorded_at, null);
+  assert.equal(state.authentication_evidence, "none");
+  assert.equal(state.bridge_status, "sleeping");
+});
