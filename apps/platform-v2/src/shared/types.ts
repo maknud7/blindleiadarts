@@ -171,6 +171,7 @@ export type PlayerScore = {
   display_name: string;
   remaining: number;
   legs_won: number;
+  favorite_double?: string | number | null;
 };
 
 export type Visit = {

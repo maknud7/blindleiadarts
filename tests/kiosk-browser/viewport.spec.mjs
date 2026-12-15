@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { checkoutRoute, checkoutAfterDarts } from "../../apps/platform-v2/src/kiosk/scoliaCheckout.ts";
 
 // This harness renders the ACTUAL React KioskWorkspace and its production CSS,
 // but intercepts every /api/* request locally. No account, PROD pairing, TEST
@@ -12,7 +13,7 @@ function fixture(options = {}) {
       code: "QA-MANUAL",
       name: "Skive 1",
       board_number: 1,
-      scoring_mode: "manual",
+      scoring_mode: options.scoringMode ?? "manual",
       club: { id: 3, name: "Blindleia Dartklubb", slug: "blindleia-dartklubb" },
     },
     active_tournament: { id: 10, name: "QA turnering med langt norsk navn", status: "in_progress" },
@@ -23,7 +24,7 @@ function fixture(options = {}) {
       current_player_id: options.currentPlayerId ?? 101,
       best_of_legs: options.bestOfLegs ?? 3,
       round_label: "Gruppespill - runde 1",
-      player_a: { id: 101, display_name: options.playerAName ?? "Spiller A med et ekstraordinært langt navn", remaining: options.playerARemaining ?? 301, legs_won: 0 },
+      player_a: { id: 101, display_name: options.playerAName ?? "Spiller A med et ekstraordinært langt navn", remaining: options.playerARemaining ?? 301, legs_won: 0, favorite_double: options.favoriteDouble ?? null },
       player_b: { id: 102, display_name: options.playerBName ?? "Spiller B med et tilsvarende langt navn", remaining: options.playerBRemaining ?? 321, legs_won: 0 },
       recent_visits: [
         { id: 1, player_id: 102, player_name: "Spiller B med et tilsvarende langt navn", visit_number: 2, score: 100, remaining_after: 321, darts_used: 3 },
@@ -47,6 +48,7 @@ async function startMockKiosk(browser, size, options = {}) {
   const requests = [];
   const errors = [];
   let canonicalTurn = options.currentPlayerId ?? 101;
+  let mockScoliaBoard = options.scoliaBoard ?? null;
   let stateReadCount = 0;
   let signalStaleReadStarted;
   let releaseStaleRead;
@@ -80,7 +82,8 @@ async function startMockKiosk(browser, size, options = {}) {
     const isStateRead = path.endsWith("/kiosks/QA-MANUAL/state");
     const data = path.endsWith("/health")
       ? { status: "ok", environment: "test" }
-      : isStateRead ? fixture({ ...options, currentPlayerId: canonicalTurn }) : {};
+      : isStateRead ? fixture({ ...options, currentPlayerId: canonicalTurn })
+      : path.endsWith("/scolia/status") ? { board: mockScoliaBoard, match_id: 42 } : {};
     if (isStateRead && options.holdPreSavePoll && ++stateReadCount === 2) {
       // Preserve a server answer generated BEFORE the bust. Let it arrive
       // only AFTER the client has applied an optimistic turn and POST succeeded.
@@ -92,9 +95,9 @@ async function startMockKiosk(browser, size, options = {}) {
 
   const response = await page.goto(ORIGIN + "/v2/kiosk/", { waitUntil: "domcontentloaded" });
   expect(response?.ok()).toBeTruthy();
-  await expect(page.getByText(options.matchStatus === "assigned" ? "Start kamp" : "Registrer kast")).toBeVisible();
+  await expect(page.getByText(options.matchStatus === "assigned" ? "Start kamp" : options.scoringMode === "scolia" ? "Scolia live" : "Registrer kast", { exact: true })).toBeVisible();
   await expect(page.locator(".kiosk-shell")).toHaveAttribute("data-kiosk-layout", /^(fit|scroll)$/);
-  return { context, page, requests, errors, staleReadStarted, releaseStaleRead };
+  return { context, page, requests, errors, staleReadStarted, releaseStaleRead, setScoliaBoard: (board) => { mockScoliaBoard = board; } };
 }
 
 async function reachControl(page, locator) {
@@ -367,3 +370,67 @@ test("per-dart bust uses first busting dart and ignores later darts optimistical
     expect(errors).toEqual([]);
   } finally { await context.close(); }
 });
+
+
+test("checkout advice produces legal double-out routes within the available darts", () => {
+  const finish = (label) => label === "BULL" || /^D(?:[1-9]|1[0-9]|20)$/.test(label);
+  const points = (label) => label === "BULL" ? 50 : label === "25" ? 25 : Number(label.slice(1)) * ({ S: 1, D: 2, T: 3 }[label[0]] || 0);
+  const setup = [25, 50, ...Array.from({length: 20}, (_, i) => i + 1).flatMap(n => [n, n*2, n*3])];
+  const doubles = [50, ...Array.from({length:20},(_,i)=>(i+1)*2)];
+  function possible(rest, darts) {
+    return doubles.includes(rest) || (darts > 1 && setup.some(n => rest-n > 1 && possible(rest-n,darts-1)));
+  }
+  for (let rest = 2; rest <= 170; rest++) for (let darts = 1; darts <= 3; darts++) {
+    const route = checkoutRoute(rest, darts);
+    expect(Boolean(route.length), `rest ${rest}, darts ${darts}`).toBe(possible(rest,darts));
+    if (route.length) {
+      expect(route.length).toBeLessThanOrEqual(darts);
+      expect(route.reduce((sum, dart) => sum + points(dart), 0)).toBe(rest);
+      expect(finish(route.at(-1))).toBe(true);
+    }
+  }
+  expect(checkoutRoute(170, 3)).toEqual(["T20", "T20", "BULL"]);
+  expect(checkoutRoute(40, 3, "D16")).toEqual(["D20"]);
+  expect(checkoutRoute(96, 3, "D16")).toEqual(["T16", "S16", "D16"]);
+  expect(checkoutAfterDarts(96, [{m:"S",v:16}], "D16")).toEqual(["T16", "D16"]);
+  expect(checkoutAfterDarts(96, [{m:"S",v:16},{m:"T",v:16}], "D16")).toEqual(["D16"]);
+  expect(checkoutAfterDarts(32, [{m:"S",v:20},{m:"S",v:20}])).toEqual([]);
+  expect(checkoutAfterDarts(32, [{m:"D",v:16}])).toEqual([]);
+  expect(checkoutAfterDarts(100, [{m:"S",v:1},{m:"S",v:1},{m:"S",v:1}])).toEqual([]);
+});
+
+test("manual kiosk never shows checkout advice even on a finish", async ({ browser }) => {
+  const { context, page } = await startMockKiosk(browser, { width: 768, height: 1024 }, { playerARemaining: 96, favoriteDouble: "D16" });
+  try {
+    await expect(page.locator(".scolia-checkout-hint")).toHaveCount(0);
+    await expect(page.locator(".scolia-checkout-slot")).toHaveCount(0);
+    await expect(page.getByText("Registrer kast", { exact: true })).toBeVisible();
+  } finally { await context.close(); }
+});
+
+for (const size of [{width:768,height:1024},{width:500,height:720}]) {
+  test(`Scolia checkout updates for each dart and disappears on fallback at ${size.width}x${size.height}`, async ({ browser }, testInfo) => {
+    const connected = { mode:"live", effective_scoring_mode:"scolia", connection_state:"connected", board_status:"Online", physical_available:true, fallback_active:false, needs_reconciliation:false };
+    const {context,page,setScoliaBoard,errors} = await startMockKiosk(browser,size,{ scoringMode:"scolia", playerARemaining:96, favoriteDouble:"D16", scoliaBoard:connected });
+    try {
+      const hint = page.locator(".player-tile.active .scolia-checkout-hint");
+      await expect(hint).toContainText("Utgang · 96");
+      await expect(hint).toContainText("T16 · S16 · D16");
+      await expect(page.locator(".player-tile:not(.active) .scolia-checkout-hint")).toHaveCount(0);
+      await reachControl(page,hint);
+      await page.screenshot({path:testInfo.outputPath("scolia-checkout-"+size.width+".png"),animations:"disabled"});
+      setScoliaBoard({...connected,buffer:{match_id:42,player_id:101,darts:[{m:"S",v:16}]}});
+      await expect(hint).toContainText("Utgang · 80");
+      await expect(hint).toContainText("T16 · D16");
+      setScoliaBoard({...connected,buffer:{match_id:42,player_id:101,darts:[{m:"S",v:16},{m:"T",v:16}]}});
+      await expect(hint).toContainText("Utgang · 32");
+      await expect(hint).toContainText("D16");
+      setScoliaBoard({...connected,buffer:{match_id:42,player_id:102,darts:[{m:"T",v:20}]}});
+      await expect(hint).toHaveCount(0);
+      setScoliaBoard({...connected, fallback_active:true, needs_reconciliation:true, effective_scoring_mode:"manual"});
+      await expect(page.locator(".scolia-checkout-slot")).toHaveCount(0);
+      await expect(page.getByText("Registrer kast",{exact:true})).toBeVisible();
+      expect(errors).toEqual([]);
+    } finally {await context.close();}
+  });
+}
