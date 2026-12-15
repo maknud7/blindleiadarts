@@ -223,6 +223,58 @@ export class MySqlScoliaBridgeRepository {
         const next = nullableString(row.next_start_at);
         if (next !== null && (nextTournamentStartAt === null || next < nextTournamentStartAt)) nextTournamentStartAt = next;
       }
+      // Inventory is independent of scoring mode and tournament activity. Never
+      // select token values or serial numbers into the public health payload.
+      const clubSettings = (await db.query<QueryResultRow>(
+        `SELECT COUNT(*) AS settings_count,
+                COALESCE(SUM(CASE WHEN enabled=1 THEN 1 ELSE 0 END),0) AS enabled_clubs,
+                COALESCE(SUM(CASE WHEN access_token IS NOT NULL AND TRIM(access_token)<>'' THEN 1 ELSE 0 END),0) AS token_clubs,
+                COALESCE(SUM(CASE WHEN enabled=1 AND access_token IS NOT NULL AND TRIM(access_token)<>'' THEN 1 ELSE 0 END),0) AS enabled_token_clubs
+           FROM ${this.table(this.hardwarePrefix, "scolia_club_settings")}`,
+      ))[0] ?? {};
+      const inventory = (await db.query<QueryResultRow>(
+        `SELECT COUNT(DISTINCT UPPER(TRIM(s.serial_number))) AS registered_boards
+           FROM ${this.table(this.hardwarePrefix, "scolia_board_settings")} s
+           INNER JOIN ${this.table(this.hardwarePrefix, "kiosks")} k ON k.id=s.kiosk_id
+          WHERE s.serial_number IS NOT NULL AND TRIM(s.serial_number)<>''`,
+      ))[0] ?? {};
+      const registeredBoards = numberValue(inventory.registered_boards);
+      const enabledClubs = numberValue(clubSettings.enabled_clubs);
+      const tokenClubs = numberValue(clubSettings.token_clubs);
+      const enabledTokenClubs = numberValue(clubSettings.enabled_token_clubs);
+
+      // Historical provider HELLO_CLIENT is evidence of an earlier handshake,
+      // not a verification of the currently stored service-account token.
+      // Use only mapped physical kiosks, including TEST aliases, and expose
+      // processing time as such. Do not wake the bridge or acquire a lease.
+      let lastHandshakeRecordedAt: string | null = null;
+      if (registeredBoards > 0) {
+        const prodHello = await db.query<QueryResultRow>(
+          `SELECT MAX(e.processed_at) AS last_hello_at
+             FROM ${this.table(this.hardwarePrefix, "scolia_board_settings")} s
+             INNER JOIN ${this.table(this.hardwarePrefix, "kiosks")} k ON k.id=s.kiosk_id
+             INNER JOIN ${this.table(this.hardwarePrefix, "scolia_events")} e ON e.kiosk_id=k.id
+            WHERE s.serial_number IS NOT NULL AND TRIM(s.serial_number)<>''
+              AND e.event_type='HELLO_CLIENT' AND e.processing_status='processed'`,
+        );
+        lastHandshakeRecordedAt = nullableString(prodHello[0]?.last_hello_at);
+        if (testPrefix !== this.hardwarePrefix) {
+          const testHello = await db.query<QueryResultRow>(
+            `SELECT MAX(e.processed_at) AS last_hello_at
+               FROM ${this.table(this.hardwarePrefix, "scolia_board_settings")} s
+               INNER JOIN ${this.table(this.hardwarePrefix, "kiosks")} k ON k.id=s.kiosk_id
+               INNER JOIN ${this.table(testPrefix, "kiosks")} t ON t.source_kiosk_id=k.id
+               INNER JOIN ${this.table(testPrefix, "scolia_events")} e ON e.kiosk_id=t.id
+              WHERE s.serial_number IS NOT NULL AND TRIM(s.serial_number)<>''
+                AND e.event_type='HELLO_CLIENT' AND e.processing_status='processed'`,
+          );
+          const testAt = nullableString(testHello[0]?.last_hello_at);
+          if (testAt !== null && (lastHandshakeRecordedAt === null || testAt > lastHandshakeRecordedAt)) {
+            lastHandshakeRecordedAt = testAt;
+          }
+        }
+      }
+
       const configured = await db.query<QueryResultRow>(
         `SELECT k.id AS physical_kiosk_id,k.club_id,k.board_number,k.name,l.test_kiosk_id,l.expires_at
            FROM ${this.table(this.hardwarePrefix, "scolia_board_settings")} s
@@ -308,6 +360,17 @@ export class MySqlScoliaBridgeRepository {
         heartbeat_stale_after_seconds: 60,
         latest_heartbeat_at: latestHeartbeatAt,
         latest_heartbeat_age_seconds: latestHeartbeatAge,
+        // configured_boards retains its existing meaning: eligible live boards.
+        registered_scolia_boards: registeredBoards,
+        scolia_enabled: enabledClubs > 0,
+        access_token_configured: tokenClubs > 0,
+        scolia_enabled_clubs: enabledClubs,
+        scolia_token_configured_clubs: tokenClubs,
+        scolia_enabled_clubs_with_token: enabledTokenClubs,
+        authentication_status: tokenClubs === 0 ? "not_configured" : "not_verified",
+        authentication_verified: null,
+        last_successful_handshake_recorded_at: lastHandshakeRecordedAt,
+        authentication_evidence: lastHandshakeRecordedAt === null ? "none" : "historical_hello_client",
         configured_boards: configured.length,
         expected_active_boards: expectedActiveCount,
         fresh_heartbeat_boards: freshHeartbeatCount,
