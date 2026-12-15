@@ -31,7 +31,11 @@
   .scolia-darts-v2 > div { min-height:72px; }
 }
 
-/* Only rendered for the active, connected Scolia player. Keep the score dominant. */
+/* Reserve the same space for both Scolia tiles; never resize the manual kiosk. */
+.match-view.scolia-checkout-layout .versus { flex-basis:clamp(178px,24dvh,208px); }
+.kiosk-shell[data-kiosk-layout="scroll"] .match-view.scolia-checkout-layout .versus { flex-basis:auto; height:clamp(178px,24dvh,208px); min-height:178px; }
+.scolia-checkout-slot { flex:0 0 32px; min-width:0; width:100%; display:grid; place-items:center; }
+/* Only the active, connected Scolia player has visible advice. */
 .scolia-checkout-hint {
   display:flex;
   align-items:center;
