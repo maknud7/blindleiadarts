@@ -7,9 +7,9 @@ const doubles: Target[] = Array.from({ length: 20 }, (_, i) => {
   // Prefer familiar doubles and those leaving an even double after a single.
   const preferred = [16, 20, 12, 10, 8, 18, 4, 6, 14, 2];
   const rank = preferred.indexOf(n);
-  return { label: "D" + n, points: n * 2, double: true, setupCost: 110 - n, finishCost: rank < 0 ? 20 + (20 - n) : rank };
+  return { label: "D" + n, points: n * 2, double: true, setupCost: 180 - n, finishCost: rank < 0 ? 20 + (20 - n) : rank };
 });
-const bull: Target = { label: "BULL", points: 50, double: true, setupCost: 130, finishCost: 45 };
+const bull: Target = { label: "BULL", points: 50, double: true, setupCost: 150, finishCost: 65 };
 const finishTargets = [...doubles, bull];
 const setupTargets: Target[] = [
   ...Array.from({ length: 20 }, (_, i) => ({ label: "T" + (20 - i), points: 3 * (20 - i), double: false, setupCost: 25 + i, finishCost: 0 })),
@@ -48,14 +48,17 @@ export function checkoutRoute(rest: number, dartsLeft: number, favorite?: string
   if (!Number.isInteger(rest) || rest < 2 || rest > 170 || !Number.isInteger(dartsLeft) || dartsLeft < 1 || dartsLeft > 3) return [];
   const normalized = String(favorite ?? "").trim().toUpperCase();
   const preferred = /^(D)?([1-9]|1[0-9]|20)$/.test(normalized) ? "D" + normalized.replace(/^D/, "") : normalized === "BULL" || normalized === "D25" || normalized === "25" ? "BULL" : "";
+  // A straight ordinary double is always the natural first choice.
+  const directDouble = doubles.find(t => t.points === rest);
+  if (directDouble) return [directDouble.label];
   let best: Target[] = [];
   let bestCost = Infinity;
   function consider(route: Target[]) {
     const finish = route[route.length - 1]!;
-    // Shortest valid checkout always wins, even when a longer favorite exists.
-    // Penalize setup doubles; avoid double-double when a sensible single/triple route exists.
-    const cost = route.length * 1000 + route.slice(0, -1).reduce((sum, t) => sum + t.setupCost, 0)
-      + finish.finishCost * 2 - (finish.label === preferred ? 40 : 0);
+    // Prefer short routes, with room for one extra dart to leave a favorite
+    // via ordinary singles/triples. Avoid setup doubles and unnecessary bull.
+    const cost = route.length * 100 + route.slice(0, -1).reduce((sum, t) => sum + t.setupCost, 0)
+      + finish.finishCost * 2 - (finish.label === preferred ? 130 : 0);
     if (cost < bestCost) { best = route; bestCost = cost; }
   }
   function search(remaining: number, path: Target[], slots: number) {
