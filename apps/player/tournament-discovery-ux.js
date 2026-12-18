@@ -25,6 +25,8 @@ let detailRevision = 0;
 let resultSelection = "all";
 let resultData = null;
 let resultError = "";
+let detailCheckinTimer = null;
+let detailCheckinRevision = 0;
 
 function token(){ return localStorage.getItem("bd:token") || ""; }
 function clubId(){ return Number(document.getElementById("clubSelect")?.value || localStorage.getItem("bd:playerClubId") || 0); }
@@ -48,6 +50,7 @@ function publicStatus(t){
 function regFor(t){ return registrations.find(r=>Number(r.tournament_id)===Number(t.id)) || null; }
 function isFinished(t){ return ["completed","archived","cancelled","canceled"].includes(String(t?.status||"").toLowerCase()) || (!!t?.end_at && parseDate(t.end_at)?.getTime() < Date.now()); }
 function isUpcoming(t){ return !isFinished(t); }
+function showsGroups(t){ return ["ready","in_progress","completed","archived"].includes(String(t?.status||"").toLowerCase()); }
 function isMine(t){
   const tournamentId=String(t?.id||"");
   const played=confirmedPlayedIds.has(tournamentId);
@@ -119,7 +122,7 @@ style.textContent=`
   .tdx-results{display:grid;gap:12px;min-width:0}.tdx-results h3{margin:0}.tdx-result-switch{display:flex;gap:8px}.tdx-result-switch button{flex:1;min-height:44px;border:1px solid #c9d8e6;background:#fff;color:#174f91;box-shadow:none;border-radius:10px}.tdx-result-switch button[aria-pressed=true]{background:#174f91;color:#fff}.tdx-result-picker{display:grid;gap:5px;font-size:13px;color:#526b82}.tdx-result-picker select{width:100%;min-height:44px}.tdx-result-counts{display:flex;gap:8px;flex-wrap:wrap}.tdx-result-counts span{flex:1;min-width:65px;padding:9px;background:#f4f7fa;border-radius:8px;text-align:center;font-size:12px;color:#526b82}.tdx-result-counts strong{display:block;font-size:20px;color:#0b2b50}.tdx-result-list{display:grid;gap:8px}.tdx-results .tdx-result-match{display:grid!important;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px 10px;align-items:center;background:#fff!important;color:#0b2b50!important;border:1px solid #dce5ed!important;border-radius:12px!important;min-height:80px;width:100%;text-align:left;box-shadow:none!important;padding:10px!important}.tdx-result-match>small{grid-column:1/-1;color:#647991;font-size:11px}.tdx-result-side{min-width:0;display:grid;gap:4px;font-size:13px;overflow-wrap:anywhere}.tdx-result-side:last-child{text-align:right}.tdx-result-side>span{font-size:11px;color:#647991}.tdx-result-side.is-winner>b{color:#176b35}.tdx-result-score{font-size:20px;white-space:nowrap;font-variant-numeric:tabular-nums}.tdx-section{background:#fff;border:1px solid #dce5ed;border-radius:18px;padding:16px}.tdx-section h3{margin:0 0 12px;color:#0b2b50;font-size:18px}
   .tdx-person{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 0;border-top:1px solid #e7edf2}.tdx-person:first-of-type{border-top:0}.tdx-person strong{color:#0b2b50}.tdx-person small{color:#788a9c}
   .tdx-actions{position:fixed;left:0;right:0;bottom:0;background:rgba(255,255,255,.96);backdrop-filter:blur(14px);border-top:1px solid #dce5ed;padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:grid;gap:8px}
-  .tdx-actions button{min-height:50px;border-radius:14px;font-size:17px;font-weight:850}.tdx-actions .ghost{background:#fff;color:#0b2b50;border:1px solid #d7e1e9}
+  .tdx-actions button{min-height:50px;border-radius:14px;font-size:17px;font-weight:850}.tdx-actions .ghost{background:#fff;color:#0b2b50;border:1px solid #d7e1e9}.tdx-actions button:disabled{background:#e7edf4!important;color:#7d8da0!important;border-color:#d7e0e8!important;box-shadow:none!important;cursor:not-allowed!important}
   @media(min-width:760px){.tdx-detail{height:min(900px,92vh);margin:auto;border-radius:24px;overflow:hidden}.tdx-actions{position:sticky;bottom:0}.tdx-page-head{top:0}}
 `;
 style.textContent += `
@@ -213,6 +216,7 @@ function rowHtml(t){
 }
 
 async function openDetail(id){
+  clearTimeout(detailCheckinTimer);
   const revision=++detailRevision;
   resultData=null;resultError="";resultSelection="all";
   dialog.dataset.tournamentId=String(id);
@@ -222,12 +226,13 @@ async function openDetail(id){
   catch(error){ if(revision!==detailRevision||!dialog.open)return; dialog.innerHTML=`<div class="tdx-page"><div class="tdx-page-head"><button class="tdx-back">‹</button><div class="tdx-page-title"><h2>Kunne ikke åpne turneringen</h2><p>${esc(error.message)}</p></div></div></div>`; dialog.querySelector('.tdx-back')?.addEventListener('click',()=>dialog.close()); }
 }
 function renderDetail(t,players,matches,reg,tab){
-  const completed=matches.filter(m=>String(m.status)==="completed"); const participantCount=players.filter(p=>String(p.status)!=="withdrawn").length; const finished=isFinished(t);
+  clearTimeout(detailCheckinTimer);
+  const completed=matches.filter(m=>String(m.status)==="completed"); const participantCount=players.filter(p=>String(p.status)!=="withdrawn").length; const finished=isFinished(t); const groupsVisible=showsGroups(t);
   const preservedAdminTab=dialog.querySelector(".tdx-admin-tab");
   if(preservedAdminTab) preservedAdminTab.classList.remove("active");
   dialog.innerHTML=`<div class="tdx-page"><div class="tdx-page-head"><button class="tdx-back">‹</button><div class="tdx-page-title"><h2>${esc(t.name)}</h2><p>${esc(fmtDate(t.start_at))}${fmtTime(t.start_at)?` · ${esc(fmtTime(t.start_at))}`:""}</p></div></div>
-    <nav class="tdx-detail-tabs" aria-label="Turneringsvisning">${["completed","archived"].includes(String(t.status))?`<button class="${tab==="results"?"active":""}" data-tab="results">Resultater</button>`:""}<button class="${tab==="overview"?"active":""}" data-tab="overview">Oversikt</button><button data-tab="groups">Grupper</button><button class="${tab==="players"?"active":""}" data-tab="players">Deltakere</button></nav>
-    <div class="tdx-content"><div class="tdx-hero"><div class="tdx-status-row"><span class="tdx-pill">${esc(publicStatus(t))}</span>${reg&&!finished?`<span class="tdx-pill">${esc(statusLabel(reg.status))}</span>`:""}</div><h1>${esc(t.name)}</h1><div class="tdx-facts"><div class="tdx-fact"><small>Når</small><strong>${esc(fmtLong(t.start_at))}</strong></div><div class="tdx-fact"><small>Deltakere</small><strong>${participantCount}</strong></div><div class="tdx-fact"><small>Kamper</small><strong>${matches.length}</strong></div><div class="tdx-fact"><small>Ferdige</small><strong>${completed.length}</strong></div></div></div>
+    <nav class="tdx-detail-tabs" aria-label="Turneringsvisning">${["completed","archived"].includes(String(t.status))?`<button class="${tab==="results"?"active":""}" data-tab="results">Resultater</button>`:""}<button class="${tab==="overview"?"active":""}" data-tab="overview">Oversikt</button>${groupsVisible?`<button data-tab="groups">Grupper</button>`:""}<button class="${tab==="players"?"active":""}" data-tab="players">Deltakere</button></nav>
+    <div class="tdx-content"><div class="tdx-hero"><div class="tdx-status-row"><span class="tdx-pill">${esc(publicStatus(t))}</span>${reg&&!finished?`<span class="tdx-pill">${esc(statusLabel(reg.status))}</span>`:""}</div><h1>${esc(t.name)}</h1><div class="tdx-facts"><div class="tdx-fact"><small>Når</small><strong>${esc(fmtLong(t.start_at))}</strong></div><div class="tdx-fact"><small>Deltakere</small><strong>${participantCount}</strong></div>${groupsVisible?`<div class="tdx-fact"><small>Kamper</small><strong>${matches.length}</strong></div><div class="tdx-fact"><small>Ferdige</small><strong>${completed.length}</strong></div>`:""}</div></div>
     ${tab==="results"?`<section class="tdx-section tdx-results"><p class="muted">Henter resultater …</p></section>`:tab==="players"?playersHtml(players):overviewHtml(t,players,matches)}</div>${actionsHtml(t,reg)}</div>`;
   const detailTabs=dialog.querySelector(".tdx-detail-tabs");
   if(preservedAdminTab&&detailTabs) detailTabs.appendChild(preservedAdminTab);
@@ -239,6 +244,8 @@ function renderDetail(t,players,matches,reg,tab){
   });
   dialog.querySelectorAll('[data-action]').forEach(b=>b.addEventListener('click',()=>performAction(t,b.dataset.action)));
   if(tab==="results")void showFinishedResults(t,players);
+  const checkin=dialog.querySelector('[data-action="checkin"]');
+  if(checkin) void refreshDetailCheckin(t.id,checkin);
 }
 
 // Completed tournament results use the existing canonical results endpoint once.
@@ -300,11 +307,11 @@ async function showFinishedResults(t,players){
   };paint();
 }
 
-function overviewHtml(t,players,matches){ const active=players.filter(p=>String(p.status)!=="withdrawn"); return `<div class="tdx-section"><h3>${isFinished(t)?"Oppsummering":"Om turneringen"}</h3><p class="muted">${active.length} ${active.length===1?"deltaker":"deltakere"} · ${matches.filter(m=>String(m.status)==="completed").length} ferdige kamper. Se Grupper for tabell og kamper, eller Deltakere for spillerlisten.</p></div>`; }
+function overviewHtml(t,players,matches){ const active=players.filter(p=>String(p.status)!=="withdrawn"); return `<div class="tdx-section"><h3>${isFinished(t)?"Oppsummering":"Om turneringen"}</h3><p class="muted">${active.length} ${active.length===1?"deltaker":"deltakere"}${showsGroups(t)?` · ${matches.filter(m=>String(m.status)==="completed").length} ferdige kamper. Se Grupper for tabell og kamper, eller Deltakere for spillerlisten.`:". Se Deltakere for spillerlisten."}</p></div>`; }
 function playersHtml(players){ const active=players.filter(p=>String(p.status)!=="withdrawn"); return `<div class="tdx-section"><h3>Deltakere (${active.length})</h3>${active.length?active.map(p=>{const playerId=Number(p.player_id||p.id||0);return `<div class="tdx-person" data-tdx-player-id="${playerId}"><span><strong>${esc(p.display_name||p.player_name||"Spiller")}</strong>${p.nickname?`<small> · ${esc(p.nickname)}</small>`:""}</span><small>${esc(statusLabel(p.status))}</small></div>`;}).join(""):`<p class="muted">Ingen deltakere registrert ennå.</p>`}</div>`; }
 function actionsHtml(t,reg){
   if(isFinished(t)) return ""; if(!token()) return `<div class="tdx-actions"><button disabled>Logg inn for å melde deg på</button></div>`; const s=String(reg?.status||"");
-  if(s==="registered") return `<div class="tdx-actions"><button data-action="checkin">Sjekk inn</button><button class="ghost" data-action="withdraw">Meld av</button></div>`;
+  if(s==="registered") return `<div class="tdx-actions"><button data-action="checkin" disabled>Sjekk inn</button><button class="ghost" data-action="withdraw">Meld av</button></div>`;
   if(s==="checked_in") return `<div class="tdx-actions"><button disabled>Sjekket inn</button><button class="ghost" data-action="withdraw">Meld av</button></div>`;
   if(s==="waitlisted") return `<div class="tdx-actions"><button class="ghost" data-action="withdraw">Fjern meg fra ventelisten</button></div>`;
   if(eligibility?.can_register === false) {
@@ -314,11 +321,61 @@ function actionsHtml(t,reg){
   const state=String(t.registration_state||"open"); return state==="open"||!t.registration_state?`<div class="tdx-actions"><button data-action="register">Meld meg på</button></div>`:`<div class="tdx-actions"><button disabled>${esc(publicStatus(t))}</button></div>`;
 }
 let actionPending = false;
+
+// Fail closed until the authenticated status endpoint confirms the window is open.
+// The button never starts enabled, including when switching tabs or opening from Home.
+async function refreshDetailCheckin(tournamentId,button){
+  if(!dialog.open||!button?.isConnected||Number(dialog.dataset.tournamentId)!==Number(tournamentId))return;
+  clearTimeout(detailCheckinTimer);
+  if(document.hidden)return;
+  if(actionPending){
+    detailCheckinTimer=setTimeout(()=>void refreshDetailCheckin(tournamentId,button),1000);
+    return;
+  }
+  const revision=++detailCheckinRevision;
+  button.disabled=true;
+  let delay=30000;
+  try{
+    const status=await (window.BlindleiaCheckinWindow?.getStatus
+      ? window.BlindleiaCheckinWindow.getStatus(Number(tournamentId))
+      : api(`/tournaments/${tournamentId}/check-in-status`,{auth:true}));
+    if(revision!==detailCheckinRevision||!dialog.open||!button.isConnected||Number(dialog.dataset.tournamentId)!==Number(tournamentId))return;
+    if(status?.registration_status==="checked_in"){
+      button.textContent="Sjekket inn";
+    }else if(status?.window_state==="not_open"){
+      const opens=parseDate(status.opens_at);
+      button.textContent=opens?`Innsjekk åpner ${fmtDate(status.opens_at)} kl. ${fmtTime(status.opens_at)}`:"Innsjekk ikke åpnet";
+      if(opens&&opens.getTime()>Date.now())delay=Math.min(delay,opens.getTime()-Date.now()+250);
+    }else if(status?.window_state==="closed"){
+      button.textContent="Innsjekk stengt";
+    }else if(status?.window_state==="open"&&status.registration_status==="registered"){
+      button.textContent="Sjekk inn";
+      button.disabled=false;
+    }else{
+      button.textContent="Innsjekk ikke tilgjengelig";
+    }
+  }catch{
+    if(revision===detailCheckinRevision&&button.isConnected)button.textContent="Innsjekk ikke tilgjengelig";
+  }
+  if(revision===detailCheckinRevision&&dialog.open&&button.isConnected&&Number(dialog.dataset.tournamentId)===Number(tournamentId)){
+    detailCheckinTimer=setTimeout(()=>void refreshDetailCheckin(tournamentId,button),delay);
+  }
+}
+dialog.addEventListener("close",()=>clearTimeout(detailCheckinTimer));
+function refreshVisibleDetailCheckin(){
+  if(document.hidden||!dialog.open)return;
+  const button=dialog.querySelector('[data-action="checkin"]');
+  if(button)void refreshDetailCheckin(Number(dialog.dataset.tournamentId),button);
+}
+document.addEventListener("visibilitychange",refreshVisibleDetailCheckin);
+window.addEventListener("bd:player-state-changed",refreshVisibleDetailCheckin);
+
 async function performAction(t,action){
   const id=Number(t.id);
   if(actionPending || !Number.isSafeInteger(id) || id<=0) return;
-  actionPending=true;
   const button=dialog.querySelector(`[data-action="${action}"]`);
+  if(!button||button.disabled)return;
+  actionPending=true;
   const label=button?.textContent || "";
   if(button){button.disabled=true;button.setAttribute("aria-busy","true");}
   dialog.querySelector(".tdx-action-error")?.remove();
@@ -354,7 +411,11 @@ async function performAction(t,action){
     }
   }finally{
     actionPending=false;
-    if(button?.isConnected){button.disabled=false;button.removeAttribute("aria-busy");button.textContent=label;}
+    if(button?.isConnected){
+      button.removeAttribute("aria-busy");
+      if(action==="checkin")void refreshDetailCheckin(id,button);
+      else{button.disabled=false;button.textContent=label;}
+    }
   }
 }
 

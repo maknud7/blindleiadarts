@@ -1,6 +1,4 @@
 const API_ROOT = "../api/v1";
-let activeTournamentId = 0;
-let timer = null;
 let cache = new Map();
 
 function token(){ return localStorage.getItem("bd:token") || ""; }
@@ -26,16 +24,14 @@ document.head.appendChild(style);
 
 document.addEventListener("click",event=>{
   const source=event.target instanceof Element?event.target:null;
-  const open=source?.closest("[data-open]");
-  if(open){ activeTournamentId=Number(open.getAttribute("data-open")||0); schedule(); }
   const groupTab=source?.closest('dialog.tdx-detail .tdx-detail-tabs [data-tab="groups"]');
-  if(groupTab&&(Number(groupTab.closest("dialog")?.dataset.tournamentId)||activeTournamentId)){
+  const tournamentId=Number(groupTab?.closest("dialog")?.dataset.tournamentId);
+  if(groupTab&&tournamentId){
     event.preventDefault();
     event.stopPropagation();
-    openGroups(Number(groupTab.closest("dialog")?.dataset.tournamentId)||activeTournamentId,groupTab);
+    openGroups(tournamentId,groupTab);
   }
 },true);
-function schedule(){ clearTimeout(timer); timer=setTimeout(enhance,40); }
 
 async function load(id){
   if(cache.has(id)) return cache.get(id);
@@ -49,21 +45,6 @@ async function load(id){
   ]).then(([groups,tables,matches,results,playoff,me])=>({groups:groups?.groups||[],tables:tables?.groups||[],matches:matches?.items||[],results:results?.items||[],playoff:playoff||{},me:me?.user||null}));
   cache.set(id,promise);
   return promise;
-}
-
-function enhance(){
-  const dialog=document.querySelector("dialog.tdx-detail");
-  if(!dialog?.open||!(Number(dialog.dataset.tournamentId)||activeTournamentId)) return;
-  const tabs=dialog.querySelector(".tdx-detail-tabs");
-  if(!tabs) return;
-  if(!tabs.querySelector('[data-tab="groups"]')){
-    const button=document.createElement("button");
-    button.type="button";
-    button.dataset.tab="groups";
-    button.textContent="Grupper";
-    const overview=tabs.querySelector('[data-tab="overview"]');
-    if(overview?.nextSibling) tabs.insertBefore(button,overview.nextSibling); else tabs.prepend(button);
-  }
 }
 
 function tableFor(data,group){ return data.tables.find(entry=>num(entry.id)===num(group.id)||String(entry.name)===String(group.name))||null; }
@@ -138,4 +119,4 @@ async function openGroups(id,button){
   }catch(error){ panel.innerHTML=`<div class="tdx-section"><h3>Grupper</h3><p class="muted">${esc(error.message)}</p></div>`; }
 }
 
-const observer=new MutationObserver(schedule); observer.observe(document.body,{subtree:true,childList:true});
+// The tournament detail owns tab visibility. Never insert a group tab here.
