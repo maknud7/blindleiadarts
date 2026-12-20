@@ -1,4 +1,4 @@
-const VERSION = "20261218-phase-gate-01";
+const VERSION = "20261220-break-ready-01";
 const loaded = new Map();
 const deferredLoaded = new Set();
 

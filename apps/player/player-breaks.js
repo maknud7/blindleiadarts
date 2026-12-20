@@ -4,12 +4,18 @@ const card = document.getElementById("playerBreakCard");
 const section = document.getElementById("playerBreakSection");
 
 let context = null;
+let contextToken = "";
+let contextRequest = null;
 let fetchedAt = 0;
 let refreshBusy = false;
 let ticker = null;
 let lastError = "";
 
 function token() { return localStorage.getItem(TOKEN_KEY) || ""; }
+function hasConfirmedContext() {
+  return Boolean(token() && contextToken === token() && context?.tournament_id &&
+    ["checked_in", "paused"].includes(String(context.registration_status || "")));
+}
 function escapeHtml(value) {
   return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
 }
@@ -61,7 +67,8 @@ function ensureStyles() {
   const style = document.createElement("style");
   style.id = "playerBreakStyles";
   style.textContent = `
-    #playerBreakSection.player-break-available{display:block!important}
+    #playerBreakSection[hidden],#playerBreakSection:not(.player-break-available){display:none!important}
+    #playerBreakSection.player-break-available:not([hidden]):not(.portal-view-hidden){display:block!important}
     .break-countdown{font-size:clamp(2.7rem,12vw,5rem);line-height:1;font-weight:900;letter-spacing:-.05em;margin:.25rem 0}
     .break-state{display:grid;gap:.65rem}
     .break-state button{width:100%}
@@ -79,6 +86,7 @@ function ensureStyles() {
 }
 
 function patchPortalRendering() {
+  if (!hasConfirmedContext()) return;
   const name = String(context?.tournament_name || "");
   if (!name) return;
   const label = context.registration_status === "paused" ? "Pause" : "Checket inn";
@@ -146,7 +154,7 @@ function patchActiveTournamentRendering() {
 
   let slot = hub.querySelector(".hub-player-break-inline");
   const heading = hub.querySelector(".hub-heading h2")?.textContent?.trim() || "";
-  const sameTournament = Boolean(context && (!heading || heading === String(context.tournament_name || "")));
+  const sameTournament = Boolean(hasConfirmedContext() && (!heading || heading === String(context.tournament_name || "")));
   if (!token() || !sameTournament || hub.classList.contains("hidden")) {
     slot?.remove();
     return;
@@ -173,18 +181,16 @@ function patchActiveTournamentRendering() {
 
 function render() {
   ensureStyles();
-  section?.classList.toggle("player-break-available", Boolean(token() && context));
+  if (!hasConfirmedContext()) {
+    if (section) {
+      section.hidden = true;
+      section.classList.remove("player-break-available");
+    }
+    card?.replaceChildren();
+    patchActiveTournamentRendering();
+    return;
+  }
   if (!card) {
-    patchActiveTournamentRendering();
-    return;
-  }
-  if (!token()) {
-    card.innerHTML = `<p class="muted">Logg inn for å bruke spillerpause.</p>`;
-    patchActiveTournamentRendering();
-    return;
-  }
-  if (!context) {
-    card.innerHTML = `<p class="muted">Ingen aktiv turnering der du er checket inn akkurat nå.</p>`;
     patchActiveTournamentRendering();
     return;
   }
@@ -218,20 +224,24 @@ function render() {
       </div>`;
     card.querySelector("[data-player-break-request]")?.addEventListener("click", requestBreak);
   }
+  if (section) {
+    section.classList.add("player-break-available");
+    section.hidden = false;
+  }
   patchPortalRendering();
   patchActiveTournamentRendering();
 }
 
 async function requestBreak(event) {
   const button = event?.currentTarget;
-  if (!context?.tournament_id || refreshBusy) return;
+  if (!hasConfirmedContext() || refreshBusy) return;
   refreshBusy = true;
   lastError = "";
   if (button) { button.disabled = true; button.textContent = "Registrerer pause …"; }
   patchActiveTournamentRendering();
   try {
     await api(`/tournaments/${Number(context.tournament_id)}/me/break`, { method: "POST" });
-    await refresh();
+    await refresh({ force: true });
   } catch (error) {
     lastError = error.message || "Kunne ikke starte pause.";
     render();
@@ -246,34 +256,44 @@ function breakViewActive() {
   return active === "home" || active === "tournaments";
 }
 
-async function refresh() {
-  if (refreshBusy && !context) return;
-  if (!breakViewActive()) return;
-  if (!token()) {
+async function refresh({ force = false } = {}) {
+  const auth = token();
+  if (contextToken !== auth) {
+    contextToken = auth;
     context = null;
+    contextRequest = null;
     lastError = "";
     render();
-    return;
   }
-  try {
-    const data = await api("/me/break-context");
-    context = data.context || null;
-    fetchedAt = Date.now();
-    render();
-  } catch (error) {
-    if (Number(error.status) === 401) {
-      context = null;
-      lastError = "";
+  if (!auth || !breakViewActive()) return;
+  if (contextRequest && !force) return contextRequest;
+  // Ignore any response superseded by a newer request or a change of account.
+  const request = (async () => {
+    try {
+      const data = await api("/me/break-context");
+      if (contextRequest !== request || token() !== auth) return;
+      context = data?.context || null;
+      fetchedAt = Date.now();
       render();
-      return;
+    } catch (error) {
+      if (contextRequest !== request || token() !== auth) return;
+      if (Number(error.status) === 401) {
+        context = null;
+        lastError = "";
+        render();
+      }
+      // A temporary error is not evidence that the player is checked out.
     }
-  }
+  })();
+  contextRequest = request;
+  try { await request; }
+  finally { if (contextRequest === request) contextRequest = null; }
 }
 
 function startTicker() {
   clearInterval(ticker);
   ticker = setInterval(() => {
-    if (context?.break?.status === "active") {
+    if (hasConfirmedContext() && context?.break?.status === "active") {
       const left = remainingSeconds();
       render();
       if (left <= 0) refresh().catch(() => undefined);
@@ -299,8 +319,11 @@ function observeBreakTargets() {
 }
 observeBreakTargets();
 
+window.addEventListener("bd:player-data", () => {
+  if (contextToken !== token()) refresh().catch(() => undefined);
+});
 window.addEventListener("storage", (event) => {
-  if (event.key === TOKEN_KEY && breakViewActive()) refresh().catch(() => undefined);
+  if (event.key === TOKEN_KEY) refresh().catch(() => undefined);
 });
 window.addEventListener("bd:portal-view", (event) => {
   if (event.detail?.target === "home" || event.detail?.target === "tournaments") {
