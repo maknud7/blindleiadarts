@@ -1,0 +1,8 @@
+/* Portraits belong to the pre-match presentation, not the scoring controls. */
+.versus-grid article .assigned-player-avatar{display:grid;justify-items:center;min-height:72px}
+.versus-grid article .bd-player-avatar{box-shadow:0 6px 16px rgba(0,0,0,.12)}
+.versus-grid article .bd-player-avatar-initials{font-size:calc(var(--avatar-size)*.29)!important;text-transform:none;letter-spacing:normal;color:#174a82}
+@media(max-height:670px),(max-width:620px){
+  .versus-grid article .assigned-player-avatar{min-height:54px}
+  .versus-grid article .bd-player-avatar{--avatar-size:54px}
+}
