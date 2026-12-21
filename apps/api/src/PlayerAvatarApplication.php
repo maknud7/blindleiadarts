@@ -40,7 +40,7 @@ final class PlayerAvatarApplication
                 }
                 $etag = '"' . $image['sha256'] . '"';
                 header('X-Content-Type-Options: nosniff');
-                header('Cache-Control: public, max-age=86400');
+                header('Cache-Control: public, max-age=60');
                 header('ETag: ' . $etag);
                 if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
                     http_response_code(304);
