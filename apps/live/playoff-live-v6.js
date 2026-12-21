@@ -214,6 +214,10 @@
     return {kind:"playoff",rounds};
   }
 
+  function stageAvatar(playerId, name, size = "large") {
+    return window.bdPlayerAvatars?.markup(playerId, name, size) || "";
+  }
+
   function drawTournamentStage(payload) {
     const stage = decideTournamentStage(payload);
     const root = document.getElementById("tournamentStage");
@@ -233,7 +237,8 @@
       const a = final?.player_a_name || "";
       const b = final?.player_b_name || "";
       const score = final && final.status === "completed" ? `<div class="stage-final-result"><span>${esc(a)}</span><strong>${Number(final.legs_a || 0)} – ${Number(final.legs_b || 0)}</strong><span>${esc(b)}</span></div>` : "";
-      markup = `<div class="stage-winner"><div class="stage-trophy" aria-hidden="true">🏆</div><p class="stage-kicker">${eventName}</p><h2>TURNERINGSVINNER</h2><strong class="stage-winner-name">${esc(stage.winner)}</strong>${score}<p class="stage-winner-copy">Gratulerer!</p></div>`;
+      const winnerId = Number(payload.playoff?.playoff?.champion_player_id || final?.winner_player_id || 0);
+      markup = `<div class="stage-winner"><div class="stage-trophy" aria-hidden="true">🏆</div><p class="stage-kicker">${eventName}</p><h2>TURNERINGSVINNER</h2>${stageAvatar(winnerId, stage.winner, "hero")}<strong class="stage-winner-name">${esc(stage.winner)}</strong>${score}<p class="stage-winner-copy">Gratulerer!</p></div>`;
       if (el.tournamentMeta) el.tournamentMeta.textContent = "Turnering ferdig · vinner kåret";
     } else if (stage.kind === "final") {
       const info = liveBoardForNode(final);
@@ -242,7 +247,7 @@
       const a = livePlayer(match,final.player_a_id), b = livePlayer(match,final.player_b_id);
       const inProgress = final.status === "in_progress";
       const score = (player,nodeLegs) => Number(player?.legs_won ?? nodeLegs ?? 0);
-      const side = (name, player, id, legs) => `<div class="stage-final-player ${inProgress && String(match?.current_player_id) === String(id) ? "throwing" : ""}"><strong>${esc(name)}</strong>${inProgress && player?.remaining != null ? `<span class="stage-remaining">${Number(player.remaining)}</span><small>Gjenstår</small>` : ""}<b class="stage-legs">${score(player,legs)}</b><small>Legs</small></div>`;
+      const side = (name, player, id, legs) => `<div class="stage-final-player ${inProgress && String(match?.current_player_id) === String(id) ? "throwing" : ""}">${stageAvatar(id, name, "large")}<strong>${esc(name)}</strong>${inProgress && player?.remaining != null ? `<span class="stage-remaining">${Number(player.remaining)}</span><small>Gjenstår</small>` : ""}<b class="stage-legs">${score(player,legs)}</b><small>Legs</small></div>`;
       markup = `<div class="stage-final"><p class="stage-kicker">${eventName}</p><h2>FINALE</h2><div class="stage-final-meta">${bestOf > 0 ? `Best av ${bestOf} · ` : ""}${boardNumber(final,info) > 0 ? `Skive ${boardNumber(final,info)} · ` : ""}${inProgress ? "Live" : "Klar til finale"}</div><div class="stage-final-players">${side(final.player_a_name,a,final.player_a_id,final.legs_a)}<span class="stage-versus">–</span>${side(final.player_b_name,b,final.player_b_id,final.legs_b)}</div></div>`;
       if (el.tournamentMeta) el.tournamentMeta.textContent = inProgress ? "Finale · Live" : "Finale · Klar";
     } else {
