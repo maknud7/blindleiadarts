@@ -44,7 +44,8 @@ test("kiosk winner portrait preserves the next-match action", async ({ page }) =
   }));
   await expect(page.locator("#kioskMatchWinnerAvatar img")).toHaveAttribute("src", "/api/v1/players/12/avatar");
   await expect(page.locator("#kioskMatchWinner")).toHaveText("Test Spiller vinner");
-  await expect(page.getByRole("button", { name: "Vis neste kamp nå" })).toBeVisible();
+  await expect(page.locator("#kioskMatchCompletionSkip")).toHaveText("Vis neste kamp nå");
+  await expect(page.locator("#kioskMatchCompletionSkip")).toBeDisabled(); // final score is still optimistic
 });
 test("LIVE finale and champion use player IDs for portraits", async ({ page }) => {
   const html = '<!doctype html><html><body><div id="tournamentStage"></div><div id="liveDashboard"></div><div id="tournamentMeta"></div><script>var state={payload:null,phase:"live"};var el={liveDashboard:document.querySelector("#liveDashboard"),tournamentMeta:document.querySelector("#tournamentMeta"),boards:document.createElement("div")};var wallSceneState={manualSelection:false};function renderPlayoff(){}function render(){}function renderBoards(){}function esc(v){return String(v);}function formatDateTime(){return "";}function canShowFullWall(){return true;}function showWallScene(){}</script>'
