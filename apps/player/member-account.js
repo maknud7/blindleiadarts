@@ -153,11 +153,11 @@ function renderProfile(profile) {
 
   if(location.hostname.startsWith("test.")) import("./push-preferences.js?v=20261214-push-test-03").then(m=>m.mountPushSettings(node.querySelector("#profilePushPanel"), profile.player_id || profile.id || "")).catch(()=>{const el=node.querySelector("#profilePushSettings");if(el)el.textContent="Varslingsinnstillingene kunne ikke lastes.";});
   node.insertAdjacentHTML("beforeend", `
-    <input id="profileAvatarFile" type="file" accept="image/jpeg,image/png,image/webp" class="hidden" aria-label="Velg profilbilde">
+    <input id="profileAvatarFile" type="file" accept="image/*" class="hidden" aria-label="Velg profilbilde">
     <div id="profileAvatarMessage" class="profile-v2-message hidden" role="status"></div>
     <dialog id="profileAvatarDialog" class="profile-avatar-dialog" aria-labelledby="avatarDialogHeading">
       <h3 id="avatarDialogHeading">Slik vises profilbildet</h3>
-      <p>Bildet beskjæres til et kvadrat og lagres i 512 × 512 piksler. Originalbildet lagres ikke.</p>
+      <p>Bildet vises på spillerprofilen, ved kampstart på kiosk og under finaler på LIVE. Det beskjæres til 512 × 512 piksler, og originalen lagres ikke.</p>
       <img id="profileAvatarPreview" alt="Forhåndsvisning av profilbilde">
       <div id="profileAvatarDialogMessage" class="profile-v2-message hidden" role="status"></div>
       <div class="profile-avatar-dialog-actions">
@@ -347,7 +347,9 @@ function renderPaymentOptions(options = {}) {
         <a class="profile-payment-link danger" href="${esc(stripePortalUrl)}" target="_blank" rel="noopener noreferrer">Stopp faste trekk</a>
       </div><p class="profile-v2-help">Du bekrefter endringene hos Stripe. Medlemskontoen og dartstatistikken beholdes.</p>`;
     } else {
-      stripeAction = `<p class="profile-v2-help">Selvbetjent avslutning er ennå ikke aktivert. ${contact ? `Kontakt ${esc(contact)}` : "Kontakt klubben"} for å stoppe trekkene.</p>`;
+      stripeAction = stripeStartUrl
+        ? `<a class="profile-payment-link secondary" href="${esc(stripeStartUrl)}" target="_blank" rel="noopener noreferrer">Åpne klubbens betalingsside</a><p class="profile-v2-help">Du kan administrere eller avslutte avtalen fra betalingssidens Stripe-lenke.</p>`
+        : `<p class="profile-v2-help">${contact ? `Kontakt ${esc(contact)}` : "Kontakt klubben"} for å stoppe trekkene.</p>`;
     }
   } else if (stripeStartUrl) {
     stripeAction = `<a class="profile-payment-link" href="${esc(stripeStartUrl)}" target="_blank" rel="noopener noreferrer">Start fast betaling</a>`;
