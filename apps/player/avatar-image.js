@@ -4,8 +4,8 @@
  * (including EXIF GPS) and caps storage/network cost.
  */
 export async function normalizeAvatar(file) {
-  if (!(file instanceof File) || !["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-    throw new Error("Velg et JPG-, PNG- eller WebP-bilde.");
+  if (!(file instanceof File) || !["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif"].includes(file.type)) {
+    throw new Error("Velg et JPG-, PNG-, WebP-, HEIC- eller AVIF-bilde.");
   }
   if (file.size > 8 * 1024 * 1024) {
     throw new Error("Bildet er for stort. Maksimum er 8 MB.");
@@ -33,12 +33,13 @@ export async function normalizeAvatar(file) {
     // A centered square crop avoids distorted faces and inconsistent thumbnails.
     const side = Math.min(width, height);
     ctx.drawImage(image, (width - side) / 2, (height - side) / 2, side, side, 0, 0, 512, 512);
-    let output = canvas.toDataURL("image/webp", 0.84);
-    if (!output.startsWith("data:image/webp;base64,")) {
-      output = canvas.toDataURL("image/jpeg", 0.84);
+    const webp = canvas.toDataURL("image/webp", 0.84).startsWith("data:image/webp;base64,");
+    const mime = webp ? "image/webp" : "image/jpeg";
+    for (const quality of [0.84, 0.76, 0.66, 0.56, 0.46]) {
+      const output = canvas.toDataURL(mime, quality);
+      if (output.length <= 290000) return output;
     }
-    if (output.length > 450000) throw new Error("Det ferdige bildet er for stort. Prøv et annet bilde.");
-    return output;
+    throw new Error("Bildet kunne ikke komprimeres nok. Prøv et annet bilde.");
   } finally {
     if (typeof image?.close === "function") image.close();
     if (objectUrl) URL.revokeObjectURL(objectUrl);
