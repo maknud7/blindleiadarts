@@ -161,6 +161,7 @@ function renderProfile(profile) {
       <img id="profileAvatarPreview" alt="Forhåndsvisning av profilbilde">
       <div id="profileAvatarDialogMessage" class="profile-v2-message hidden" role="status"></div>
       <div class="profile-avatar-dialog-actions">
+        ${avatar ? '<button type="button" class="ghost" data-avatar-remove>Fjern bilde</button>' : ""}
         <button type="button" class="ghost" data-avatar-cancel>Avbryt</button>
         <button type="button" data-avatar-save>Lagre bilde</button>
       </div>
@@ -169,6 +170,7 @@ function renderProfile(profile) {
   node.querySelector("#profileAvatarFile")?.addEventListener("change", prepareAvatar);
   node.querySelector("[data-avatar-cancel]")?.addEventListener("click", () => node.querySelector("#profileAvatarDialog")?.close());
   node.querySelector("[data-avatar-save]")?.addEventListener("click", saveAvatar);
+  node.querySelector("[data-avatar-remove]")?.addEventListener("click", removeAvatar);
   node.querySelector("#profileAvatarDialog")?.addEventListener("close", () => { preparedAvatar = null; });
   node.querySelector("[data-profile-edit]")?.addEventListener("click", () => openPanel("profileEditPanel"));
   node.querySelector("[data-profile-password]")?.addEventListener("click", () => openPanel("profilePasswordPanel"));
@@ -193,6 +195,26 @@ async function prepareAvatar(event) {
   } catch (error) {
     preparedAvatar = null;
     setMessage("profileAvatarMessage", error.message || "Kunne ikke behandle bildet.", "error");
+  }
+}
+
+async function removeAvatar() {
+  if (!window.confirm("Vil du fjerne profilbildet?")) return;
+  const button = document.querySelector("[data-avatar-remove]");
+  if (button) button.disabled = true;
+  try {
+    await api("/me/avatar", { method: "DELETE" });
+    document.getElementById("profileAvatarDialog")?.close();
+    profileFingerprint = "";
+    renderProfileIfChanged({ ...currentProfile, avatar_url: null });
+    setMessage("profileAvatarMessage", "Profilbildet er fjernet.", "success");
+    window.dispatchEvent(new CustomEvent("bd:player-avatar-updated", {
+      detail: { player_id: currentProfile?.player_id, avatar_url: null },
+    }));
+  } catch (error) {
+    setMessage("profileAvatarDialogMessage", error.message || "Kunne ikke fjerne bildet.", "error");
+  } finally {
+    if (button) button.disabled = false;
   }
 }
 
