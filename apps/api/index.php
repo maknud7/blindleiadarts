@@ -25,6 +25,7 @@ use Blindleia\Dartkiosk\Api\MembershipEligibilityApplication;
 use Blindleia\Dartkiosk\Api\PasswordResetApplication;
 use Blindleia\Dartkiosk\Api\PaymentSettingsApplication;
 use Blindleia\Dartkiosk\Api\PlayerBreakApplication;
+use Blindleia\Dartkiosk\Api\PlayerAvatarApplication;
 use Blindleia\Dartkiosk\Api\PlayerIdentityApplication;
 use Blindleia\Dartkiosk\Api\PlayerPortalApplication;
 use Blindleia\Dartkiosk\Api\ScoliaApplication;
@@ -82,6 +83,13 @@ if ($config->appEnv() === 'test') {
         )->send();
         return;
     }
+}
+
+// Avatar uploads and image reads stay on the same-origin PHP front door, with
+// TEST/PROD media isolated by the existing runtime player table prefix.
+$avatar = new PlayerAvatarApplication(__DIR__);
+if ($avatar->run()) {
+    return;
 }
 
 // Activity telemetry gets an independent single-writer boundary. TEST routes
