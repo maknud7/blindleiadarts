@@ -104,7 +104,7 @@ function profileHero(profile) {
     <div class="profile-v2-hero">
       <div class="profile-v2-avatar-wrap">
         <div class="profile-v2-avatar">${avatar ? `<img src="${esc(avatar)}" alt="Profilbilde">` : esc(initials(profile.display_name))}</div>
-        <button type="button" class="profile-v2-avatar-change" data-avatar-change>${avatar ? "Endre bilde" : "Legg til bilde"}</button>
+        <div class="profile-v2-avatar-buttons"><button type="button" class="profile-v2-avatar-change" data-avatar-change>${avatar ? "Endre bilde" : "Legg til bilde"}</button>${avatar ? '<button type="button" class="profile-v2-avatar-change" data-avatar-remove-out>Fjern</button>' : ""}</div>
       </div>
       <div class="profile-v2-identity">
         <h3>${esc(profile.display_name || "Min profil")}</h3>
@@ -171,6 +171,7 @@ function renderProfile(profile) {
   node.querySelector("[data-avatar-cancel]")?.addEventListener("click", () => node.querySelector("#profileAvatarDialog")?.close());
   node.querySelector("[data-avatar-save]")?.addEventListener("click", saveAvatar);
   node.querySelector("[data-avatar-remove]")?.addEventListener("click", removeAvatar);
+  node.querySelector("[data-avatar-remove-out]")?.addEventListener("click", removeAvatar);
   node.querySelector("#profileAvatarDialog")?.addEventListener("close", () => { preparedAvatar = null; });
   node.querySelector("[data-profile-edit]")?.addEventListener("click", () => openPanel("profileEditPanel"));
   node.querySelector("[data-profile-password]")?.addEventListener("click", () => openPanel("profilePasswordPanel"));
@@ -200,7 +201,7 @@ async function prepareAvatar(event) {
 
 async function removeAvatar() {
   if (!window.confirm("Vil du fjerne profilbildet?")) return;
-  const button = document.querySelector("[data-avatar-remove]");
+  const button = document.querySelector("[data-avatar-remove-out]") || document.querySelector("[data-avatar-remove]");
   if (button) button.disabled = true;
   try {
     await api("/me/avatar", { method: "DELETE" });
