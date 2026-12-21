@@ -18,6 +18,21 @@
   function finalPending() { return typeof state !== "undefined" && state.visitFinalPending; }
   function localWinner(match) { return match.playerALegs > match.playerBLegs ? match.playerAName : match.playerBName; }
 
+
+  function showWinnerPortrait(match, winnerPlayerId = null) {
+    const root = document.getElementById("kioskMatchWinnerAvatar");
+    if (!root || !match) return;
+    const isA = winnerPlayerId
+      ? Number(winnerPlayerId) === Number(match.playerAId)
+      : Number(match.playerALegs) > Number(match.playerBLegs);
+    const id = isA ? match.playerAId : match.playerBId;
+    const name = isA ? match.playerAName : match.playerBName;
+    const fingerprint = `${id}:${name}`;
+    if (root.dataset.playerFingerprint === fingerprint) return;
+    root.dataset.playerFingerprint = fingerprint;
+    root.innerHTML = window.bdPlayerAvatars?.markup(id, name, "large") || "";
+  }
+
   function captureMatch() {
     let match = null;
     try { match = typeof currentMatch === "function" ? currentMatch() : null; } catch { match = null; }
@@ -47,6 +62,7 @@
       <section class="kiosk-match-completion-card" role="dialog" aria-modal="true" aria-labelledby="kioskMatchCompletionTitle">
         <p class="kiosk-match-completion-kicker"><span id="kioskMatchCompletionKicker">Resultat registrert</span> <button id="completionQueueIndicator" class="queue-status-indicator hidden" type="button" aria-label="Lagringsstatus">!</button></p>
         <h2 id="kioskMatchCompletionTitle">KAMP FERDIG</h2>
+        <div id="kioskMatchWinnerAvatar" class="kiosk-match-winner-avatar" aria-hidden="true"></div>
         <div id="kioskMatchWinner" class="kiosk-match-winner">Henter kampstatistikk …</div>
         <div id="kioskMatchFinalScore" class="kiosk-match-final-score"><strong>–</strong><span>–</span><strong>–</strong></div>
         <div id="kioskMatchCompletionMeta" class="kiosk-match-completion-meta"></div>
@@ -106,6 +122,7 @@
     overlay.classList.remove("hidden");
     document.body.classList.add("kiosk-match-transition-active");
     overlay.querySelector("#kioskMatchCompletionKicker").textContent = "Kamp ferdig";
+    showWinnerPortrait(previous);
     overlay.querySelector("#kioskMatchWinner").textContent = localWinner(previous) + " vinner";
     overlay.querySelector("#kioskMatchFinalScore").innerHTML = `<strong>${previous.playerALegs}</strong><span>–</span><strong>${previous.playerBLegs}</strong>`;
     overlay.querySelector("#kioskMatchCompletionMeta").textContent = previous.round;
@@ -138,6 +155,7 @@
     const stats = overlay.querySelector("#kioskMatchStats");
     overlay.querySelector("#kioskMatchCompletionKicker").textContent = "Resultat registrert";
     overlay.querySelector("#kioskMatchCompletionSkip").disabled = false;
+    showWinnerPortrait(previous);
     if (winner) winner.textContent = localWinner(previous) + " vinner";
     if (score) score.innerHTML = `<strong>${previous.playerALegs}</strong><span>–</span><strong>${previous.playerBLegs}</strong>`;
     if (meta) meta.textContent = previous.round;
@@ -163,6 +181,7 @@
           ? bName
           : "Kampen er registrert";
 
+      if (match.winner_player_id) showWinnerPortrait(previous, match.winner_player_id);
       if (winner) winner.textContent = match.winner_player_id ? `${winnerName} vinner` : winnerName;
       if (score) score.innerHTML = `<strong>${aLegs}</strong><span>–</span><strong>${bLegs}</strong>`;
       if (meta) meta.textContent = [match.tournament_name || previous.tournamentName, match.round_label || match.bracket_label || previous.round].filter(Boolean).join(" · ");
