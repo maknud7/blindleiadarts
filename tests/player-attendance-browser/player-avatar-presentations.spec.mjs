@@ -24,7 +24,7 @@ async function mock(page, html, missing = false) {
 }
 test("kiosk shows both player photos and initials at matchup", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const html = '<!doctype html><html><body><section id="assignedState"><div id="assignedAvatarA"></div><div id="assignedAvatarB"></div></section><script>function currentMatch(){return {id:9,player_a:{id:12,display_name:"Test Spiller"},player_b:{id:24,display_name:"En Annen"}};} function renderAssigned(){}</script>'
+  const html = '<!doctype html><html><head><meta charset="utf-8"></head><body><section id="assignedState"><div id="assignedAvatarA"></div><div id="assignedAvatarB"></div></section><script>function currentMatch(){return {id:9,player_a:{id:12,display_name:"Test Spiller"},player_b:{id:24,display_name:"En Annen"}};} function renderAssigned(){}</script>'
     + sharedScript + '<script src="/kiosk-start.js"></script></body></html>';
   await mock(page, html);
   await page.goto(origin);
@@ -34,7 +34,7 @@ test("kiosk shows both player photos and initials at matchup", async ({ page }) 
   await expect(page.locator("#assignedAvatarB")).toContainText("EA");
 });
 test("kiosk winner portrait preserves the next-match action", async ({ page }) => {
-  const html = '<!doctype html><html><body><script>var state={matchStartPending:false,visitFinalPending:false,visitQueueConflict:false,visitStorageFailed:false};function currentMatch(){return null;}function render(){}function escapeHtml(v){return String(v);}function api(){return Promise.resolve({});}</script>'
+  const html = '<!doctype html><html><head><meta charset="utf-8"></head><body><script>var state={matchStartPending:false,visitFinalPending:false,visitQueueConflict:false,visitStorageFailed:false};function currentMatch(){return null;}function render(){}function escapeHtml(v){return String(v);}function api(){return Promise.resolve({});}</script>'
     + sharedScript + '<script src="/kiosk-complete.js"></script></body></html>';
   await mock(page, html);
   await page.goto(origin);
@@ -48,7 +48,7 @@ test("kiosk winner portrait preserves the next-match action", async ({ page }) =
   await expect(page.locator("#kioskMatchCompletionSkip")).toBeDisabled(); // final score is still optimistic
 });
 test("LIVE finale and champion use player IDs for portraits", async ({ page }) => {
-  const html = '<!doctype html><html><body><div id="tournamentStage"></div><div id="liveDashboard"></div><div id="tournamentMeta"></div><script>var state={payload:null,phase:"live"};var el={liveDashboard:document.querySelector("#liveDashboard"),tournamentMeta:document.querySelector("#tournamentMeta"),boards:document.createElement("div")};var wallSceneState={manualSelection:false};function renderPlayoff(){}function render(){}function renderBoards(){}function esc(v){return String(v);}function formatDateTime(){return "";}function canShowFullWall(){return true;}function showWallScene(){}</script>'
+  const html = '<!doctype html><html><head><meta charset="utf-8"></head><body><div id="tournamentStage"></div><div id="liveDashboard"></div><div id="tournamentMeta"></div><script>var state={payload:null,phase:"live"};var el={liveDashboard:document.querySelector("#liveDashboard"),tournamentMeta:document.querySelector("#tournamentMeta"),boards:document.createElement("div")};var wallSceneState={manualSelection:false};function renderPlayoff(){}function render(){}function renderBoards(){}function esc(v){return String(v);}function formatDateTime(){return "";}function canShowFullWall(){return true;}function showWallScene(){}</script>'
     + sharedScript + '<script src="/live-final.js"></script></body></html>';
   await mock(page, html);
   await page.goto(origin);
@@ -63,7 +63,7 @@ test("LIVE finale and champion use player IDs for portraits", async ({ page }) =
   await expect(page.locator(".stage-winner-name")).toHaveText("Test Spiller");
 });
 test("missing photo falls back to initials without a broken icon", async ({ page }) => {
-  const html = '<!doctype html><html><body>' + sharedScript +
+  const html = '<!doctype html><html><head><meta charset="utf-8"></head><body>' + sharedScript +
     '<div id="target"></div><script>document.getElementById("target").innerHTML=window.bdPlayerAvatars.markup(12,"Test Spiller","large");</script></body></html>';
   await mock(page, html, true);
   await page.goto(origin);
