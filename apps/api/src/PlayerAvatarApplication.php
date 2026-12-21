@@ -8,6 +8,7 @@ use Blindleia\Dartkiosk\Api\Http\JsonResponse;
 use Blindleia\Dartkiosk\Api\Http\Request;
 use Blindleia\Dartkiosk\Api\Repository\PlayerAvatarRepository;
 use Blindleia\Dartkiosk\Api\Repository\UserAccountRepository;
+use Blindleia\Dartkiosk\Api\Service\BackendV2ApiClient;
 use Blindleia\Dartkiosk\Api\Support\Config;
 use Blindleia\Dartkiosk\Api\Support\Database;
 use Throwable;
@@ -28,7 +29,8 @@ final class PlayerAvatarApplication
         if (!$read && !$write) return false;
 
         try {
-            $database = new Database(Config::load($this->rootPath));
+            $config = Config::load($this->rootPath);
+            $database = new Database($config);
             $repository = new PlayerAvatarRepository($database);
             if ($read) {
                 $image = $repository->find((int) $matches[1]);
@@ -50,13 +52,37 @@ final class PlayerAvatarApplication
             }
 
             $token = $request->bearerToken();
-            $users = new UserAccountRepository($database);
-            $user = $token !== null ? $users->findBySessionToken($token) : null;
-            if ($user === null) {
+            if ($token === null) {
                 JsonResponse::error(401, 'authentication_required', 'Logg inn for å endre profilbildet.')->send();
                 return true;
             }
-            $playerId = (int) ($user['player_id'] ?? 0);
+
+            // TEST logins use isolated Node sessions. Never try a canonical
+            // PROD PHP session as a fallback when the Node session is selected.
+            if ($config->backendV2AccountReadRoutingMode() === 'node') {
+                $client = new BackendV2ApiClient(
+                    $config->backendV2BaseUrl(),
+                    $config->backendV2InternalToken()
+                );
+                $result = $client->request('GET', '/v1/me/profile', null, ['authorization' => 'Bearer ' . $token]);
+                if ($result['status'] === 401 || $result['status'] === 403) {
+                    JsonResponse::error(401, 'invalid_session', 'Innloggingen er utløpt.')->send();
+                    return true;
+                }
+                if ($result['status'] !== 200 || ($result['payload']['ok'] ?? false) !== true) {
+                    JsonResponse::error(503, 'avatar_auth_unavailable', 'Innloggingen kunne ikke kontrolleres.')->send();
+                    return true;
+                }
+                $playerId = (int) ($result['payload']['profile']['player_id'] ?? 0);
+            } else {
+                $users = new UserAccountRepository($database);
+                $user = $users->findBySessionToken($token);
+                if ($user === null) {
+                    JsonResponse::error(401, 'invalid_session', 'Innloggingen er utløpt.')->send();
+                    return true;
+                }
+                $playerId = (int) ($user['player_id'] ?? 0);
+            }
             if ($playerId <= 0) {
                 JsonResponse::error(422, 'player_not_linked', 'Kontoen må være koblet til en spiller.')->send();
                 return true;
