@@ -59,7 +59,8 @@ for (const width of [360, 390, 1440]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBeTruthy();
 
     if (width === 390) {
-      const tinyPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/qz8AAAAASUVORK5CYII=", "base64");
+      const pngBase64 = await page.evaluate(() => { const canvas = document.createElement("canvas"); canvas.width = 64; canvas.height = 64; const ctx = canvas.getContext("2d"); ctx.fillStyle = "#2468aa"; ctx.fillRect(0, 0, 64, 64); return canvas.toDataURL("image/png").split(",")[1]; });
+      const tinyPng = Buffer.from(pngBase64, "base64");
       await page.locator("#profileAvatarFile").setInputFiles({ name: "test.png", mimeType: "image/png", buffer: tinyPng });
       await expect(page.locator("#profileAvatarDialog")).toBeVisible();
       await page.getByRole("button", { name: "Lagre bilde" }).click();
