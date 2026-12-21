@@ -1,0 +1,8 @@
+/* Large portraits only on decisive stages; bracket/board score grids stay untouched. */
+body.phase-live .stage-final-player>.bd-player-avatar{--avatar-size:clamp(60px,10vh,120px);border:3px solid #a2c6e8;background:#eaf4ff;box-shadow:0 10px 32px #00192a60}
+body.phase-live .stage-winner>.bd-player-avatar{--avatar-size:clamp(96px,15vh,168px);border:4px solid #f6d27d;box-shadow:0 12px 42px #00152c75}
+body.phase-live .stage-winner .bd-player-avatar-initials,body.phase-live .stage-final .bd-player-avatar-initials{color:#154c80}
+@media(max-height:700px){
+ body.phase-live .stage-winner>.bd-player-avatar{--avatar-size:92px}
+ body.phase-live .stage-final-player>.bd-player-avatar{--avatar-size:64px}
+}

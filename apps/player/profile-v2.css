@@ -134,3 +134,52 @@
 .push-test-tools select{width:100%;min-height:44px}
 #pushMessage:empty{display:none}
 @media(max-width:420px){.push-summary-hint{display:none}.push-choice{padding:10px}.push-benefit-head{grid-template-columns:38px minmax(0,1fr)}.push-icon{width:38px;height:38px}}
+
+/* Dart-first member profile — billing is secondary to player performance. */
+#profileStatsSection .section-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.profile-stats-all-link{display:inline-flex;align-items:center;justify-content:center;min-height:38px;font-size:.82rem;font-weight:800;color:#1e5ba0;text-decoration:none}
+.profile-stats-panel .stats-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.profile-stats-panel .stat-card{min-width:0;display:grid;gap:6px;align-content:center;padding:16px 13px;border:1px solid #e0e8f1;border-radius:14px;background:#f6f9fd}
+.profile-stats-panel .stat-card.primary{background:#edf5ff;border-color:#d4e3fa}
+.profile-stats-panel .stat-card small{font-size:.76rem;font-weight:750;color:#647a93}
+.profile-stats-panel .stat-card strong{font-size:clamp(1.25rem,2vw,1.8rem);font-weight:900;color:#0c315b;line-height:1.2;overflow-wrap:anywhere}
+.profile-v2-avatar-change{min-width:0;width:auto!important;max-width:100%;background:transparent!important;box-shadow:none!important;border:0!important;color:#235e9d!important;padding:2px 4px!important;font-size:.72rem!important;line-height:1.2;cursor:pointer;text-decoration:underline}
+.profile-v2-avatar-wrap{gap:4px}
+.profile-avatar-dialog{width:min(420px,calc(100% - 28px));max-height:min(90vh,700px);overflow:auto;border:1px solid #dbe4ef;border-radius:18px;box-shadow:0 20px 80px #12365b35;padding:22px;color:#153657;background:#fff}
+.profile-avatar-dialog::backdrop{background:rgba(8,27,48,.56)}
+.profile-avatar-dialog h3{margin:0 0 6px;font-size:1.15rem}
+.profile-avatar-dialog p{font-size:.83rem;color:#6c7f96;line-height:1.5}
+#profileAvatarPreview{display:block;width:min(230px,100%);aspect-ratio:1;object-fit:cover;border-radius:50%;border:4px solid #e1eefa;margin:20px auto}
+.profile-avatar-dialog-actions{display:flex;gap:10px;justify-content:flex-end}
+.profile-avatar-dialog-actions button{width:auto;min-height:44px}
+.profile-membership-summary{background:linear-gradient(135deg,#fff,#f9fbfe)}
+.profile-membership-head strong{display:block;font-size:1.45rem;color:#103a67;margin:3px 0}
+.profile-membership-head strong small{font-size:.78rem;font-weight:600;color:#71849a}
+.profile-membership-kicker{font-size:.74rem;color:#637891;font-weight:750}
+.profile-membership-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:.82rem;color:#5b7290}
+.profile-payment-manage{border:1px solid #dbe4ef;border-radius:14px;background:#fff;overflow:hidden}
+.profile-payment-manage>summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;padding:15px;font-weight:800}
+.profile-payment-manage>summary::-webkit-details-marker{display:none}
+.profile-payment-manage>summary::after{content:'Vis';font-size:.77rem;color:#2f6fed}
+.profile-payment-manage[open]>summary::after{content:'Skjul'}
+.profile-payment-manage[open]>summary{border-bottom:1px solid #e4ebf3}
+.profile-payment-manage-body{padding:14px;display:grid;gap:12px}
+.profile-payment-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.profile-payment-link.danger{background:#fff;color:#9b2d42!important;border:1px solid #e6bcc5}
+.profile-payment-options{grid-template-columns:1fr}
+.profile-payment-option-head{flex-wrap:wrap}
+@media(min-width:761px){
+  .profile-stats-panel .stats-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .profile-payment-options{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:760px){
+  #profileStatsSection.card{padding:14px!important}
+  #profileStatsSection .section-head{align-items:flex-start}
+  .profile-stats-all-link{white-space:nowrap}
+  .profile-stats-panel .stat-card{padding:13px 10px}
+  .profile-stats-panel .stat-card strong{font-size:1.37rem}
+  .profile-avatar-dialog-actions{display:grid;grid-template-columns:1fr 1fr}
+  .profile-avatar-dialog-actions button{width:100%}
+  .profile-membership-foot .profile-payment-link{width:100%}
+  .profile-payment-actions{display:grid;grid-template-columns:1fr;width:100%}
+}

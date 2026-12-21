@@ -49,9 +49,14 @@
       <div id="authSummary" class="mini-card hidden"></div><button id="logoutButton" class="ghost hidden">Logg ut</button><div id="statusArea" class="stack"></div>
     </section>
 
+    <section id="profileStatsSection" data-portal-section="profile" class="card stack">
+      <div class="section-head"><div><p class="eyebrow">Spillerprofil</p><h2>Mine darttall</h2></div><a class="profile-stats-all-link" href="#statistics">Se all statistikk</a></div>
+      <div id="profileStatsCard" aria-live="polite"><p class="muted">Henter dartstatistikk …</p></div>
+    </section>
+
     <section id="memberAccountSection" data-portal-section="profile" class="card stack">
-      <div class="section-head"><div><p class="eyebrow">Medlemskap</p><h2>Kontingent og betaling</h2></div></div>
-      <div id="memberAccountCard" class="stack"><p class="muted">Logg inn for å se medlemskap, betalinger og egne tall.</p></div>
+      <div class="section-head"><div><p class="eyebrow">Medlemskap</p><h2>Medlemskap og kontingent</h2></div></div>
+      <div id="memberAccountCard" class="stack"><p class="muted">Logg inn for å se medlemskap og betalinger.</p></div>
     </section>
 
     <section id="playerBreakSection" hidden data-portal-section="home" class="card stack"><div class="section-head"><div><p class="eyebrow">Under turneringen</p><h2>Spillerpause</h2></div></div><div id="playerBreakCard" class="mini-card"></div></section>
@@ -129,6 +134,6 @@
   <script src="./pwa-install.js?v=20260828-1210" type="module"></script>
   <script src="./player-mobile-consolidation.js?v=20260920-player-perf-02" type="module"></script>
   <script src="../packages/ui-assets/portal-menu.js?v=20261213-competition-polish-02" type="module"></script>
-  <script src="./player-section-loader.js?v=20261220-break-ready-01" type="module"></script>
+  <script src="./player-section-loader.js?v=20261221-profile-dart-first-01" type="module"></script>
 </body>
 </html>

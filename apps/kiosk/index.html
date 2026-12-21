@@ -18,7 +18,9 @@
   <link rel="stylesheet" href="./tablet-portrait.css?v=20260907-test-runtime-03">
   <link rel="stylesheet" href="./kiosk-ux-v2.css?v=20261211-best-of-05">
   <link rel="stylesheet" href="./kiosk-brand-v3.css?v=20260907-test-runtime-03">
-  <link rel="stylesheet" href="./kiosk-match-completion.css?v=20261212-start-wheel-06">
+  <link rel="stylesheet" href="./kiosk-match-completion.css?v=20261221-player-photos-01">
+  <link rel="stylesheet" href="../packages/ui-assets/player-avatar.css?v=20261221-player-photos-01">
+  <link rel="stylesheet" href="./kiosk-player-avatars.css?v=20261221-player-photos-01">
   <link rel="stylesheet" href="./mobile.css?v=20260907-test-runtime-03">
   <link rel="stylesheet" href="./club-tablet-ux.css?v=20260907-test-runtime-03">
   <link rel="stylesheet" href="./kiosk-state-actions.css?v=20261105-ui-cleanup-01">
@@ -86,9 +88,9 @@
           <span id="assignedBestOf" class="badge neutral">Best av —</span>
         </div>
         <div class="versus-grid">
-          <article><span>Spiller 1</span><h2 id="assignedPlayerA">—</h2></article>
+          <article><div id="assignedAvatarA" class="assigned-player-avatar" aria-hidden="true"></div><span>Spiller 1</span><h2 id="assignedPlayerA">—</h2></article>
           <div class="versus">VS</div>
-          <article><span>Spiller 2</span><h2 id="assignedPlayerB">—</h2></article>
+          <article><div id="assignedAvatarB" class="assigned-player-avatar" aria-hidden="true"></div><span>Spiller 2</span><h2 id="assignedPlayerB">—</h2></article>
         </div>
         <div class="starting-player-picker" role="group" aria-label="Velg startspiller">
           <strong>Hvem starter?</strong>
@@ -178,6 +180,7 @@
   </dialog>
 
   <div id="toast" class="toast hidden"></div>
+  <script src="../packages/ui-assets/player-avatar.js?v=20261221-player-photos-01"></script>
   <script src="./realtime-refresh-compat.js?v=20260913-node-polling-01"></script>
   <script src="./direct-test-handoff.js?v=20260907-test-runtime-03"></script>
   <script src="./app.js?v=20261212-touch-fast-08"></script>
@@ -193,8 +196,9 @@
   <script src="./prod-test-entry.js?v=20260907-test-runtime-03"></script>
   <script src="./kiosk-ux-v2.js?v=20261212-touch-fast-08"></script>
   <script src="./kiosk-brand-v3.js?v=20261212-touch-fast-08"></script>
-  <script src="./kiosk-match-completion.js?v=20261212-start-wheel-06"></script>
+  <script src="./kiosk-match-completion.js?v=20261221-player-photos-01"></script>
   <script src="./kiosk-fine-polish.js?v=20261212-touch-fast-08"></script>
   <script src="./terminal-refresh.js?v=20261211-optimistic-queue-01"></script>
+  <script src="./kiosk-player-avatars.js?v=20261221-player-photos-01"></script>
 </body>
 </html>
