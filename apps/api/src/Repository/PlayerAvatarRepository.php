@@ -60,11 +60,7 @@ final class PlayerAvatarRepository
             );
             $player->bind_param('si', $url, $playerId);
             $player->execute();
-            $changed = $player->affected_rows;
             $player->close();
-            if ($changed === 0) {
-                throw new RuntimeException('Player was not found or avatar update was rejected.');
-            }
             $this->connection->commit();
         } catch (Throwable $error) {
             $this->connection->rollback();
