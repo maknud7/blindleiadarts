@@ -87,9 +87,16 @@ async function scoliaHealthProbe() {
       };
     }
 
-    const data = payload.data || {};
+    // Node wraps the health record in data.data; legacy PHP is flat.
+    const outer = payload.data || {};
+    const data = outer.service === "scolia-bridge" && outer.data ? outer.data : outer;
     const boards = Array.isArray(data.boards) ? data.boards : [];
     const configuredBoards = Number(data.configured_boards || 0);
+    const registeredBoards = data.registered_scolia_boards == null ? null : Number(data.registered_scolia_boards);
+    const enabled = data.scolia_enabled;
+    const tokenConfigured = data.access_token_configured;
+    const authStatus = data.authentication_status;
+    const handshakeAt = data.last_successful_handshake_recorded_at;
     const secretConfigured = Boolean(data.secret_configured);
     const bridgeRequired = Boolean(data.bridge_required);
     const bridgeAlive = data.bridge_alive === true;
@@ -100,7 +107,8 @@ async function scoliaHealthProbe() {
 
     let status = "ok";
     if (!secretConfigured || (bridgeRequired && !bridgeAlive)) status = "fail";
-    else if (configuredBoards === 0 || boardWarning) status = "warn";
+    else if (boardWarning || (enabled === true && Number(data.scolia_enabled_clubs_with_token || 0) < Number(data.scolia_enabled_clubs || 0))) status = "warn";
+    else if (registeredBoards === null && configuredBoards === 0) status = "warn";
 
     const boardSummary = boards.length
       ? boards.map((board) => {
@@ -110,7 +118,7 @@ async function scoliaHealthProbe() {
           const route = String(board.route || "prod").toUpperCase();
           return `Skive ${number}: ${state} (${route})`;
         }).join(", ")
-      : "ingen konfigurerte Scolia-skiver";
+      : "ingen Scolia-skiver i aktiv live-konfigurasjon";
 
     const age = data.latest_heartbeat_age_seconds;
     return {
@@ -123,6 +131,12 @@ async function scoliaHealthProbe() {
         heartbeat: !bridgeRequired
           ? "ikke nødvendig i dvale"
           : (age === null || age === undefined ? "mangler" : `${Number(age)} s siden`),
+        registrerte_scolia_enheter: registeredBoards === null ? "ikke tilgjengelig" : registeredBoards,
+        live_konfigurerte_skiver: configuredBoards,
+        scolia_aktivert: enabled === true ? "ja" : enabled === false ? "nei" : "ikke tilgjengelig",
+        access_token: tokenConfigured === true ? "registrert" : tokenConfigured === false ? "mangler" : "ikke tilgjengelig",
+        autentisering: authStatus === "not_configured" ? "ikke konfigurert" : authStatus === "not_verified" ? "ikke verifisert nå" : "ikke tilgjengelig",
+        siste_registrerte_handshake: handshakeAt || "ingen registrert",
         skiver: boardSummary,
         test_lease: Number(data.active_test_leases || 0),
         prod_innstilling: data.configuration_scope === "production_hardware",
