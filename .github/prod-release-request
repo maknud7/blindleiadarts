@@ -6,3 +6,4 @@ purpose=tournament_shareable_links_20261228
 verification_evidence_run=52295835986
 snapshot_evidence_run=52296116646
 migration_review=no_pending_migrations_preflight_GO
+retry_after_test_verified=YES
