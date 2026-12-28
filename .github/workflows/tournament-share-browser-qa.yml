@@ -11,6 +11,8 @@ on:
       - 'apps/player/player-section-loader.js'
       - 'apps/admin/tournament-admin.js'
       - 'apps/admin/tournament-admin.css'
+      - 'apps/admin/tournament-leader-v2.js'
+      - 'apps/admin/tournament-leader-v2.css'
       - 'index.html'
       - 'tests/player-attendance-browser/tournament-share-links.spec.mjs'
       - '.github/workflows/tournament-share-browser-qa.yml'
