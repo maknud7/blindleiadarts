@@ -11,7 +11,12 @@ const el = Object.fromEntries([
   "checkinRosterCount", "checkinParticipants", "checkinLead", "checkinCodeLabel", "checkinCodeCard", "checkinUpdatedAt",
 ].map((id) => [id, document.getElementById(id)]));
 
-const state = { payload: null, checkin: null, phase: "loading", socket: null, poll: null, realtime: null, loading: false, checkinFetchedAt: 0 };
+const state = {
+  payload: null, checkin: null, phase: "loading",
+  clubId: Number(window.__BD_LIVE_CLUB__?.id || 0),
+  socket: null, poll: null, realtime: null, connecting: false, reconnectTimer: null,
+  realtimeRetryAt: 0, loading: false, refreshPending: false, checkinFetchedAt: 0,
+};
 
 function esc(value) {
   return String(value ?? "")
@@ -403,8 +408,13 @@ function render(payload) {
   document.title = `${payload.tournament?.name || "Blindleia Darts"} · Live`;
 }
 
-async function load() {
-  if (state.loading) return;
+async function load(fromRealtime = false) {
+  if (state.loading) {
+    // A score may be committed after the in-flight read took its snapshot.
+    // Coalesce all such events into one immediate follow-up, never parallel reads.
+    if (fromRealtime) state.refreshPending = true;
+    return;
+  }
   state.loading = true;
   try {
     const [liveResult, checkinResult] = await Promise.allSettled([
@@ -413,13 +423,17 @@ async function load() {
     ]);
     const checkin = checkinResult.status === "fulfilled" ? checkinResult.value : null;
     const live = liveResult.status === "fulfilled" ? liveResult.value : null;
+    state.clubId = Number(live?.club?.id || checkin?.club?.id || state.clubId || 0);
 
     // A transient failed poll must never turn an active Live/check-in display
     // into standby. The display timelines (board 6s, groups/ELO 20s) own their
     // own clocks and must not be restarted by 3s data refresh failures.
     if (state.phase === "checkin" && checkinResult.status === "rejected") { markCheckinRefreshProblem(); return; }
     if (state.phase === "checkin" && liveResult.status === "rejected" && !checkin?.active) { markCheckinRefreshProblem(); return; }
-    if (state.phase === "live" && liveResult.status === "rejected" && !checkin?.active) return;
+    if (state.phase === "live" && liveResult.status === "rejected" && !checkin?.active) {
+      el.connectionLabel.textContent = "Oppdatering forsinket";
+      return;
+    }
 
     if (checkin?.active && renderCheckin(checkin)) {
       setPhase("checkin");
@@ -437,62 +451,81 @@ async function load() {
     setPhase("standby");
   } finally {
     state.loading = false;
+    // Legacy slug routes may only discover the club ID after the first live read.
+    startRealtime().catch(() => undefined);
+    if (state.refreshPending) {
+      state.refreshPending = false;
+      load(true).catch(() => undefined);
+    }
   }
 }
 async function realtimeConfig() {
   if (state.realtime) return state.realtime;
-  try { state.realtime = await api("/realtime/config"); }
-  catch { state.realtime = { enabled: false }; }
-  return state.realtime;
+  if (Date.now() < state.realtimeRetryAt) return null;
+  try {
+    const config = await api("/realtime/config");
+    if (config?.enabled && config.websocket_url) state.realtime = config;
+    else state.realtimeRetryAt = Date.now() + 30000;
+    return config;
+  } catch {
+    state.realtimeRetryAt = Date.now() + 30000;
+    return null;
+  }
 }
 function startPolling() {
-  if (state.poll) clearInterval(state.poll);
+  if (state.poll) return;
   state.poll = setInterval(() => load().catch(() => undefined), 3000);
 }
 async function startRealtime() {
-  // Keep a lightweight poll running even with websockets so the screen can move
-  // between standby, check-in and live without requiring a realtime event.
+  // Keep the 3-second fallback; standby and check-in must work even without WS.
   startPolling();
-  const config = await realtimeConfig();
-  const clubId = Number(state.payload?.club?.id || 0);
-  if (!config?.enabled || !config.websocket_url || !clubId) return;
+  const clubId = state.clubId;
+  if (!clubId || state.socket || state.connecting || state.reconnectTimer) return;
+  state.connecting = true;
   try {
+    const config = await realtimeConfig();
+    if (!config?.enabled || !config.websocket_url) return;
     const socket = new WebSocket(config.websocket_url);
     state.socket = socket;
     socket.addEventListener("open", () => {
-      if (state.phase === "live") el.connectionLabel.textContent = "Live";
       socket.send(JSON.stringify({ type: "subscribe", channels: [`club:${clubId}`] }));
+      // Catch up on visits/results committed while disconnected.
+      load(true).catch(() => undefined);
     });
     socket.addEventListener("message", (event) => {
       try {
         const message = JSON.parse(event.data);
-        if (message?.type === "event" && message?.event === "snapshot") {
-          // The check-in wall takes priority until the authoritative check-in
-          // display says it is finished. A scoring snapshot alone must never
-          // flash the Live phase over an active check-in screen.
-          if (state.phase === "checkin") {
-            load().catch(() => undefined);
-            return;
-          }
-          const live = message?.payload?.live || null;
-          if (live && livePayloadIsRelevant(live)) {
-            render(live);
-            setPhase("live");
-            return;
-          }
-          load().catch(() => undefined);
+        if (message?.type !== "event" || message?.event !== "snapshot") return;
+        // A complete legacy snapshot can be painted immediately, but never
+        // race an older in-flight GET or bypass an active check-in screen.
+        const live = message?.payload?.live || null;
+        if (!state.loading && state.phase === "live" && live && livePayloadIsRelevant(live)) {
+          render(live);
+          return;
         }
+        // Backend v2 sends refresh signals, not complete live snapshots.
+        load(true).catch(() => undefined);
       } catch { /* ignore malformed event */ }
     });
     socket.addEventListener("close", () => {
+      if (state.socket !== socket) return;
       state.socket = null;
       if (state.phase === "live") el.connectionLabel.textContent = "Oppdaterer";
-      setTimeout(() => startRealtime().catch(() => undefined), 2500);
+      state.reconnectTimer = setTimeout(() => {
+        state.reconnectTimer = null;
+        startRealtime().catch(() => undefined);
+      }, 2500);
     });
     socket.addEventListener("error", () => socket.close());
-  } catch { /* polling is already active */ }
+  } catch {
+    state.realtimeRetryAt = Date.now() + 30000;
+  } finally {
+    state.connecting = false;
+  }
 }
 
 updateStandbyClock();
 setInterval(updateStandbyClock, 1000);
-load().then(startRealtime).catch(() => { renderStandby(null); setPhase("standby"); startPolling(); });
+startPolling();
+load().catch(() => { renderStandby(null); setPhase("standby"); });
+startRealtime().catch(() => undefined);
