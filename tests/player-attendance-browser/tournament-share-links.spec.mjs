@@ -92,3 +92,21 @@ test("app router resolves tournament deep links as the player tournaments route"
   const route=await page.evaluate(()=>window.BlindleiaApp.router.route("#tournaments/123"));
   expect(route).toEqual({surface:"player",view:"tournaments",hash:"#tournaments/123",tournamentId:123});
 });
+
+
+test("canonical root loads the player shell without stripping the tournament ID",async({page})=>{
+  await page.route(origin + "/**",async(route)=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path==="/")return route.fulfill({body:await fs.readFile("index.html","utf8"),contentType:"text/html; charset=utf-8"});
+    if(path==="/packages/ui-assets/app-core.js")return route.fulfill({body:await fs.readFile("packages/ui-assets/app-core.js","utf8"),contentType:"text/javascript; charset=utf-8"});
+    if(path==="/player/index.html")return route.fulfill({
+      body:'<!doctype html><html><head><meta charset="utf-8"></head><body id="playerSurface"><p>Spillerportal</p></body></html>',
+      contentType:"text/html; charset=utf-8",
+    });
+    return route.fulfill({status:404,body:""});
+  });
+  await page.goto(origin+"/#tournaments/123");
+  await expect(page.locator("#playerSurface")).toBeVisible();
+  await expect(page).toHaveURL(origin+"/#tournaments/123");
+  await expect(page.locator("body")).toHaveAttribute("data-canonical-root","1");
+});
