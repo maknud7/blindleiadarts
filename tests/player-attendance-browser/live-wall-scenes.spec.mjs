@@ -255,6 +255,7 @@ test("two active boards fill the score area, one group fills standings, and queu
   };
   await mountLive(page,{width:1920,height:1080},{liveData:data});
   await expect(page.locator("#liveDashboard")).toHaveAttribute("data-wall-scene","all");
+  await expect(page.locator("body")).toHaveAttribute("data-public-live-v2",/3da-top3/,{timeout:12000});
   await expect(page.locator("#boards")).toHaveAttribute("data-layout-count","2");
   await expect(page.locator("#boards")).toHaveAttribute("data-total-board-count","4");
   await expect(page.locator("#boards .board-card:visible")).toHaveCount(2);

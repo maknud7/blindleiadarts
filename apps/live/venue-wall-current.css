@@ -2760,7 +2760,12 @@ body[data-live-profile="broadcast-dark"].phase-live {
     padding:10px 12px 12px !important;
     overflow:hidden;
   }
+  body.phase-live:has(#liveDashboard[data-wall-scene="all"]):not(.playoff-mode) .hero .muted {
+    color:#e0eeff !important;
+    opacity:1 !important;
+  }
   body.phase-live #liveDashboard[data-wall-scene="all"] .section-head {
+    display:flex !important;
     margin:0 0 5px !important;
     min-height:0 !important;
     align-items:center;
@@ -2969,7 +2974,12 @@ body[data-live-profile="broadcast-dark"].phase-live {
 
   /* One group owns the full table width; two groups stay side by side.
      Use the available height without overflowing 9-row group standings. */
+  body.phase-live #liveDashboard[data-wall-scene="all"] > .section:has(#tables) > .section-head {
+    display:flex !important;
+    grid-row:1 !important;
+  }
   body.phase-live #liveDashboard[data-wall-scene="all"] #tables {
+    grid-row:2 !important;
     display:grid !important;
     height:100% !important;
     min-height:0;

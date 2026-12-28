@@ -175,7 +175,7 @@ function updateWallSceneStatus() {
   if (label) {
     const seconds = Math.max(0, Math.ceil((wallSceneState.nextAt - Date.now()) / 1000));
     label.textContent = wallSceneState.current === "all"
-      ? "Alle opplysninger vises"
+      ? "Turneringsoversikt"
       : wallSceneState.paused ? "Automatisk rotasjon er pauset" : `Bytter visning om ${seconds} sek`;
   }
   if (pause) {
