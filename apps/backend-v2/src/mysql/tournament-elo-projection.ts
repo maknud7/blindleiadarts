@@ -64,9 +64,12 @@ export class MySqlTournamentEloProjection implements CanonicalTournamentEloPort 
   constructor(
     private readonly sessions: MySqlSessionProvider,
     private readonly runtimePrefix: TablePrefix,
+    private deferredTournamentId: DbId | null = null,
   ) {}
 
-  async syncTournamentElo(matchId: DbId | null): Promise<void> {
+  clearDeferredTournament(): void { this.deferredTournamentId = null; }
+
+  async syncTournamentElo(matchId: DbId | null, allowDeferred = false): Promise<void> {
     if (matchId === null) return;
 
     await this.sessions.withTransaction(async (sql) => {
@@ -78,6 +81,7 @@ export class MySqlTournamentEloProjection implements CanonicalTournamentEloPort 
       if (rawTournamentId === undefined || rawTournamentId === null) return;
       const tournamentId = dbId(rawTournamentId, "matches.tournament_id");
 
+      if (!allowDeferred && tournamentId === this.deferredTournamentId) return;
       const tournament = await this.tournament(sql, tournamentId);
       if (
         tournament === null
