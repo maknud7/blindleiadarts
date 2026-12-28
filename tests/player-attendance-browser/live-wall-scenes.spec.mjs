@@ -242,3 +242,54 @@ test("dense tournaments keep scenes rather than silently dropping boards or grou
   await expect(page.locator("#tables")).toBeVisible();
   await expect(page.locator("#tables")).toHaveAttribute("data-group-count","3");
 });
+
+
+test("two active boards fill the score area, one group fills standings, and queue starts at the same height", async ({page},testInfo) => {
+  const data = {
+    ...liveData,
+    boards: liveData.boards.map((board, index) => index === 0 || index === 3
+      ? board : { ...board, live_match:null }),
+    tables:{groups:[liveData.tables.groups[0]]},
+    next_matches:[...liveData.next_matches,...liveData.next_matches],
+    recent_results:[],
+  };
+  await mountLive(page,{width:1920,height:1080},{liveData:data});
+  await expect(page.locator("#liveDashboard")).toHaveAttribute("data-wall-scene","all");
+  await expect(page.locator("body")).toHaveAttribute("data-public-live-v2",/3da-top3/,{timeout:12000});
+  await expect(page.locator("#boards")).toHaveAttribute("data-layout-count","2");
+  await expect(page.locator("#boards")).toHaveAttribute("data-total-board-count","4");
+  await expect(page.locator("#boards .board-card:visible")).toHaveCount(2);
+  await expect(page.locator("#queue .list-row:visible")).toHaveCount(5);
+  await expect(page.locator("#queue")).toHaveAttribute("data-count","10");
+  const geometry = await page.evaluate(() => {
+    const rect = (element) => {
+      const {x,y,width,height,right,bottom}=element.getBoundingClientRect();
+      return {x,y,width,height,right,bottom};
+    };
+    const get = (selector) => rect(document.querySelector(selector));
+    const cards=Array.from(document.querySelectorAll("#boards .board-card")).filter(el=>getComputedStyle(el).display!=="none").map(rect);
+    const boardArea=get("#boards"), table=get("#tables"), tableCard=get("#tables .table-card");
+    const sections=[".priority-section",".panel:has(#queue)",".panel:has(#results)"].map(get);
+    const kpis=Array.from(document.querySelectorAll("#progressCards .stat-card")).map(el=>({outer:rect(el),number:rect(el.querySelector("strong"))}));
+    const lastTableRow=get("#tables tbody tr:last-child");
+    const lastQueueRow=rect([...document.querySelectorAll("#queue .list-row")].filter(el=>getComputedStyle(el).display!=="none").at(-1));
+    const scoreSize=parseFloat(getComputedStyle(document.querySelector("#boards .remaining")).fontSize);
+    return {cards,boardArea,table,tableCard,sections,kpis,lastTableRow,lastQueueRow,scoreSize};
+  });
+  for (const card of geometry.cards) expect(card.height/geometry.boardArea.height,"active board fills height").toBeGreaterThan(.95);
+  expect(geometry.tableCard.width/geometry.table.width,"one group uses full width").toBeGreaterThan(.95);
+  expect(geometry.lastTableRow.bottom,"last table row stays visible").toBeLessThanOrEqual(geometry.table.bottom+1);
+  for (const sec of geometry.sections.slice(1)) {
+    expect(Math.abs(sec.y-geometry.sections[0].y),"aligned panel tops").toBeLessThan(3);
+    expect(Math.abs(sec.height-geometry.sections[0].height),"aligned panel heights").toBeLessThan(3);
+  }
+  expect(geometry.lastQueueRow.bottom,"no clipped final fixture").toBeLessThanOrEqual(geometry.sections[1].bottom+1);
+  for (const kpi of geometry.kpis) {
+    expect(kpi.number.bottom,"KPI number remains inside its card").toBeLessThanOrEqual(kpi.outer.bottom);
+  }
+  expect(geometry.scoreSize,"score text is large enough for a television").toBeGreaterThanOrEqual(44);
+  await page.screenshot({path:testInfo.outputPath("overview-two-active-one-group.png"),animations:"disabled"});
+  // The arena view retains all ten queued fixtures (overview shows the next five).
+  await page.getByRole("button",{name:"Kamper nå"}).click();
+  await expect(page.locator("#queue .list-row")).toHaveCount(10);
+});

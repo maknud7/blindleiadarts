@@ -126,7 +126,11 @@
   }
 
   function applyLayout({ resetOnChange = true } = {}) {
-    const cards = boardCards();
+    const allCards = boardCards();
+    // Venue CSS hides idle boards whenever there is a match. Count exactly
+    // those eligible cards so the TV does not reserve empty rows/columns.
+    const activeCards = allCards.filter((card) => !card.classList.contains("idle"));
+    const cards = activeCards.length ? activeCards : allCards;
     const nextSignature = boardSignature(cards);
     const changed = nextSignature !== signature;
 
@@ -145,14 +149,16 @@
     const start = rotating ? currentPage * PAGE_SIZE : 0;
     const end = rotating ? Math.min(start + PAGE_SIZE, totalBoards) : totalBoards;
 
-    cards.forEach((card, index) => {
-      card.classList.toggle("wall-page-hidden", rotating && (index < start || index >= end));
+    const visibleCards = new Set(cards.slice(start, end));
+    allCards.forEach((card) => {
+      card.classList.toggle("wall-page-hidden", rotating && !visibleCards.has(card));
     });
 
     const visibleBoards = Math.max(0, end - start);
-    const layoutCount = rotating ? PAGE_SIZE : Math.min(PAGE_SIZE, totalBoards);
+    const layoutCount = visibleBoards;
     boards.dataset.visibleBoardCount = String(visibleBoards);
-    boards.dataset.totalBoardCount = String(totalBoards);
+    boards.dataset.totalBoardCount = String(allCards.length);
+    boards.dataset.activeBoardCount = String(activeCards.length);
     boards.dataset.layoutCount = String(layoutCount);
     boards.dataset.rotation = rotating ? "on" : "off";
 
