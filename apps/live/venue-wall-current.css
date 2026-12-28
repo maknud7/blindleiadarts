@@ -2664,11 +2664,12 @@ body[data-live-profile="broadcast-dark"].phase-live {
 }
 
 
-/* ── Adaptive 1080p+ overview ────────────────────────────────────────────────
- * One maintained wall CSS owner. Never create/clone data: scene=all
- * repositions the SAME panels that render in the rotated modes.
- * JS enables this only for <=4 boards, <=2 groups, <=9 players per group,
- * no active playoff bracket, and a sufficiently large CSS viewport.
+/* ── Adaptive 1080p+ overview ─────────────────────────────────────────────
+ * The default TV wall keeps every information area visible, with score and
+ * standings given the largest areas. Flatten the two wrappers: old panel
+ * grid-column/row rules must never create implicit tracks inside them.
+ * The same layout works with both colour profiles. Knockout/final, smaller
+ * rotating scenes and the scrollable mobile presentation keep their owners.
  */
 #wallScenes [data-wall-target="all"] { display:none; }
 
@@ -2678,231 +2679,435 @@ body[data-live-profile="broadcast-dark"].phase-live {
     align-items:center;
   }
 
-  body.phase-live #liveDashboard[data-wall-scene="all"] {
+  body.phase-live:not(.playoff-mode) #liveDashboard[data-wall-scene="all"] {
     display:grid !important;
-    grid-template-columns:minmax(0,1.55fr) minmax(0,.57fr) minmax(0,.57fr) !important;
-    grid-template-rows:51px 41px minmax(0,.43fr) minmax(0,.57fr) !important;
-    column-gap:9px !important;
-    row-gap:8px !important;
+    grid-template-columns:minmax(0,1.22fr) minmax(0,1.22fr) minmax(0,.90fr) minmax(0,.90fr) !important;
+    grid-template-rows:48px 40px minmax(0,.46fr) minmax(0,.54fr) !important;
+    gap:10px !important;
     overflow:hidden;
+    min-height:0;
+    align-items:stretch;
   }
 
-  body.phase-live #liveDashboard[data-wall-scene="all"] > #progressCards {
+  body.phase-live:not(.playoff-mode) #liveDashboard[data-wall-scene="all"] > #progressCards {
     grid-area:1 / 1 / 2 / -1 !important;
+    height:100%;
+    min-height:0;
+    gap:10px;
+  }
+
+  /* A single-line KPI strip leaves the actual numbers wholly visible. */
+  body.phase-live #liveDashboard[data-wall-scene="all"] #progressCards .stat-card {
+    display:flex !important;
+    flex-direction:row !important;
+    justify-content:space-between;
+    align-items:center;
+    gap:10px;
+    min-height:0 !important;
+    height:100% !important;
+    padding:6px 15px 6px 18px !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #progressCards .stat-card small {
+    font-size:clamp(.82rem,.80vw,1.05rem) !important;
+    line-height:1.15 !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #progressCards .stat-card strong {
+    font-size:clamp(1.6rem,1.6vw,2.4rem) !important;
+    line-height:1.05 !important;
+    margin:0 !important;
+    font-variant-numeric:tabular-nums;
   }
 
   body.phase-live #liveDashboard[data-wall-scene="all"] > .wall-scenes {
     grid-area:2 / 1 / 3 / -1 !important;
   }
 
-  body.phase-live #liveDashboard[data-wall-scene="all"] > .priority-section {
-    display:block !important;
-    grid-area:3 / 1 / 4 / 2 !important;
-    min-height:0;
-    overflow:hidden;
+  body.phase-live:not(.playoff-mode) #liveDashboard[data-wall-scene="all"] > .two-column:has(#queue),
+  body.phase-live:not(.playoff-mode) #liveDashboard[data-wall-scene="all"] > .two-column:has(#elo) {
+    display:contents !important;
   }
 
-  body.phase-live #liveDashboard[data-wall-scene="all"] > .two-column:has(#queue) {
+  body.phase-live:not(.playoff-mode) #liveDashboard[data-wall-scene="all"] > .priority-section {
+    grid-area:3 / 1 / 4 / 3 !important;
+  }
+  body.phase-live:not(.playoff-mode) #liveDashboard[data-wall-scene="all"] .panel:has(#queue) {
+    grid-area:3 / 3 / 4 / 4 !important;
+  }
+  body.phase-live:not(.playoff-mode) #liveDashboard[data-wall-scene="all"] .panel:has(#results) {
+    grid-area:3 / 4 / 4 / 5 !important;
+  }
+  body.phase-live:not(.playoff-mode) #liveDashboard[data-wall-scene="all"] > .section:has(#tables) {
+    grid-area:4 / 1 / 5 / 3 !important;
+  }
+  body.phase-live:not(.playoff-mode) #liveDashboard[data-wall-scene="all"] .panel:has(#highlights) {
+    grid-area:4 / 3 / 5 / 4 !important;
+  }
+  body.phase-live:not(.playoff-mode) #liveDashboard[data-wall-scene="all"] .panel:has(#elo) {
+    grid-area:4 / 4 / 5 / 5 !important;
+  }
+  body.phase-live:not(.playoff-mode) #liveDashboard[data-wall-scene="all"] > #playoffSection {
+    display:none !important;
+  }
+
+  body.phase-live:not(.playoff-mode) #liveDashboard[data-wall-scene="all"] :is(.priority-section,.section:has(#tables),.panel) {
     display:grid !important;
-    grid-area:3 / 2 / 4 / -1 !important;
-    grid-template-columns:repeat(2,minmax(0,1fr)) !important;
-    grid-template-rows:minmax(0,1fr) !important;
-    gap:9px !important;
-    min-height:0;
-    overflow:hidden;
-  }
-
-  body.phase-live #liveDashboard[data-wall-scene="all"] > .section:has(#tables) {
-    display:block !important;
-    grid-area:4 / 1 / 5 / 2 !important;
-    min-height:0;
-    overflow:hidden;
-  }
-
-  body.phase-live #liveDashboard[data-wall-scene="all"] > #playoffSection {
-    display:none !important; /* JS never selects overview when playoff exists */
-  }
-
-  body.phase-live #liveDashboard[data-wall-scene="all"] > .two-column:has(#elo) {
-    display:grid !important;
-    grid-area:4 / 2 / 5 / -1 !important;
-    grid-template-columns:repeat(2,minmax(0,1fr)) !important;
-    grid-template-rows:minmax(0,1fr) !important;
-    gap:9px !important;
+    grid-template-rows:36px minmax(0,1fr) !important;
+    height:100% !important;
+    width:100% !important;
     min-width:0;
     min-height:0;
+    margin:0 !important;
+    padding:10px 12px 12px !important;
+    overflow:hidden;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .section-head {
+    margin:0 0 5px !important;
+    min-height:0 !important;
+    align-items:center;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .section-head .eyebrow {
+    display:none !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .section-head h2 {
+    font-size:clamp(1.05rem,1.16vw,1.55rem) !important;
+    line-height:1.15 !important;
+    letter-spacing:.01em !important;
+    white-space:nowrap;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #updatedAt {
+    font-size:clamp(.72rem,.73vw,.92rem) !important;
+    white-space:nowrap;
   }
 
-  body.phase-live #liveDashboard[data-wall-scene="all"] > .two-column:has(#elo) > .panel:has(#highlights) {
+  /* Only eligible, visible boards define the matrix (idle boards are hidden
+     on venue displays while at least one match is assigned or in progress). */
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards {
     display:grid !important;
-    grid-area:1 / 1 / 2 / 2 !important;
-    grid-template-rows:30px minmax(0,1fr);
-    min-width:0;
-    min-height:0;
-  }
-
-  body.phase-live #liveDashboard[data-wall-scene="all"] > .two-column:has(#elo) > .panel:has(#elo) {
-    display:grid !important;
-    grid-area:1 / 2 / 2 / 3 !important;
-    grid-template-rows:30px minmax(0,1fr);
-    min-width:0;
-    min-height:0;
-  }
-
-  body.phase-live #liveDashboard[data-wall-scene="all"] > .priority-section .boards-grid {
-    display:grid !important;
-    height:calc(100% - 38px) !important;
+    height:100% !important;
     min-height:0;
     grid-template-columns:repeat(2,minmax(0,1fr)) !important;
     grid-template-rows:repeat(2,minmax(0,1fr)) !important;
-    gap:8px !important;
+    grid-auto-rows:minmax(0,1fr) !important;
+    gap:10px !important;
+    align-content:stretch !important;
+    align-items:stretch !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards[data-layout-count="0"],
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards[data-layout-count="1"] {
+    grid-template-columns:minmax(0,1fr) !important;
+    grid-template-rows:minmax(0,1fr) !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards[data-layout-count="2"] {
+    grid-template-columns:repeat(2,minmax(0,1fr)) !important;
+    grid-template-rows:minmax(0,1fr) !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards[data-layout-count="3"] {
+    grid-template-columns:repeat(3,minmax(0,1fr)) !important;
+    grid-template-rows:minmax(0,1fr) !important;
   }
 
-  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section .boards-grid .board-card {
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards .board-card {
     height:100% !important;
+    width:100% !important;
     min-width:0;
     min-height:0 !important;
-    padding:8px 12px !important;
-    border-radius:12px;
-    grid-template-rows:23px minmax(0,1fr) 18px !important;
+    max-width:none !important;
+    padding:9px 12px !important;
+    border-radius:10px;
+    grid-template-rows:30px minmax(0,1fr) 22px !important;
   }
-
-  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section .board-card .board-number {
-    font-size:clamp(.8rem,.9vw,1.05rem) !important;
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards .board-card.idle {
+    grid-template-rows:30px minmax(0,1fr) !important;
   }
-
-  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section .board-card .player-line {
-    grid-template-columns:minmax(0,1fr) minmax(58px,auto) 22px !important;
-    gap:5px !important;
-    padding:3px 0 !important;
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards .board-number {
+    font-size:clamp(.84rem,.95vw,1.25rem) !important;
+    min-height:24px;
   }
-
-  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section .board-card .player-line strong {
-    font-size:clamp(.88rem,1vw,1.16rem) !important;
-    line-height:1.08 !important;
-    white-space:nowrap;
-    text-overflow:ellipsis;
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards .badge {
+    font-size:.74rem !important;
+    padding:4px 9px !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards .players {
+    display:grid !important;
+    grid-template-columns:minmax(0,1fr) !important;
+    grid-template-rows:repeat(2,minmax(0,1fr)) !important;
+    gap:4px !important;
+    min-height:0;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards .player-line {
+    grid-template-columns:minmax(0,1fr) auto 36px !important;
+    padding:3px 7px 3px 9px !important;
+    gap:8px !important;
+    border-left:0 !important;
+    min-height:0;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards .player-line:has(.legs:empty) {
+    grid-template-columns:minmax(0,1fr) auto !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards .legs:empty {
+    display:none !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards .player-line strong {
+    font-size:clamp(.95rem,1.04vw,1.35rem) !important;
+    line-height:1.14 !important;
+    white-space:normal !important;
+    overflow-wrap:anywhere;
+    display:-webkit-box;
+    -webkit-box-orient:vertical;
+    -webkit-line-clamp:2;
     overflow:hidden;
   }
-
-  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section .board-card .remaining {
-    font-size:clamp(1.85rem,2.2vw,2.7rem) !important;
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards .remaining {
+    font-size:clamp(1.9rem,2.05vw,2.9rem) !important;
     line-height:1 !important;
+    letter-spacing:-.035em;
     font-variant-numeric:tabular-nums;
   }
-
-  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section .board-card .round {
-    font-size:.75rem !important;
-    line-height:1.1 !important;
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards .legs {
+    height:30px !important;
+    font-size:1rem !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards .round {
+    font-size:clamp(.75rem,.78vw,.95rem) !important;
+    margin:0 !important;
+    line-height:1.15 !important;
     white-space:nowrap;
     text-overflow:ellipsis;
     overflow:hidden;
   }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards .player-line.active {
+    border-radius:7px;
+    box-shadow:inset 4px 0 var(--wall-blue);
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards .player-line.active::after {
+    display:none !important; /* don't place a tiny 'KASTER' chip over the name */
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards:is([data-layout-count="1"],[data-layout-count="2"]) .board-card {
+    padding:14px 16px !important;
+    grid-template-rows:34px minmax(0,1fr) 25px !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards:is([data-layout-count="1"],[data-layout-count="2"]) .player-line {
+    grid-template-columns:minmax(0,1fr) auto 44px !important;
+    padding:7px 10px 7px 14px !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards:is([data-layout-count="1"],[data-layout-count="2"]) .player-line:has(.legs:empty) {
+    grid-template-columns:minmax(0,1fr) auto !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards:is([data-layout-count="1"],[data-layout-count="2"]) .player-line strong {
+    font-size:clamp(1.25rem,1.42vw,1.95rem) !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards:is([data-layout-count="1"],[data-layout-count="2"]) .remaining {
+    font-size:clamp(2.8rem,3.25vw,4.6rem) !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] .priority-section #boards:is([data-layout-count="1"],[data-layout-count="2"]) .legs {
+    height:38px !important;
+    font-size:1.3rem !important;
+  }
 
-  body.phase-live #liveDashboard[data-wall-scene="all"] .two-column:has(#queue) > .panel {
+  /* Queue & results are now real grid siblings alongside the live boards,
+     with the next five full fixtures legible. Full list remains in arena. */
+  body.phase-live #liveDashboard[data-wall-scene="all"] :is(#queue,#results) {
+    display:flex !important;
+    flex-direction:column;
+    gap:0 !important;
     height:100% !important;
-    min-width:0;
-    min-height:0;
-    display:grid !important;
-    grid-template-rows:30px minmax(0,1fr) !important;
-    padding:8px 10px !important;
+    align-content:start !important;
+    overflow:hidden !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] :is(#queue,#results) .list-row {
+    flex:0 1 auto;
+    min-height:0 !important;
+    padding:8px 3px !important;
+    gap:8px;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] :is(#queue,#results) .list-row:nth-child(n+6) {
+    display:none !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #queue:has(>.list-row:nth-child(6))::after,
+  body.phase-live #liveDashboard[data-wall-scene="all"] #results:has(>.list-row:nth-child(6))::after {
+    content:"Viser 5 av " attr(data-count);
+    font-size:.76rem;
+    color:var(--wall-muted);
+    padding:4px 3px;
+    margin-top:auto;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #queue .list-row {
+    grid-template-columns:minmax(0,1fr) !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #queue .list-row .badge { display:none !important; }
+  body.phase-live #liveDashboard[data-wall-scene="all"] :is(#queue,#results) .list-row strong {
+    font-size:clamp(.93rem,.92vw,1.2rem) !important;
+    line-height:1.18 !important;
+    white-space:normal !important;
+    overflow-wrap:anywhere;
+    display:-webkit-box;
+    -webkit-box-orient:vertical;
+    -webkit-line-clamp:2;
     overflow:hidden;
   }
-
-  body.phase-live #liveDashboard[data-wall-scene="all"] #queue .list-row,
-  body.phase-live #liveDashboard[data-wall-scene="all"] #results .list-row {
-    min-height:46px !important;
-    padding:6px 4px !important;
+  body.phase-live #liveDashboard[data-wall-scene="all"] :is(#queue,#results) .list-row small {
+    font-size:clamp(.76rem,.72vw,.92rem) !important;
+    line-height:1.2 !important;
+    white-space:nowrap;
+    text-overflow:ellipsis;
+    overflow:hidden;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #results .result-score {
+    font-size:clamp(1.1rem,1.23vw,1.6rem) !important;
+    white-space:nowrap;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] :is(#queue,#results,#boards) > .empty {
+    display:grid;
+    align-content:center;
+    place-items:center;
+    flex:1;
+    background:var(--wall-surface-2) !important;
+    color:var(--wall-muted) !important;
+    border:1px dashed var(--wall-line) !important;
+    font-size:1rem;
   }
 
-  body.phase-live #liveDashboard[data-wall-scene="all"] #queue .list-row strong,
-  body.phase-live #liveDashboard[data-wall-scene="all"] #results .list-row strong {
-    font-size:clamp(.78rem,.85vw,.99rem) !important;
-    line-height:1.1 !important;
-  }
-
-  body.phase-live #liveDashboard[data-wall-scene="all"] #queue .list-row small,
-  body.phase-live #liveDashboard[data-wall-scene="all"] #results .list-row small {
-    font-size:clamp(.65rem,.73vw,.8rem) !important;
-    line-height:1.1 !important;
-  }
-
+  /* One group owns the full table width; two groups stay side by side.
+     Use the available height without overflowing 9-row group standings. */
   body.phase-live #liveDashboard[data-wall-scene="all"] #tables {
     display:grid !important;
-    height:calc(100% - 38px) !important;
-    grid-template-columns:repeat(2,minmax(0,1fr)) !important;
-    gap:9px !important;
+    height:100% !important;
     min-height:0;
+    align-content:start !important;
+    grid-template-columns:repeat(2,minmax(0,1fr)) !important;
+    gap:10px !important;
   }
-
+  body.phase-live #liveDashboard[data-wall-scene="all"] #tables:is([data-visible-groups="1"],:has(>.table-card:only-child)) {
+    grid-template-columns:minmax(0,1fr) !important;
+  }
   body.phase-live #liveDashboard[data-wall-scene="all"] #tables .table-card {
-    padding:9px 9px !important;
+    padding:0 !important;
     min-width:0;
     min-height:0;
+    height:auto !important;
+    width:100%;
+    grid-template-rows:34px auto !important;
+    align-self:start !important;
   }
-
   body.phase-live #liveDashboard[data-wall-scene="all"] #tables .table-card h3 {
-    margin-bottom:5px !important;
-    font-size:clamp(1.03rem,1.17vw,1.35rem) !important;
+    margin:0 !important;
+    padding:8px 12px !important;
+    font-size:clamp(.95rem,1vw,1.25rem) !important;
+    line-height:1.1 !important;
   }
-
   body.phase-live #liveDashboard[data-wall-scene="all"] #tables .portal-table {
     min-width:0 !important;
+    width:100% !important;
+    table-layout:fixed;
   }
-
-  body.phase-live #liveDashboard[data-wall-scene="all"] #tables .portal-table th,
+  body.phase-live #liveDashboard[data-wall-scene="all"] #tables .portal-table th {
+    height:28px !important;
+    padding:4px 3px !important;
+    font-size:.76rem !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #tables .portal-table tbody tr {
+    height:36px !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #tables .portal-table tbody:has(tr:nth-child(8)) tr {
+    height:30px !important;
+  }
   body.phase-live #liveDashboard[data-wall-scene="all"] #tables .portal-table td {
-    padding:clamp(6px,.5vw,9px) 4px !important;
-    font-size:clamp(.66rem,.7vw,.82rem) !important;
+    padding:3px 4px !important;
+    height:auto !important;
+    font-size:clamp(.80rem,.83vw,1.02rem) !important;
+    line-height:1.16 !important;
   }
-
+  body.phase-live #liveDashboard[data-wall-scene="all"] #tables .portal-table :is(th,td):nth-child(1) { width:30px !important; }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #tables .portal-table :is(th,td):nth-child(2) { width:auto !important; text-align:left; }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #tables .portal-table :is(th,td):nth-child(n+3) { width:36px !important; }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #tables .portal-table :is(th,td).three-da-col { width:52px !important; }
   body.phase-live #liveDashboard[data-wall-scene="all"] #tables .portal-table td:nth-child(2) strong {
-    font-size:clamp(.73rem,.76vw,.91rem) !important;
-    display:block;
-    max-width:100%;
+    font-size:inherit !important;
     white-space:nowrap;
     overflow:hidden;
     text-overflow:ellipsis;
+    display:block;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #tables[data-visible-groups="1"] .portal-table :is(th,td):nth-child(n+3) { width:7.5% !important; }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #tables[data-visible-groups="1"] .portal-table :is(th,td).three-da-col { width:10% !important; }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #tables[data-visible-groups="1"] .portal-table :is(th,td):nth-child(1) { width:6% !important; }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #tables[data-visible-groups="1"] .portal-table td {
+    font-size:clamp(1rem,1.03vw,1.30rem) !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #tables[data-visible-groups="1"] .portal-table tbody:not(:has(tr:nth-child(8))) tr {
+    height:40px !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #tables .portal-table tbody td:last-child {
+    font-weight:900;
+    color:var(--wall-text-strong) !important;
   }
 
+  /* Highlights and ELO are supporting context; use their own entire cells. */
   body.phase-live #liveDashboard[data-wall-scene="all"] #highlights {
     display:grid !important;
-    grid-template-columns:1fr !important;
+    grid-template-columns:minmax(0,1fr) !important;
     grid-template-rows:repeat(3,minmax(0,1fr)) !important;
-    gap:6px !important;
+    gap:7px !important;
     min-height:0;
+    height:100% !important;
   }
-
   body.phase-live #liveDashboard[data-wall-scene="all"] #highlights .live-top3-block {
-    padding:6px 9px !important;
+    padding:5px 8px !important;
     min-height:0;
+    grid-template-rows:22px minmax(0,1fr) !important;
     overflow:hidden;
   }
-
   body.phase-live #liveDashboard[data-wall-scene="all"] #highlights .live-top3-block h3 {
-    margin:0 0 2px !important;
-    font-size:clamp(.78rem,.84vw,1rem) !important;
+    margin:0 !important;
+    font-size:clamp(.82rem,.8vw,1rem) !important;
+    line-height:1.2 !important;
   }
-
   body.phase-live #liveDashboard[data-wall-scene="all"] #highlights .live-top3-row {
-    min-height:25px !important;
-    padding:2px 3px !important;
+    min-height:0 !important;
+    padding:2px 2px !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #highlights .live-top3-row strong,
+  body.phase-live #liveDashboard[data-wall-scene="all"] #highlights .live-top3-row em {
+    font-size:clamp(.81rem,.82vw,1.05rem) !important;
   }
 
-  body.phase-live #liveDashboard[data-wall-scene="all"] #highlights .live-top3-row strong {
-    font-size:clamp(.7rem,.76vw,.9rem) !important;
+  body.phase-live #liveDashboard[data-wall-scene="all"] #elo {
+    height:100% !important;
+    grid-template-rows:repeat(6,minmax(0,1fr)) !important;
+    gap:0 !important;
   }
-
   body.phase-live #liveDashboard[data-wall-scene="all"] #elo .list-row {
-    min-height:54px !important;
-    padding:6px 5px !important;
+    min-height:0 !important;
+    padding:4px 2px !important;
+    grid-template-columns:3.7rem minmax(0,1fr) auto !important;
+    gap:5px !important;
   }
-
+  body.phase-live #liveDashboard[data-wall-scene="all"] #elo .elo-rank-cell {
+    width:3.7rem;
+    min-width:3.7rem;
+    grid-template-columns:1.5rem auto;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #elo .elo-live-score {
+    display:flex;
+    gap:4px;
+    min-width:0;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #elo .elo-live-score .rating {
+    min-width:0;
+    font-size:clamp(.95rem,.98vw,1.20rem) !important;
+  }
+  body.phase-live #liveDashboard[data-wall-scene="all"] #elo .elo-live-delta {
+    min-width:0;
+    padding:3px;
+  }
   body.phase-live #liveDashboard[data-wall-scene="all"] #elo .list-row strong {
-    font-size:clamp(.78rem,.82vw,1rem) !important;
-  }
-
-  body.phase-live #liveDashboard[data-wall-scene="all"] #elo .rating {
-    font-size:clamp(.86rem,.94vw,1.12rem) !important;
+    font-size:clamp(.85rem,.89vw,1.12rem) !important;
+    white-space:normal !important;
+    overflow-wrap:anywhere;
+    display:-webkit-box;
+    -webkit-box-orient:vertical;
+    -webkit-line-clamp:2;
+    overflow:hidden;
+    line-height:1.15 !important;
   }
 }

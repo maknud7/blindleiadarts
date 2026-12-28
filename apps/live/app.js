@@ -134,10 +134,12 @@ const wallSceneState = {
 function canShowFullWall(payload = state.payload) {
   if (window.innerWidth < WALL_FULL_MIN_WIDTH || window.innerHeight < WALL_FULL_MIN_HEIGHT) return false;
   const boards = Array.isArray(payload?.boards) ? payload.boards : [];
+  const activeBoards = boards.filter((board) => board.live_match);
+  const visibleBoardCount = activeBoards.length || boards.length;
   const groups = Array.isArray(payload?.tables?.groups) ? payload.tables.groups : [];
   const maxGroupRows = Math.max(0, ...groups.map((group) => Array.isArray(group.rows) ? group.rows.length : 0));
   const hasPlayoff = Boolean(payload?.playoff?.playoff);
-  return boards.length <= 4 && groups.length <= 2 && maxGroupRows <= 9 && !hasPlayoff;
+  return visibleBoardCount <= 4 && groups.length <= 2 && maxGroupRows <= 9 && !hasPlayoff;
 }
 
 function syncWallAutoLayout() {
@@ -343,9 +345,11 @@ function renderBoards(boards = []) {
 }
 
 function renderQueue(items = []) {
+  el.queue.dataset.count = String(items.length);
   el.queue.innerHTML = items.length ? items.map((match) => `<div class="list-row"><div><strong title="${esc(match.player_a_name)} – ${esc(match.player_b_name)}" aria-label="${esc(match.player_a_name)} mot ${esc(match.player_b_name)}">${esc(shortLiveName(match.player_a_name))} – ${esc(shortLiveName(match.player_b_name))}</strong><small>${esc(match.round_label || match.bracket_label || "Kamp")}</small></div><span class="badge">venter</span></div>`).join("") : `<div class="empty">Ingen kamper venter.</div>`;
 }
 function renderResults(items = []) {
+  el.results.dataset.count = String(items.length);
   el.results.innerHTML = items.length ? items.map((match) => `<div class="list-row"><div><strong title="${esc(match.winner_name || "Ferdig")}">${esc(shortLiveName(match.winner_name || "Ferdig"))}</strong><small title="${esc(match.player_a_name)} – ${esc(match.player_b_name)}">${esc(shortLiveName(match.player_a_name))} – ${esc(shortLiveName(match.player_b_name))} · ${esc(match.round_label || match.bracket_label || "Kamp")}</small></div><span class="result-score">${Number(match.legs_a || 0)}–${Number(match.legs_b || 0)}</span></div>`).join("") : `<div class="empty">Ingen ferdige kamper ennå.</div>`;
 }
 function renderTables(data = {}) {
