@@ -129,9 +129,11 @@ if (host) {
       });
     }
 
-    const picker = document.querySelector(".tc-context-card .tc-tournament-picker");
+    // The context card is hidden in leader mode. Move both picker and share action.
+    const pickerGroup = document.querySelector(".tc-context-card .tc-context-picker-share")
+      || document.querySelector(".tc-context-card .tc-tournament-picker");
     const slot = root.querySelector(".tc-leader-picker-slot");
-    if (picker && slot && picker.parentElement !== slot) slot.appendChild(picker);
+    if (pickerGroup && slot && pickerGroup.parentElement !== slot) slot.appendChild(pickerGroup);
     return root;
   }
 
