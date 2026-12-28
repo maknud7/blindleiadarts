@@ -578,5 +578,7 @@ function returnToTournamentAfterLogin(){
 window.addEventListener("hashchange",openSharedTournamentFromUrl);
 window.addEventListener("bd:portal-view",e=>{if(e.detail?.target==="tournaments"){void loadData();openSharedTournamentFromUrl();}});
 window.addEventListener("bd:player-state-changed",()=>{void loadData();returnToTournamentAfterLogin();});
+// The login handler announces successful authentication through bd:player-data.
+window.addEventListener("bd:player-data",(event)=>{if(event.detail?.reason==="user")returnToTournamentAfterLogin();});
 document.getElementById("clubSelect")?.addEventListener("change",()=>loadData());
 window.setTimeout(()=>{openSharedTournamentFromUrl();void loadData();},350);
