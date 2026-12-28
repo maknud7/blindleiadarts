@@ -49,3 +49,9 @@
   .tc-stage[data-stage="live"] .tc-stage-head{display:none}.tc-live-tools{margin-bottom:10px}.tc-ops-primary{display:grid;grid-template-columns:1fr 1fr}.tc-ops-primary .button{width:100%}
 }
 @media(max-width:520px){.tc-phase-nav button b{font-size:9.5px}.tc-flow-metrics span{font-size:10px}.tc-row-actions{flex-wrap:wrap}.tc-recommendation{align-items:flex-start}.tc-recommendation strong{font-size:16px}.tc-ops-primary{grid-template-columns:1fr}}
+
+/* Compact, always available sharing next to the selected tournament. */
+.tc-context-picker-share{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px;min-width:0}
+.tc-context-picker-share>.tc-tournament-picker{min-width:0}
+.tc-context-picker-share #tcShareTournament{min-height:44px;padding:8px 12px;white-space:nowrap;font-size:13px}
+@media(max-width:520px){.tc-context-picker-share{grid-template-columns:minmax(0,1fr)}.tc-context-picker-share #tcShareTournament{width:100%}}
