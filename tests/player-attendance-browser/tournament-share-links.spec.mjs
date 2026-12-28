@@ -59,6 +59,7 @@ test("public tournament URL opens details directly without login, even if absent
 test("opening from club calendar makes a stable URL and closing removes detail hash",async({page})=>{
   await setup(page);
   await page.goto(origin+"/#tournaments");
+  await page.getByRole("button",{name:"Klubbkalender"}).click();
   await expect(page.getByRole("button",{name:/Lagturneringen 2027/})).toBeVisible();
   await page.getByRole("button",{name:/Lagturneringen 2027/}).click();
   await expect(page.locator("dialog.tdx-detail")).toBeVisible();
@@ -78,7 +79,7 @@ test("shared link preserves the registration target through login",async({page})
   await page.evaluate(()=>{
     localStorage.setItem("bd:token","demo-token");
     document.body.dataset.portalActive="profile";
-    window.dispatchEvent(new CustomEvent("bd:player-state-changed"));
+    window.dispatchEvent(new CustomEvent("bd:player-data",{detail:{reason:"user"}}));
   });
   await expect(page).toHaveURL(origin+"/#tournaments/123");
   await expect(page.locator(".tdx-page-title h2")).toHaveText("Lagturneringen 2027");
