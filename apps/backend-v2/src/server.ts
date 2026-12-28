@@ -82,8 +82,10 @@ const sessions = new MySql2SessionProvider({
 const scoringRepository = new MySqlCanonicalScoringRepository(sessions, config.prefixes.runtime);
 const scoringState = new MySqlCanonicalScoringState(sessions, config.prefixes.runtime);
 const playoffs = new MySqlCanonicalPlayoffReconciliation(sessions, config.prefixes.runtime);
-const elo = new MySqlCanonicalEloLedger(sessions, config.prefixes.runtime);
-const tournamentElo = new MySqlTournamentEloProjection(sessions, config.prefixes.runtime);
+const deferredEloTournamentId = config.environment === "prod" && mutationsAllowed(config) && process.env.BD_BACKEND_V2_DEFER_ELO_TOURNAMENT_ID
+  ? asDbId(process.env.BD_BACKEND_V2_DEFER_ELO_TOURNAMENT_ID.trim()) : null;
+const elo = new MySqlCanonicalEloLedger(sessions, config.prefixes.runtime, undefined, deferredEloTournamentId);
+const tournamentElo = new MySqlTournamentEloProjection(sessions, config.prefixes.runtime, deferredEloTournamentId);
 const ranking = new MySqlLinearRankingProjection(sessions, config.prefixes.runtime);
 const realtime = new CanonicalRealtimePublisher(
   sessions,
@@ -708,13 +710,43 @@ server.listen(config.port, config.host, () => {
     connection_mode: "idle-reuse",
     db_idle_ms: config.mysql.idleConnectionTimeoutMs,
     release_sha: config.releaseSha,
+    deferred_elo_tournament_id: deferredEloTournamentId,
   }));
+  if (deferredEloTournamentId !== null) scheduleDeferredElo();
 });
 
 let shuttingDown = false;
+let deferredEloTimer: NodeJS.Timeout | null = null;
+let deferredEloRunning: Promise<void> | null = null;
+function scheduleDeferredElo(): void {
+  if (shuttingDown || deferredEloTournamentId === null) return;
+  deferredEloTimer = setTimeout(() => {
+    deferredEloTimer = null;
+    if (shuttingDown) return;
+    deferredEloRunning = withDbPriority("background", async () => {
+      const matchId = await elo.reconcileDeferredTournament();
+      if (matchId === null) {
+        scheduleDeferredElo();
+        return;
+      }
+      await tournamentElo.syncTournamentElo(matchId, true);
+      elo.clearDeferredTournament();
+      tournamentElo.clearDeferredTournament();
+      console.log(JSON.stringify({ event: "deferred_elo_reconciled", tournament_id: deferredEloTournamentId }));
+    }).catch((error: unknown) => {
+      console.error("Deferred ELO reconciliation failed; will retry", error);
+      scheduleDeferredElo();
+    }).finally(() => {
+      deferredEloRunning = null;
+    });
+  }, 60_000);
+  deferredEloTimer.unref();
+}
+
 function shutdown(signal: string): void {
   if (shuttingDown) return;
   shuttingDown = true;
+  if (deferredEloTimer !== null) clearTimeout(deferredEloTimer);
   console.log(JSON.stringify({ event: "backend_v2_shutdown", signal }));
   server.close((error) => {
     void (async () => {
@@ -723,6 +755,7 @@ function shutdown(signal: string): void {
         process.exitCode = 1;
       }
       try {
+        if (deferredEloRunning !== null) await deferredEloRunning;
         await sessions.close();
       } catch (closeError) {
         console.error("backend-v2 MySQL shutdown failed", closeError);
