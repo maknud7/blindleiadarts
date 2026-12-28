@@ -76,8 +76,6 @@ const ADMIN_CANONICAL_TO_LOCAL = Object.freeze({
 
 function normalizeTarget(value) {
   let target = String(value || "").replace(/^#/, "").trim();
-  // Preserve the section selection while allowing #tournaments/123 detail URLs.
-  if (/^tournaments\/[1-9][0-9]*$/.test(target)) target = "tournaments";
   if (CANONICAL_ROOT && ADMIN_SURFACE) {
     if (target === "admin") return "overview";
     if (target.startsWith("admin/")) target = target.slice(6);

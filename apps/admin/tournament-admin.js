@@ -1,4 +1,3 @@
-import { copyTournamentUrl } from "../../packages/ui-assets/tournament-share-links.js";
 const API_ROOT = "../api/v1";
 const MIN_PLAYERS = 4;
 const host = document.getElementById("tournaments");
@@ -26,7 +25,7 @@ if (host) {
     </div>
 
     <div class="tc-context-card">
-      <div class="tc-context-picker-share"><label class="tc-tournament-picker"><span>Turnering</span><select id="tcTournament"></select></label><button id="tcShareTournament" class="button secondary" type="button" disabled>Kopier lenke</button></div>
+      <label class="tc-tournament-picker"><span>Turnering</span><select id="tcTournament"></select></label>
       <div id="tcFlowStatus" class="tc-flow-status"></div>
     </div>
 
@@ -114,7 +113,7 @@ if (host) {
   host.appendChild(shell);
 
   const ids = [
-    "tcBrowse","tcRefresh","tcShareTournament","tcMessage","tcTournament","tcFlowStatus","tcNavCheckinMeta","tcNavFormatMeta","tcNavLiveMeta","tcNavAfterMeta",
+    "tcBrowse","tcRefresh","tcMessage","tcTournament","tcFlowStatus","tcNavCheckinMeta","tcNavFormatMeta","tcNavLiveMeta","tcNavAfterMeta",
     "tcStageCheckin","tcCounts","tcRegistrationCount","tcCheckinProgress","tcPendingCount","tcCheckedCount","tcAllCount","tcRegistrations","tcNextTitle","tcNextText","tcToFormat","tcPlayer","tcAddPlayer",
     "tcStageFormat","tcFormatBadge","tcRecommendation","tcFormatAdvanced","tcGroupCount","tcDrawMode","tcBestOf","tcQualifiers","tcPlayoffBestOf","tcStartWarning","tcStart",
     "tcStageLive","tcDrawMeta","tcGroups","tcStageAfter",
@@ -387,7 +386,6 @@ if (host) {
 
   function render() {
     const tournament = state.tournament || {};
-    if(el.tcShareTournament)el.tcShareTournament.disabled=!Number(tournament.id);
     const all = tournament.registrations || [];
     const active = activeRegistrations();
     const checked = checkedInRegistrations();
@@ -555,16 +553,6 @@ if (host) {
   window.addEventListener("bd:tournament-phase-confirmed",event=>{
     if(String(event.detail?.id)!==String(state.tournament?.id)||String(event.detail?.status)===String(state.tournament?.status))return;
     void loadSelectedTournament({preserveContext:true});
-  });
-  el.tcShareTournament?.addEventListener("click",async()=>{
-    const id=Number(state.tournament?.id||0);
-    if(!Number.isSafeInteger(id)||id<=0)return;
-    el.tcShareTournament.disabled=true;
-    try{
-      const result=await copyTournamentUrl(id);
-      show(result.action==="copied"?"Lenken til turneringen er kopiert.":"Velg og kopier lenken som vises.","success");
-    }catch{show("Kunne ikke kopiere lenken automatisk. Åpne turneringen og kopier lenken der.","error");}
-    finally{el.tcShareTournament.disabled=!Number(state.tournament?.id);}
   });
   el.tcRefresh.addEventListener("click", () => loadBase().catch((e) => show(e.message, "error")));
   el.tcTournament.addEventListener("change", () => loadSelectedTournament().catch((e) => show(e.message, "error")));

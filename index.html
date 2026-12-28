@@ -58,7 +58,7 @@
         history.replaceState(null, "", next);
         return { surface: "player", view: "profile", hash: "#profile" };
       }
-      const canonical = route.tournamentId ? route.hash : app.router.href(route.surface, route.view);
+      const canonical = app.router.href(route.surface, route.view);
       if (window.location.hash !== canonical) history.replaceState(null, "", `${rootPath}${canonical}`);
       return { ...route, hash: canonical };
     }
