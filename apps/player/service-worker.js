@@ -1,4 +1,4 @@
-const CACHE_NAME = "blindleia-player-v2";
+const CACHE_NAME = "blindleia-player-v3";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -43,7 +43,7 @@ self.addEventListener("fetch", (event) => {
 
   if (request.mode === "navigate" && url.origin === self.location.origin && url.pathname.includes("/player")) {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: "no-store" })
         .then((response) => {
           const copy = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put("./index.html", copy)).catch(() => undefined);
@@ -57,15 +57,12 @@ self.addEventListener("fetch", (event) => {
   if (!isCacheableAsset(request, url)) return;
 
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const network = fetch(request).then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined);
-        }
-        return response;
-      }).catch(() => cached);
-      return cached || network;
-    })
+    fetch(request, { cache: "no-store" }).then((response) => {
+      if (response.ok) {
+        const copy = response.clone();
+        event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined));
+      }
+      return response;
+    }).catch(async () => (await caches.match(request)) || Response.error())
   );
 });
