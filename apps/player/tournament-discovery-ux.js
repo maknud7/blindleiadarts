@@ -1,3 +1,4 @@
+import { parseTournamentId, tournamentUrl, shareTournament, copyTournamentUrl } from "../../packages/ui-assets/tournament-share-links.js";
 import { belongsInMyCalendar, participationBadge } from "./player-calendar-model.js";
 
 const TD_API_ROOT = "../api/v1";
@@ -143,6 +144,7 @@ style.textContent += `
   body dialog.tdx-detail .tdx-page>.tdx-actions{flex:0 0 auto}
   @media(max-width:759px){body dialog.tdx-detail .tdx-page>.tdx-content{padding:12px 12px calc(16px + env(safe-area-inset-bottom))!important}body dialog.tdx-detail .tdx-page>.tdx-page-head{padding:10px 12px!important;gap:10px!important}body dialog.tdx-detail .tdx-page>.tdx-page-head>.tdx-back{flex:0 0 44px;width:44px!important;min-height:44px!important;height:44px!important;padding:0!important;background:#edf2f6!important;color:#174f91!important;box-shadow:none!important}body dialog.tdx-detail .tdx-page-title h2{font-size:18px!important}}
 `;
+style.textContent += "\n  .tdx-share-trigger{flex:0 0 auto;border:1px solid #d4e2f2;background:#edf5ff;color:#174f91;border-radius:10px;min-height:42px;padding:8px 13px;font-size:13px;font-weight:850}\n  .tdx-share-trigger:focus-visible,.tdx-copy-link:focus-visible{outline:3px solid #3d7cdb;outline-offset:2px}\n  .tdx-share-link{border:1px solid #dce5ed;border-radius:14px;padding:12px;background:#fff;display:grid;gap:8px}\n  .tdx-share-link-label{font-weight:800;font-size:13px;color:#284a70}\n  .tdx-share-link-controls{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}\n  .tdx-share-link input{min-width:0;width:100%;background:#f4f7fb;border:1px solid #dce5ed;border-radius:9px;padding:10px;font-size:12px;color:#536c88}\n  .tdx-copy-link{min-height:44px;border-radius:10px;background:#eaf3ff;color:#194d87;border:1px solid #cfdef0;padding:9px 12px;font-weight:850;font-size:13px}\n  .tdx-share-message{color:#126b42;font-size:12px;min-height:0}\n  @media(max-width:420px){.tdx-share-link-controls{grid-template-columns:minmax(0,1fr)}.tdx-copy-link{width:100%}}\n";
 document.head.appendChild(style);
 
 if(signupSection) signupSection.classList.add("hidden");
@@ -215,7 +217,13 @@ function rowHtml(t){
   return `<button class="tdx-row" type="button" data-open="${Number(t.id)}"><span class="tdx-row-main"><span class="tdx-row-title">${esc(t.name)}</span><span class="tdx-row-sub">${esc(fmtDate(t.start_at))}${fmtTime(t.start_at)?` · ${esc(fmtTime(t.start_at))}`:""} · ${esc(publicStatus(t))}</span></span><span class="tdx-row-side"><span class="tdx-pill">${esc(badge)}</span><span class="tdx-chevron" aria-hidden="true">›</span></span></button>`;
 }
 
-async function openDetail(id){
+async function openDetail(id, { updateUrl = true } = {}){
+  if (!Number.isSafeInteger(Number(id)) || Number(id) <= 0) return;
+  if (dialog.open && Number(dialog.dataset.tournamentId) === Number(id)) return;
+  if (updateUrl) {
+    const target = `#tournaments/${Number(id)}`;
+    if (window.location.hash !== target) history.pushState({ tournamentId: Number(id) }, "", target);
+  }
   clearTimeout(detailCheckinTimer);
   const revision=++detailRevision;
   resultData=null;resultError="";resultSelection="all";
@@ -230,9 +238,14 @@ function renderDetail(t,players,matches,reg,tab){
   const completed=matches.filter(m=>String(m.status)==="completed"); const participantCount=players.filter(p=>String(p.status)!=="withdrawn").length; const finished=isFinished(t); const groupsVisible=showsGroups(t);
   const preservedAdminTab=dialog.querySelector(".tdx-admin-tab");
   if(preservedAdminTab) preservedAdminTab.classList.remove("active");
-  dialog.innerHTML=`<div class="tdx-page"><div class="tdx-page-head"><button class="tdx-back">‹</button><div class="tdx-page-title"><h2>${esc(t.name)}</h2><p>${esc(fmtDate(t.start_at))}${fmtTime(t.start_at)?` · ${esc(fmtTime(t.start_at))}`:""}</p></div></div>
+  dialog.innerHTML=`<div class="tdx-page"><div class="tdx-page-head"><button class="tdx-back">‹</button><div class="tdx-page-title"><h2>${esc(t.name)}</h2><p>${esc(fmtDate(t.start_at))}${fmtTime(t.start_at)?` · ${esc(fmtTime(t.start_at))}`:""}</p></div><button type="button" class="tdx-share-trigger" data-share-tournament>Del</button></div>
     <nav class="tdx-detail-tabs" aria-label="Turneringsvisning">${["completed","archived"].includes(String(t.status))?`<button class="${tab==="results"?"active":""}" data-tab="results">Resultater</button>`:""}<button class="${tab==="overview"?"active":""}" data-tab="overview">Oversikt</button>${groupsVisible?`<button data-tab="groups">Grupper</button>`:""}<button class="${tab==="players"?"active":""}" data-tab="players">Deltakere</button></nav>
     <div class="tdx-content"><div class="tdx-hero"><div class="tdx-status-row"><span class="tdx-pill">${esc(publicStatus(t))}</span>${reg&&!finished?`<span class="tdx-pill">${esc(statusLabel(reg.status))}</span>`:""}</div><h1>${esc(t.name)}</h1><div class="tdx-facts"><div class="tdx-fact"><small>Når</small><strong>${esc(fmtLong(t.start_at))}</strong></div><div class="tdx-fact"><small>Deltakere</small><strong>${participantCount}</strong></div>${groupsVisible?`<div class="tdx-fact"><small>Kamper</small><strong>${matches.length}</strong></div><div class="tdx-fact"><small>Ferdige</small><strong>${completed.length}</strong></div>`:""}</div></div>
+    <div class="tdx-share-link">
+      <span class="tdx-share-link-label">Direktelenke til turneringen</span>
+      <div class="tdx-share-link-controls"><input type="url" readonly aria-label="Delbar turneringslenke" value="${esc(tournamentUrl(t.id))}"><button type="button" class="tdx-copy-link" data-copy-tournament>Kopier lenke</button></div>
+      <span class="tdx-share-message" role="status" aria-live="polite"></span>
+    </div>
     ${tab==="results"?`<section class="tdx-section tdx-results"><p class="muted">Henter resultater …</p></section>`:tab==="players"?playersHtml(players):overviewHtml(t,players,matches)}</div>${actionsHtml(t,reg)}</div>`;
   const detailTabs=dialog.querySelector(".tdx-detail-tabs");
   if(preservedAdminTab&&detailTabs) detailTabs.appendChild(preservedAdminTab);
@@ -243,6 +256,25 @@ function renderDetail(t,players,matches,reg,tab){
     b.addEventListener('click',()=>renderDetail(t,players,matches,reg,b.dataset.tab));
   });
   dialog.querySelectorAll('[data-action]').forEach(b=>b.addEventListener('click',()=>performAction(t,b.dataset.action)));
+  const shareFeedback = (message) => {const node=dialog.querySelector(".tdx-share-message");if(node)node.textContent=message;};
+  dialog.querySelector("[data-share-tournament]")?.addEventListener("click",async(event)=>{
+    const button=event.currentTarget;
+    button.disabled=true;
+    try{
+      const result=await shareTournament(t.id,t.name);
+      if(result.action==="copied")shareFeedback("Lenken er kopiert og kan deles.");
+      else if(result.action==="manual")shareFeedback("Kopier lenken fra feltet.");
+    }catch{shareFeedback("Kunne ikke dele automatisk. Du kan kopiere lenken fra feltet.");}
+    finally{if(button.isConnected)button.disabled=false;}
+  });
+  dialog.querySelector("[data-copy-tournament]")?.addEventListener("click",async(event)=>{
+    const button=event.currentTarget;
+    button.disabled=true;
+    try{const result=await copyTournamentUrl(t.id);shareFeedback(result.action==="copied"?"Lenken er kopiert.":"Kopier lenken fra feltet.");}
+    catch{shareFeedback("Velg og kopier lenken fra feltet.");}
+    finally{if(button.isConnected)button.disabled=false;}
+  });
+  dialog.querySelector(".tdx-share-link input")?.addEventListener("click",(event)=>event.currentTarget.select());
   if(tab==="results")void showFinishedResults(t,players);
   const checkin=dialog.querySelector('[data-action="checkin"]');
   if(checkin) void refreshDetailCheckin(t.id,checkin);
@@ -310,7 +342,7 @@ async function showFinishedResults(t,players){
 function overviewHtml(t,players,matches){ const active=players.filter(p=>String(p.status)!=="withdrawn"); return `<div class="tdx-section"><h3>${isFinished(t)?"Oppsummering":"Om turneringen"}</h3><p class="muted">${active.length} ${active.length===1?"deltaker":"deltakere"}${showsGroups(t)?` · ${matches.filter(m=>String(m.status)==="completed").length} ferdige kamper. Se Grupper for tabell og kamper, eller Deltakere for spillerlisten.`:". Se Deltakere for spillerlisten."}</p></div>`; }
 function playersHtml(players){ const active=players.filter(p=>String(p.status)!=="withdrawn"); return `<div class="tdx-section"><h3>Deltakere (${active.length})</h3>${active.length?active.map(p=>{const playerId=Number(p.player_id||p.id||0);return `<div class="tdx-person" data-tdx-player-id="${playerId}"><span><strong>${esc(p.display_name||p.player_name||"Spiller")}</strong>${p.nickname?`<small> · ${esc(p.nickname)}</small>`:""}</span><small>${esc(statusLabel(p.status))}</small></div>`;}).join(""):`<p class="muted">Ingen deltakere registrert ennå.</p>`}</div>`; }
 function actionsHtml(t,reg){
-  if(isFinished(t)) return ""; if(!token()) return `<div class="tdx-actions"><button disabled>Logg inn for å melde deg på</button></div>`; const s=String(reg?.status||"");
+  if(isFinished(t)) return ""; if(!token()) return `<div class="tdx-actions"><button type="button" data-action="login">Logg inn for å melde deg på</button></div>`; const s=String(reg?.status||"");
   if(s==="registered") return `<div class="tdx-actions"><button data-action="checkin" disabled>Sjekk inn</button><button class="ghost" data-action="withdraw">Meld av</button></div>`;
   if(s==="checked_in") return `<div class="tdx-actions"><button disabled>Sjekket inn</button><button class="ghost" data-action="withdraw">Meld av</button></div>`;
   if(s==="waitlisted") return `<div class="tdx-actions"><button class="ghost" data-action="withdraw">Fjern meg fra ventelisten</button></div>`;
@@ -361,7 +393,11 @@ async function refreshDetailCheckin(tournamentId,button){
     detailCheckinTimer=setTimeout(()=>void refreshDetailCheckin(tournamentId,button),delay);
   }
 }
-dialog.addEventListener("close",()=>clearTimeout(detailCheckinTimer));
+dialog.addEventListener("close",()=>{
+  clearTimeout(detailCheckinTimer);
+  ++detailRevision;
+  if (parseTournamentId(window.location.hash)) history.replaceState(null, "", "#tournaments");
+});
 function refreshVisibleDetailCheckin(){
   if(document.hidden||!dialog.open)return;
   const button=dialog.querySelector('[data-action="checkin"]');
@@ -380,6 +416,13 @@ async function performAction(t,action){
   if(button){button.disabled=true;button.setAttribute("aria-busy","true");}
   dialog.querySelector(".tdx-action-error")?.remove();
   try{
+    if(action==="login") {
+      sessionStorage.setItem("bd:resumeTournament", String(id));
+      dialog.close();
+      window.location.hash="#profile";
+      document.getElementById("loginForm")?.scrollIntoView({ behavior:"smooth", block:"start" });
+      return;
+    }
     if(action==="payments") {
       dialog.close();
       window.location.hash="#profile";
@@ -516,4 +559,26 @@ function consumeHomeRequest(){
   if(target)void openDetail(request.id);
 }
 window.addEventListener("bd:home-tournament-request",()=>{if(!loading){void loadData();}});
-window.addEventListener('bd:portal-view',e=>{if(e.detail?.target==='tournaments')loadData();}); window.addEventListener('bd:player-state-changed',()=>loadData()); document.getElementById('clubSelect')?.addEventListener('change',()=>loadData()); window.setTimeout(loadData,350);
+function openSharedTournamentFromUrl() {
+  const id=parseTournamentId(window.location.hash);
+  if (!id) { if(dialog.open)dialog.close();return; }
+  if (dialog.open && Number(dialog.dataset.tournamentId)===id)return;
+  calendarScope="club";
+  const target=allTournaments.find(t=>Number(t.id)===id);
+  if(target)activeFilter=isFinished(target)?"past":"upcoming";
+  render();
+  void openDetail(id,{updateUrl:false});
+}
+function returnToTournamentAfterLogin(){
+  const id=Number(sessionStorage.getItem("bd:resumeTournament")||0);
+  if (!Number.isSafeInteger(id)||id<=0||!token()||document.body.dataset.portalActive!=="profile")return;
+  sessionStorage.removeItem("bd:resumeTournament");
+  window.location.hash=`#tournaments/${id}`;
+}
+window.addEventListener("hashchange",openSharedTournamentFromUrl);
+window.addEventListener("bd:portal-view",e=>{if(e.detail?.target==="tournaments"){void loadData();openSharedTournamentFromUrl();}});
+window.addEventListener("bd:player-state-changed",()=>{void loadData();returnToTournamentAfterLogin();});
+// The login handler announces successful authentication through bd:player-data.
+window.addEventListener("bd:player-data",(event)=>{if(event.detail?.reason==="user")returnToTournamentAfterLogin();});
+document.getElementById("clubSelect")?.addEventListener("change",()=>loadData());
+window.setTimeout(()=>{openSharedTournamentFromUrl();void loadData();},350);

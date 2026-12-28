@@ -1,4 +1,4 @@
-const VERSION = "20261221-profile-dart-first-01";
+const VERSION = "20261228-shareable-tournaments-01";
 const loaded = new Map();
 const deferredLoaded = new Set();
 
@@ -60,7 +60,8 @@ const sectionModules = Object.freeze({
 });
 
 function normalizeTarget(value) {
-  const target = String(value || "").replace(/^#/, "").trim();
+  let target = String(value || "").replace(/^#/, "").trim();
+  if (/^tournaments\/[1-9][0-9]*$/.test(target)) target = "tournaments";
   if (!target || target === "player") return "home";
   return target.startsWith("player/") ? target.slice(7) || "home" : target;
 }

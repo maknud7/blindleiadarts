@@ -169,6 +169,12 @@ function normalizeHash(hash = window.location.hash) {
 
 function route(hash = window.location.hash) {
   const value = normalizeHash(hash);
+  // A direct tournament URL must resolve to the existing player surface,
+  // rather than inventing an unknown section for the canonical router.
+  const tournament = /^tournaments\/([1-9][0-9]*)$/.exec(value);
+  if (tournament && Number.isSafeInteger(Number(tournament[1]))) {
+    return { surface: "player", view: "tournaments", hash: `#${value}`, tournamentId: Number(tournament[1]) };
+  }
   if (Object.prototype.hasOwnProperty.call(ADMIN_HASH_TO_VIEW, value)) {
     return { surface: "admin", view: ADMIN_HASH_TO_VIEW[value], hash: `#${value}` };
   }
