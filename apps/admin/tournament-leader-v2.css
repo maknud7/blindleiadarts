@@ -6,7 +6,7 @@
 
 .tc-leader-v2{display:grid;gap:12px;margin:0 0 16px}
 .tc-leader-status{position:sticky;top:76px;z-index:24;display:grid;gap:10px;padding:12px;border:1px solid var(--line);border-radius:17px;background:rgba(248,251,253,.97);box-shadow:0 12px 30px rgba(26,65,96,.09);backdrop-filter:blur(14px)}
-.tc-leader-context{display:grid;grid-template-columns:minmax(250px,380px) minmax(0,1fr) auto;gap:12px;align-items:center}
+.tc-leader-context{display:grid;grid-template-columns:minmax(190px,280px) minmax(0,1fr) auto;gap:12px;align-items:center}
 .tc-leader-picker-slot{min-width:0}
 .tc-leader-picker-slot .tc-tournament-picker{display:grid;gap:4px;margin:0}
 .tc-leader-picker-slot .tc-tournament-picker>span{font-size:10px;text-transform:uppercase;letter-spacing:.08em;font-weight:800;color:var(--muted)}
@@ -124,8 +124,3 @@
   #tournaments .ops-match-move{min-width:0}
 }
 @media(max-width:390px){#tournaments .tc-history-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}#tournaments .tc-leader-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
-
-/* Sharing must remain visible next to the picker after leader-mode reparenting. */
-.tc-leader-picker-slot .tc-context-picker-share{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px;min-width:0}
-.tc-leader-picker-slot .tc-context-picker-share #tcShareTournament{min-height:42px;white-space:nowrap;font-size:12px;padding:8px 10px}
-@media(max-width:520px){.tc-leader-picker-slot .tc-context-picker-share{grid-template-columns:minmax(0,1fr)}.tc-leader-picker-slot .tc-context-picker-share #tcShareTournament{width:100%}}
