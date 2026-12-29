@@ -12,6 +12,7 @@ export interface KioskScoringRouteResult {
 export interface ManualKioskScoringPort {
   startManualMatch(kioskIdInput: unknown, payloadInput?: Record<string, unknown>): Promise<Record<string, unknown>>;
   recordManualVisit(kioskIdInput: unknown, payloadInput: unknown): Promise<Record<string, unknown>>;
+  correctManualVisit(kioskIdInput:unknown,payload:Record<string,unknown>):Promise<Record<string,unknown>>;
   undoManualVisit(kioskIdInput: unknown): Promise<Record<string, unknown>>;
 }
 
@@ -30,7 +31,7 @@ export class KioskScoringFrontdoor {
   ) {}
 
   async handle(method: string, path: string, request: IncomingMessage): Promise<KioskScoringRouteResult | null> {
-    const match = /^\/v1\/kiosks\/([^/]+)\/(state|start-match|visit|undo|unpair)$/.exec(path);
+    const match = /^\/v1\/kiosks\/([^/]+)\/(state|start-match|visit|correct-visit|undo|unpair)$/.exec(path);
     if (!match) return null;
 
     const action = capture(match, 2);
@@ -52,7 +53,12 @@ export class KioskScoringFrontdoor {
       const body = await readJsonObject(request);
       await this.scoring.startManualMatch(kiosk.kiosk_id, body);
     } else if (action === "visit") {
-      await this.scoring.recordManualVisit(kiosk.kiosk_id, await readJsonObject(request));
+      const body=await readJsonObject(request);
+      const result=await this.scoring.recordManualVisit(kiosk.kiosk_id,body);
+      if (body.ack_only===true && this.config.environment==="test") return ok({ack:result});
+    } else if (action==="correct-visit") {
+      if (this.config.environment!=="test") throw new DomainValidationError("correction_unavailable","Korrigering er ikke tilgjengelig.",503);
+      await this.scoring.correctManualVisit(kiosk.kiosk_id,await readJsonObject(request));
     } else if (action === "undo") {
       await this.scoring.undoManualVisit(kiosk.kiosk_id);
     }
@@ -101,3 +107,4 @@ function decodeCode(value: string): string {
 function ok(payload: Record<string, unknown>, statusCode = 200): KioskScoringRouteResult {
   return { statusCode, payload: { ok: true, ...payload } };
 }
+

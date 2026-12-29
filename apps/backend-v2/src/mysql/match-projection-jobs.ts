@@ -3,7 +3,6 @@ import type { MySqlSessionProvider, SqlExecutor, TablePrefix } from "./contracts
 import { MySqlCanonicalEloLedger } from "./canonical-elo-ledger.js";
 import { MySqlTournamentEloProjection } from "./tournament-elo-projection.js";
 import { MySqlLinearRankingProjection } from "./linear-ranking-projection.js";
-import { MySqlCanonicalPlayoffReconciliation } from "./canonical-playoff-reconciliation.js";
 import { withDbPriority } from "./db-priority.js";
 
 const count = (value: unknown): number => Number(value ?? 0);
@@ -27,7 +26,6 @@ export class MatchProjectionJobs {
   private table(name: string): string { return "\x60" + this.prefix + name + "\x60"; }
 
   async enqueue(sql: SqlExecutor, matchId: DbId): Promise<boolean> {
-    if (!this.ready) return false;
     await sql.execute(`INSERT INTO ${this.table("match_projection_jobs")}
       (match_id,tournament_id,next_attempt_at) SELECT id,tournament_id,TIMESTAMPADD(SECOND,10,CURRENT_TIMESTAMP(6))
       FROM ${this.table("matches")} WHERE id=?
@@ -56,6 +54,7 @@ export class MatchProjectionJobs {
           });
           this.ready = true;
         }
+        if (await this.scoringActive()) return;
         await this.processOne();
         const day = maintenanceDay();
         if (day && day !== this.lastDay) {
@@ -67,48 +66,39 @@ export class MatchProjectionJobs {
       }
     }).finally(() => { this.inFlight = undefined; });
   }
+  private async scoringActive(): Promise<boolean> {
+    return this.sessions.withConnection(async sql => (await sql.query(`
+      SELECT 1 FROM ${this.table("matches")} m JOIN ${this.table("kiosks")} k ON k.id=m.kiosk_id
+      WHERE m.status IN ('assigned','in_progress') AND k.last_seen_at>=DATE_SUB(NOW(),INTERVAL 60 SECOND) LIMIT 1`)).length>0);
+  }
   private async processOne(): Promise<void> {
     const candidate = await this.sessions.withConnection(async sql =>
-      (await sql.query(`SELECT match_id,revision FROM ${this.table("match_projection_jobs")}
-        WHERE status='pending' AND next_attempt_at<=CURRENT_TIMESTAMP(6)
-        ORDER BY next_attempt_at,match_id LIMIT 1`))[0]);
+      (await sql.query(`SELECT j.tournament_id FROM ${this.table("match_projection_jobs")} j
+        JOIN ${this.table("tournaments")} t ON t.id=j.tournament_id
+        WHERE j.status='pending' AND j.next_attempt_at<=CURRENT_TIMESTAMP(6) AND t.status='completed'
+          AND COALESCE(t.end_at,t.start_at)<=DATE_SUB(NOW(),INTERVAL 60 SECOND)
+        ORDER BY t.start_at,t.id,j.match_id LIMIT 1`))[0]);
     if (!candidate) return;
-    const matchId = String(candidate.match_id) as DbId;
-    const revision = String(candidate.revision);
+    const tournamentId = String(candidate.tournament_id) as DbId;
     this.running = 1;
     try {
       await this.sessions.withTransaction(async sql => {
-        // Same lock order as final scoring: match before job.
-        const match = (await sql.query(`SELECT id,status FROM ${this.table("matches")} WHERE id=? FOR UPDATE`, [matchId]))[0];
-        const job = (await sql.query(`SELECT revision FROM ${this.table("match_projection_jobs")}
-          WHERE match_id=? AND revision=? AND status='pending' AND next_attempt_at<=CURRENT_TIMESTAMP(6) FOR UPDATE`, [matchId,revision]))[0];
-        if (!job) return;
-        if (match) {
-          const bound: MySqlSessionProvider = {
-            withConnection: work => work(sql),
-            withTransaction: work => work(sql),
-          };
-          const elo = new MySqlCanonicalEloLedger(bound,this.prefix);
-          if (match.status === "completed") {
-            // Repair an interrupted post-commit advancement, using canonical state.
-            await new MySqlCanonicalPlayoffReconciliation(bound,this.prefix).afterMutation(matchId,false);
-            await elo.applyCompletedMatch(matchId);
-          } else {
-            await elo.revertMatch(matchId);
-          }
-          await new MySqlTournamentEloProjection(bound,this.prefix).syncTournamentElo(matchId);
-          await new MySqlLinearRankingProjection(bound,this.prefix).reconcileLinearRanking(matchId);
-        }
-        await sql.execute(`UPDATE ${this.table("match_projection_jobs")} SET status='completed',last_error=NULL WHERE match_id=? AND revision=?`,[matchId,revision]);
+        const bound: MySqlSessionProvider = {withConnection:work=>work(sql),withTransaction:work=>work(sql)};
+        const firstMatch = await new MySqlCanonicalEloLedger(bound,this.prefix).reconcileCompletedTournament(tournamentId);
+        if (!firstMatch) return;
+        await new MySqlTournamentEloProjection(bound,this.prefix).syncTournamentElo(firstMatch);
+        await new MySqlLinearRankingProjection(bound,this.prefix).reconcileLinearRanking(firstMatch);
+        await sql.execute(`UPDATE ${this.table("match_projection_jobs")} SET status='completed',last_error=NULL WHERE tournament_id=? AND status IN ('pending','failed')`,[tournamentId]);
       });
     } catch (error) {
-      const message = (error instanceof Error ? error.message : String(error)).slice(0,255);
-      await this.sessions.withTransaction(async sql => {
+      const message=(error instanceof Error ? error.message : String(error)).slice(0,255);
+      console.warn("TEST tournament projection retry:",tournamentId,message);
+      await this.sessions.withTransaction(async sql=>{
         await sql.execute(`UPDATE ${this.table("match_projection_jobs")}
-          SET status=IF(attempts>=4,'failed','pending'),next_attempt_at=TIMESTAMPADD(SECOND,LEAST(900,15*POW(2,attempts)),CURRENT_TIMESTAMP(6)),attempts=attempts+1,last_error=?
-          WHERE match_id=? AND revision=? AND status='pending'`,[message,matchId,revision]);
+          SET status='pending',next_attempt_at=TIMESTAMPADD(SECOND,LEAST(900,15*POW(2,LEAST(attempts,6))),CURRENT_TIMESTAMP(6)),attempts=LEAST(attempts+1,255),last_error=?
+          WHERE tournament_id=? AND status='pending'`,[message,tournamentId]);
       });
-    } finally { this.running = 0; }
+    } finally {this.running=0;}
   }
 
   private async maintenance(day: string): Promise<void> {
@@ -143,3 +133,4 @@ export class MatchProjectionJobs {
     } catch { return {...base,ready:false}; }
   }
 }
+

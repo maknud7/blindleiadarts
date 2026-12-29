@@ -206,8 +206,22 @@ export class ScoliaEventProcessor {
     return await this.scoring.recordVisit({
       kiosk_id: asDbId(kioskId),
       source: "manual",
+      ...((payloadInput as Record<string,unknown>).expected_match_id==null?{}:{expected_match_id:asDbId(requiredId((payloadInput as Record<string,unknown>).expected_match_id,"expected_match_id"))}),
       payload: payloadInput as VisitInput,
     }) as unknown as Record<string, unknown>;
+  }
+
+  async correctManualVisit(kioskIdInput:unknown, payload:Record<string,unknown>):Promise<Record<string,unknown>> {
+    if (!this.scoring.correctVisit) throw new DomainValidationError("correction_unavailable","Korrigering er ikke tilgjengelig.",503);
+    const score=payload.score, expected=payload.expected_score;
+    if (typeof score!=="number" || typeof expected!=="number" || !Number.isInteger(score) || !Number.isInteger(expected) || score<0 || score>180 || expected<0 || expected>180) throw new DomainValidationError("invalid_visit_score","Ugyldig score.",422);
+    return await this.scoring.correctVisit({
+      kiosk_id:asDbId(requiredId(kioskIdInput,"kiosk_id")),
+      match_id:asDbId(requiredId(payload.match_id,"match_id")),
+      visit_id:asDbId(requiredId(payload.visit_id,"visit_id")),
+      expected_latest_visit_id:asDbId(requiredId(payload.expected_latest_visit_id,"expected_latest_visit_id")),
+      expected_score:expected,score,
+    }) as unknown as Record<string,unknown>;
   }
 
   async recordScoliaVisit(kioskIdInput: unknown, payloadInput: unknown): Promise<Record<string, unknown>> {
@@ -327,4 +341,5 @@ function clampInt(value: unknown, min: number, max: number, fallback: number): n
 function hashIds(ids: readonly string[]): string {
   return createHash("sha256").update(ids.join(","), "utf8").digest("hex");
 }
+
 

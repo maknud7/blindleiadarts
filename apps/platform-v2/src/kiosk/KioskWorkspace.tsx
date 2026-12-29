@@ -290,7 +290,9 @@ export function KioskWorkspace() {
   const [safeLayout, setSafeLayout] = useState(() => read("kioskSafeLayout") === "1");
   const [completion, setCompletion] = useState<CompletionState | null>(null);
   const [visitEditIndex, setVisitEditIndex] = useState<number | null>(null);
-  const [visitEditId, setVisitEditId] = useState<number | null>(null);
+  const [visitEditId, setVisitEditId] = useState<string | null>(null);
+  const visitEditBaseline = useRef<{matchId:string;latestId:string;score:number}|null>(null);
+  const statePollInFlight=useRef(false);
   const [visitEditValue, setVisitEditValue] = useState("");
   const [visitEditError, setVisitEditError] = useState("");
   const [scoliaTurnActive, setScoliaTurnActive] = useState(false);
@@ -584,13 +586,17 @@ export function KioskWorkspace() {
   useEffect(() => {
     const handle = window.setInterval(() => {
       if (busy || manualQueueDepth > 0 || scoliaTurnActive || score !== "" || darts.length > 0 || checkoutScore !== null) return;
-      if (kioskCode) void loadState();
+      if (kioskCode) {
+        if (completion || statePollInFlight.current) return;
+        statePollInFlight.current=true;
+        void loadState().finally(()=>{statePollInFlight.current=false;});
+      }
       else if (effectiveTestMode) { if (!testBoards.length) void loadTestBoards(); }
       else if (pairingCode) void checkPairing();
       else void createPairing();
     }, 1500);
     return () => window.clearInterval(handle);
-  }, [busy, manualQueueDepth, scoliaTurnActive, score, darts.length, checkoutScore, kioskCode, effectiveTestMode, pairingCode, testBoards.length, loadState, loadTestBoards, checkPairing, createPairing]);
+  }, [busy, completion, manualQueueDepth, scoliaTurnActive, score, darts.length, checkoutScore, kioskCode, effectiveTestMode, pairingCode, testBoards.length, loadState, loadTestBoards, checkPairing, createPairing]);
 
   useEffect(() => {
     if (skipNextThrowingReset.current) {
@@ -888,6 +894,7 @@ export function KioskWorkspace() {
       endpoint: "manual",
       body: {
         ...body,
+        ...(isTestEnvironment?{ack_only:true,expected_match_id:String(snapshot.match.id)}:{}),
         request_id: requestId,
         client_timestamp_ms: clientTimestampMs,
         client_sequence: sequence,
@@ -1029,7 +1036,8 @@ export function KioskWorkspace() {
     const visit = recentEditableVisits()[index];
     if (!visit?.id) return;
     setVisitEditIndex(index);
-    setVisitEditId(Number(visit.id));
+    setVisitEditId(String(visit.id));
+    visitEditBaseline.current={matchId:String(snapshot?.match?.id),latestId:String(recentEditableVisits()[0]?.id),score:Number(visit.score||0)};
     setVisitEditValue(String(Number(visit.score || 0)));
     setVisitEditError("");
   }
@@ -1063,10 +1071,26 @@ export function KioskWorkspace() {
     setBusy(true);
     setVisitEditError("Oppdaterer kast …");
     try {
+      if (isTestEnvironment) {
+        const baseline=visitEditBaseline.current;
+        if (!baseline) throw new Error("Åpne kastet på nytt.");
+        stateMutationEpochRef.current+=1;
+        const next=await api<KioskSnapshot>(`/kiosks/${encodeURIComponent(kioskCode)}/correct-visit`,{
+          method:"POST",kioskToken,body:{match_id:baseline.matchId,visit_id:visitEditId,expected_latest_visit_id:baseline.latestId,expected_score:baseline.score,score:correctedScore},
+        });
+        snapshotRef.current=next;
+        setSnapshot(next);
+        resetInput();
+        setVisitEditIndex(null);
+        setVisitEditId(null);
+        setVisitEditValue("");
+        setVisitEditError("");
+        return;
+      }
       const fresh = await api<KioskSnapshot>(`/kiosks/${encodeURIComponent(kioskCode)}/state`, { kioskToken });
       const freshVisits = recentEditableVisits(fresh);
       const selected = freshVisits[visitEditIndex];
-      if (!selected || Number(selected.id || 0) !== visitEditId) {
+      if (!selected || String(selected.id || 0) !== visitEditId) {
         setVisitEditError("Kampen har endret seg. Lukk og åpne kastet på nytt.");
         return;
       }
@@ -1093,6 +1117,7 @@ export function KioskWorkspace() {
         });
       }
 
+      snapshotRef.current=next;
       setSnapshot(next);
       resetInput();
       setVisitEditIndex(null);
@@ -1205,7 +1230,7 @@ export function KioskWorkspace() {
     {checkoutScore !== null && <div className="login-shell kiosk-dialog-overlay"><div className="login-card kiosk-dialog-card" role="dialog" aria-modal="true" aria-label="Antall checkout-piler"><span className="pill good">Checkout · {checkoutScore}</span><h1>Hvor mange piler?</h1><p>Velg antall piler som faktisk ble kastet. Denne summen krever minst {minimumCheckoutDarts(checkoutScore)} {minimumCheckoutDarts(checkoutScore) === 1 ? "pil" : "piler"}. Ved «Per pil» registreres antallet automatisk.</p><div className="grid three">{[1, 2, 3].map((used) => <button key={used} className="button" disabled={busy || used < minimumCheckoutDarts(checkoutScore)} title={used < minimumCheckoutDarts(checkoutScore) ? "Umulig checkout med så få piler" : undefined} onClick={() => submitSumVisit(checkoutScore, used)}>{used} pil{used > 1 ? "er" : ""}</button>)}</div><button className="button secondary" onClick={() => setCheckoutScore(null)}>Avbryt</button></div></div>}
 
     {visitEditIndex !== null && (() => {
-      const selected = recentEditableVisits().find((visit) => Number(visit.id || 0) === visitEditId);
+      const selected = recentEditableVisits().find((visit) => String(visit.id || 0) === visitEditId);
       if (!selected) return null;
       return <div className="visit-edit-overlay-v2" role="presentation"><section className="visit-edit-dialog-v2" role="dialog" aria-modal="true" aria-label="Rediger kast"><div className="visit-edit-head-v2"><div><span>Rediger kast</span><h2>{selected.player_name || "Spiller"}</h2></div><button type="button" className="kiosk-settings-button" disabled={busy} onClick={closeVisitEditor}>×</button></div><p>Kast #{Number(selected.visit_number || 0)} · {Number(selected.score || 0)} poeng · gjenstod {Number(selected.remaining_after ?? 0)}</p><div className="visit-edit-display-v2">{visitEditValue || "0"}</div><div className="visit-edit-keypad-v2">{["1", "2", "3", "4", "5", "6", "7", "8", "9", "del", "0", "save"].map((key) => <button type="button" key={key} className={key === "save" ? "primary" : ""} disabled={busy} onClick={() => key === "save" ? void saveVisitEdit() : editVisitKey(key)}>{key === "del" ? "⌫" : key === "save" ? "✓" : key}</button>)}</div><p className={visitEditError && visitEditError !== "Oppdaterer kast …" ? "visit-edit-error-v2" : "visit-edit-note-v2"}>{visitEditError || "Kastene etter dette regnes om automatisk."}</p></section></div>;
     })()}
@@ -1446,4 +1471,5 @@ function PlayerTile({ player, active, showLegScores }: { player: PlayerScore; ac
     {showLegScores && <p className="player-leg-score">{Number(player.legs_won || 0)} {Number(player.legs_won || 0) === 1 ? "leg" : "legs"}</p>}
   </article>;
 }
+
 

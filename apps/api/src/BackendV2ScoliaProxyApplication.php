@@ -112,7 +112,7 @@ final class BackendV2ScoliaProxyApplication
         }
 
         if ($method === 'GET' && preg_match('#^/v1/kiosks/[^/]+/state$#', $path) === 1) return true;
-        if ($method === 'POST' && preg_match('#^/v1/kiosks/[^/]+/(start-match|visit|undo|unpair)$#', $path) === 1) return true;
+        if ($method === 'POST' && preg_match('#^/v1/kiosks/[^/]+/(start-match|visit|correct-visit|undo|unpair)$#', $path) === 1) return true;
 
         if ($method === 'GET' && preg_match('#^/v1/kiosks/[^/]+/scolia(?:/status)?$#', $path) === 1) return true;
         if ($method === 'POST' && preg_match('#^/v1/kiosks/[^/]+/scolia/(undo|fallback|resume|reset-phase|delete-throw|correct-throw)$#', $path) === 1) return true;
@@ -121,3 +121,4 @@ final class BackendV2ScoliaProxyApplication
         return false;
     }
 }
+

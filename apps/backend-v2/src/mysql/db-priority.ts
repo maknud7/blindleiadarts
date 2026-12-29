@@ -12,7 +12,7 @@ export function currentDbPriority(): DbPriority {
 /** Classify existing operations, never a client-provided priority header. */
 export function requestDbPriority(method: string, path: string): DbPriority {
   if (method === "POST" && (
-    /\/(?:kiosks\/[^/]+|scoring)\/(?:start-match|undo|next-match|release-next-match)$/.test(path) ||
+    /\/(?:kiosks\/[^/]+|scoring)\/(?:start-match|visit|correct-visit|undo|next-match|release-next-match)$/.test(path) ||
     /\/tournaments\/\d+\/(?:start|operations\/reconcile|operations\/matches\/\d+\/replace|playoffs\/reconcile)$/.test(path)
   )) return "critical";
   if (/\/(?:kiosks\/[^/]+\/(?:state|post-match|visit)|scoring\/visit)$/.test(path)) return "normal";
@@ -85,4 +85,5 @@ export class ConnectionAdmission {
     };
   }
 }
+
 

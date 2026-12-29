@@ -82,7 +82,11 @@ const sessions = new MySql2SessionProvider({
 const projectionJobs = config.environment === "test" && mutationsAllowed(config) && config.prefixes.runtime === "bd_test_"
   ? new MatchProjectionJobs(sessions, config.prefixes.runtime) : undefined;
 const scoringRepository = new MySqlCanonicalScoringRepository(sessions, config.prefixes.runtime,
-  projectionJobs ? (sql, matchId) => projectionJobs.enqueue(sql, matchId) : undefined);
+  projectionJobs ? (sql, matchId) => projectionJobs.enqueue(sql, matchId) : undefined,
+  projectionJobs ? {
+    beforeUndo: (sql,kioskId)=>new MySqlCanonicalPlayoffReconciliation({withConnection:work=>work(sql),withTransaction:work=>work(sql)},config.prefixes.runtime).assertUndoAllowed(kioskId),
+    reconcile: (sql,matchId,undo)=>new MySqlCanonicalPlayoffReconciliation({withConnection:work=>work(sql),withTransaction:work=>work(sql)},config.prefixes.runtime).afterMutation(matchId,undo),
+  } : undefined);
 const scoringState = new MySqlCanonicalScoringState(sessions, config.prefixes.runtime);
 const playoffs = new MySqlCanonicalPlayoffReconciliation(sessions, config.prefixes.runtime);
 const elo = new MySqlCanonicalEloLedger(sessions, config.prefixes.runtime);
@@ -107,6 +111,7 @@ const scoring = new CanonicalScoringService(
   tournamentElo,
   ranking,
   realtime,
+  Boolean(projectionJobs),
 );
 const identityRepository = new MySqlIdentityAuthRepository(
   sessions,
@@ -749,3 +754,4 @@ function shutdown(signal: string): void {
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
+

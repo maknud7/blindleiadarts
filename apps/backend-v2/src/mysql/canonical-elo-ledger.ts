@@ -128,47 +128,78 @@ export class MySqlCanonicalEloLedger implements CanonicalEloPort {
 
       const seasonId = dbId(match.season_id, "tournaments.season_id");
       await this.lockSeason(sql, seasonId);
-      const existing = await this.findEventByMatchId(sql, matchId);
-
-      if (!matchHasEligibleMembers(match)) {
-        if (existing !== null && dbString(existing.status) === "applied") {
-          await this.markMatchReverted(sql, matchId);
-          await this.rebuildSeason(sql, seasonId);
-        }
-        return;
-      }
-
-      const winnerId = optionalDbId(match.winner_player_id, "matches.winner_player_id");
-      if (
-        existing !== null
-        && dbString(existing.status) === "applied"
-        && optionalDbId(existing.winner_player_id, "elo_match_events.winner_player_id") === winnerId
-      ) {
-        return;
-      }
-
-      const playerAId = dbId(match.player_a_id, "matches.player_a_id");
-      const playerBId = dbId(match.player_b_id, "matches.player_b_id");
-      const tournamentId = dbId(match.tournament_id, "matches.tournament_id");
-      const clubId = dbId(match.club_id, "tournaments.club_id");
-      const scoreA = winnerId === null ? 0.5 : winnerId === playerAId ? 1 : 0;
-      const scoreB = 1 - scoreA;
-
-      await sql.execute(
-        `INSERT INTO ${this.table("elo_match_events")}
-         (match_id, tournament_id, season_id, club_id, player_a_id, player_b_id, winner_player_id,
-          score_a, score_b, status, applied_at, reverted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, "applied", CURRENT_TIMESTAMP(6), NULL)
-         ON DUPLICATE KEY UPDATE
-            tournament_id=VALUES(tournament_id), season_id=VALUES(season_id), club_id=VALUES(club_id),
-            player_a_id=VALUES(player_a_id), player_b_id=VALUES(player_b_id), winner_player_id=VALUES(winner_player_id),
-            score_a=VALUES(score_a), score_b=VALUES(score_b), status="applied",
-            applied_at=CURRENT_TIMESTAMP(6), reverted_at=NULL, updated_at=NOW()`,
-        [matchId, tournamentId, seasonId, clubId, playerAId, playerBId, winnerId, scoreA, scoreB],
-      );
-
-      await this.rebuildSeason(sql, seasonId);
+      if (await this.upsertMatchEvent(sql, matchId, match, seasonId)) await this.rebuildSeason(sql, seasonId);
     });
+  }
+
+  /** One season replay for the entire completed tournament, atomically. */
+  async reconcileCompletedTournament(tournamentId: DbId): Promise<DbId | null> {
+    return this.sessions.withTransaction(async sql => {
+      const tournament = (await sql.query(`SELECT status,season_id,elo_enabled FROM ${this.table("tournaments")} WHERE id=? FOR UPDATE`,[tournamentId]))[0];
+      if (!tournament || dbString(tournament.status) !== "completed") return null;
+      const matches = await sql.query(`SELECT id FROM ${this.table("matches")} WHERE tournament_id=? ORDER BY id`,[tournamentId]);
+      if (!matches.length) return null;
+      const firstMatchId = dbId(matches[0]?.id,"matches.id");
+      if (tournament.season_id == null) return firstMatchId;
+      const seasonId = dbId(tournament.season_id,"tournaments.season_id");
+      await this.lockSeason(sql,seasonId);
+      let changed = false;
+      for (const row of matches) {
+        const matchId = dbId(row.id,"matches.id");
+        const match = await this.findMatch(sql,matchId);
+        if (!match || dbString(match.status) !== "completed" || dbInt(tournament.elo_enabled,"tournaments.elo_enabled") !== 1) {
+          const event = await this.findEventByMatchId(sql,matchId);
+          if (event && dbString(event.status)==="applied" && optionalDbId(event.season_id,"elo_match_events.season_id")===seasonId) {
+            await this.markMatchReverted(sql,matchId);
+            changed=true;
+          }
+        } else if (await this.upsertMatchEvent(sql,matchId,match,seasonId)) changed=true;
+      }
+      if (changed) await this.rebuildSeason(sql,seasonId);
+      return firstMatchId;
+    });
+  }
+
+  private async upsertMatchEvent(sql: SqlExecutor, matchId: DbId, match: MatchRow, seasonId: DbId): Promise<boolean> {
+    const existing = await this.findEventByMatchId(sql, matchId);
+
+    if (!matchHasEligibleMembers(match)) {
+      if (existing !== null && dbString(existing.status) === "applied") {
+        await this.markMatchReverted(sql, matchId);
+        return true;
+      }
+      return false;
+    }
+
+    const winnerId = optionalDbId(match.winner_player_id, "matches.winner_player_id");
+    if (
+      existing !== null
+      && dbString(existing.status) === "applied"
+      && optionalDbId(existing.winner_player_id, "elo_match_events.winner_player_id") === winnerId
+    ) {
+      return false;
+    }
+
+    const playerAId = dbId(match.player_a_id, "matches.player_a_id");
+    const playerBId = dbId(match.player_b_id, "matches.player_b_id");
+    const tournamentId = dbId(match.tournament_id, "matches.tournament_id");
+    const clubId = dbId(match.club_id, "tournaments.club_id");
+    const scoreA = winnerId === null ? 0.5 : winnerId === playerAId ? 1 : 0;
+    const scoreB = 1 - scoreA;
+
+    await sql.execute(
+      `INSERT INTO ${this.table("elo_match_events")}
+       (match_id, tournament_id, season_id, club_id, player_a_id, player_b_id, winner_player_id,
+        score_a, score_b, status, applied_at, reverted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, "applied", CURRENT_TIMESTAMP(6), NULL)
+       ON DUPLICATE KEY UPDATE
+          tournament_id=VALUES(tournament_id), season_id=VALUES(season_id), club_id=VALUES(club_id),
+          player_a_id=VALUES(player_a_id), player_b_id=VALUES(player_b_id), winner_player_id=VALUES(winner_player_id),
+          score_a=VALUES(score_a), score_b=VALUES(score_b), status="applied",
+          applied_at=CURRENT_TIMESTAMP(6), reverted_at=NULL, updated_at=NOW()`,
+      [matchId, tournamentId, seasonId, clubId, playerAId, playerBId, winnerId, scoreA, scoreB],
+    );
+    return true;
   }
 
   async revertMatch(matchId: DbId): Promise<void> {
@@ -600,3 +631,4 @@ function compareDecimalIds(left: DbId, right: DbId): number {
   const b = BigInt(right);
   return a < b ? -1 : a > b ? 1 : 0;
 }
+

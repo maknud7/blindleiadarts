@@ -6,7 +6,7 @@ test("existing routes are classified on the server",()=>{
  assert.equal(requestDbPriority("POST","/v1/kiosks/ABC/start-match"),"critical");
  assert.equal(requestDbPriority("POST","/internal/v1/scoring/start-match"),"critical");
  assert.equal(requestDbPriority("POST","/v1/kiosks/ABC/next-match"),"critical");
- assert.equal(requestDbPriority("POST","/v1/kiosks/ABC/visit"),"normal");
+ assert.equal(requestDbPriority("POST","/v1/kiosks/ABC/visit"),"critical");
  assert.equal(requestDbPriority("GET","/v1/kiosks/ABC/state"),"normal");
  assert.equal(requestDbPriority("GET","/v1/players/17"),"background");
  assert.equal(requestDbPriority("GET","/v1/matches/17/detail"),"background");
@@ -50,3 +50,4 @@ test("concurrent request contexts do not leak priority",async()=>{
  ]);
  assert.equal(currentDbPriority(),"normal");
 });
+

@@ -1,9 +1,12 @@
 import type {
+  CorrectVisitCommand,
+  CorrectVisitResult,
   RecordVisitCommand,
   StartMatchCommand,
   UndoVisitCommand,
 } from "../contracts/canonical-scoring.js";
 import { asDbId, type DbId, type EvaluatedVisit, type VisitInput } from "../contracts/scoring.js";
+import { planVisitCorrection } from "../domain/visit-correction.js";
 import { evaluateVisit } from "../domain/dart501.js";
 import { DomainValidationError } from "../domain/errors.js";
 import type {
@@ -109,6 +112,10 @@ export class MySqlCanonicalScoringRepository {
     private readonly sessions: MySqlSessionProvider,
     private readonly runtimePrefix: TablePrefix,
     private readonly enqueueProjections?: (sql: SqlExecutor, matchId: DbId) => Promise<boolean>,
+    private readonly results?: {
+      beforeUndo(sql: SqlExecutor, kioskId: DbId): Promise<unknown>;
+      reconcile(sql: SqlExecutor, matchId: DbId, undo: boolean): Promise<void>;
+    },
   ) {}
 
   async startMatch(command: StartMatchCommand): Promise<StartMatchWriteResult> {
@@ -141,7 +148,7 @@ export class MySqlCanonicalScoringRepository {
       throw new DomainValidationError("request_id_too_long", "request_id er for lang.");
     }
 
-    if (requestKey !== "") {
+    if (requestKey !== "" && !this.results) {
       const duplicate = await this.sessions.withConnection((connection) =>
         this.visitRequestAlreadyExists(connection, requestKey),
       );
@@ -164,6 +171,7 @@ export class MySqlCanonicalScoringRepository {
         );
       }
 
+      if (command.expected_match_id && command.expected_match_id !== match.id) throw new DomainValidationError("match_changed","Kampen er endret.",409);
       if (match.status === "assigned") {
         await transaction.execute(
           `UPDATE ${this.table("matches")} SET status="in_progress", starts_at=COALESCE(starts_at, NOW()) WHERE id=?`,
@@ -196,6 +204,7 @@ export class MySqlCanonicalScoringRepository {
 
       await this.rebuildMatchStatistics(transaction, match.id);
 
+      if (matchCompleted && this.results) await this.results.reconcile(transaction,match.id,false);
       const queued = matchCompleted && this.enqueueProjections ? await this.enqueueProjections(transaction, match.id) : false;
       return {
         kind: "recorded",
@@ -216,6 +225,8 @@ export class MySqlCanonicalScoringRepository {
         return { kind: "no_visit" };
       }
 
+      const reopening = match.status === "completed";
+      if (reopening && this.results) await this.results.beforeUndo(transaction,command.kiosk_id);
       await this.removeTrailingEmptyLegs(transaction, match.id);
       const leg = await this.findLatestLeg(transaction, match.id);
       if (leg === null) {
@@ -248,12 +259,39 @@ export class MySqlCanonicalScoringRepository {
       );
 
       await this.rebuildMatchStatistics(transaction, match.id);
+      if (reopening && this.results) {
+        await this.results.reconcile(transaction,match.id,true);
+        await this.enqueueProjections?.(transaction,match.id);
+      }
       return {
         kind: "undone",
         match_id: match.id,
         leg_id: leg.id,
         visit_id: visit.id,
       };
+    });
+  }
+
+  async correctVisit(command: CorrectVisitCommand): Promise<CorrectVisitResult> {
+    return this.sessions.withTransaction(async sql => {
+      const match = await this.findActiveMatchForKiosk(sql,command.kiosk_id,false);
+      const stale = () => new DomainValidationError("correction_stale","Kampen eller kastene er endret. Åpne kastet på nytt.",409);
+      if (!match || match.id!==command.match_id || match.status!=="in_progress") throw stale();
+      const recent = await sql.query(`SELECT id,leg_id,score FROM ${this.table("visits")} WHERE match_id=? ORDER BY id DESC LIMIT 4 FOR UPDATE`,[match.id]);
+      const selected = recent.find(row=>String(row.id)===command.visit_id);
+      if (!selected || String(recent[0]?.id)!==command.expected_latest_visit_id) throw stale();
+      if (Number(selected.score)===command.score) return {kind:"corrected",match_id:match.id};
+      if (Number(selected.score)!==command.expected_score) throw stale();
+      const leg = (await sql.query(`SELECT id,start_score FROM ${this.table("legs")} WHERE id=? AND match_id=? FOR UPDATE`,[String(selected.leg_id),match.id]))[0];
+      if (!leg) throw stale();
+      const visits=await sql.query(`SELECT id,player_id,score,darts_used,input_mode,darts_json,is_bust,remaining_after FROM ${this.table("visits")} WHERE leg_id=? AND match_id=? ORDER BY id FOR UPDATE`,[String(leg.id),match.id]);
+      const changes=planVisitCorrection(Number(leg.start_score),visits,command.visit_id,command.score);
+      for (const {id,evaluation:v} of changes) {
+        await sql.execute(`UPDATE ${this.table("visits")} SET score=?,darts_used=?,input_mode=?,darts_json=?,is_bust=?,remaining_after=? WHERE id=? AND match_id=?`,
+          [v.score,v.darts_used,v.input_mode,v.input_mode==="per_dart"?JSON.stringify(v.darts):null,v.is_bust?1:0,v.remaining_after,id,match.id]);
+      }
+      await this.rebuildMatchStatistics(sql,match.id);
+      return {kind:"corrected",match_id:match.id};
     });
   }
 
@@ -659,3 +697,4 @@ function dbString(value: unknown): string {
 function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
+

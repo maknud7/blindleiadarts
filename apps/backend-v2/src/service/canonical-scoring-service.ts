@@ -1,5 +1,7 @@
 import type {
   CanonicalScoringPort,
+  CorrectVisitCommand,
+  CorrectVisitResult,
   RecordVisitCommand,
   RecordVisitResult,
   StartMatchCommand,
@@ -54,6 +56,7 @@ export interface CanonicalScoringRepositoryPort {
   startMatch(command: StartMatchCommand): Promise<StartMatchResult>;
   recordVisit(command: RecordVisitCommand): Promise<RecordVisitResult>;
   undoLastVisit(command: UndoVisitCommand): Promise<UndoVisitResult>;
+  correctVisit?(command: CorrectVisitCommand): Promise<CorrectVisitResult>;
 }
 
 /**
@@ -73,7 +76,38 @@ export class CanonicalScoringService implements CanonicalScoringPort {
     private readonly tournamentElo: CanonicalTournamentEloPort,
     private readonly ranking: CanonicalRankingPort,
     private readonly realtime: CanonicalRealtimePort,
+    private readonly deferredResults = false,
   ) {}
+
+  private readonly pendingRefresh = new Map<DbId, Parameters<CanonicalRealtimePort["publishRefresh"]>[0]>();
+  private refreshing = false;
+  private refresh(input: Parameters<CanonicalRealtimePort["publishRefresh"]>[0]): Promise<void> {
+    if (!this.deferredResults) return this.realtime.publishRefresh(input);
+    this.pendingRefresh.set(input.kiosk_id,input);
+    if (!this.refreshing) {
+      this.refreshing=true;
+      setImmediate(()=>void this.drainRefresh());
+    }
+    return Promise.resolve();
+  }
+  private async drainRefresh(): Promise<void> {
+    try {
+      while (this.pendingRefresh.size) {
+        const next=this.pendingRefresh.values().next().value;
+        if (!next) break;
+        this.pendingRefresh.delete(next.kiosk_id);
+        try { await withDbPriority("background",()=>this.realtime.publishRefresh(next)); }
+        catch (error) { console.warn("Realtime refresh:",error); }
+      }
+    } finally { this.refreshing=false; }
+  }
+
+  async correctVisit(command:CorrectVisitCommand):Promise<CorrectVisitResult> {
+    if (!this.repository.correctVisit) throw new Error("Correction unavailable");
+    const result=await this.repository.correctVisit(command);
+    await this.refresh({kiosk_id:command.kiosk_id,match_id:result.match_id,source:"manual",reason:"visit_recorded"});
+    return result;
+  }
 
   async startMatch(command: StartMatchCommand): Promise<StartMatchResult> {
     const before = await this.state.startState(command.kiosk_id);
@@ -85,8 +119,8 @@ export class CanonicalScoringService implements CanonicalScoringPort {
 
     // Starting a known assigned match cannot advance a bracket. The canonical
     // match status is already live; keep result reconciliation on completion.
-    if (!command.expected_match_id) await this.playoffs.afterMutation(before.id, false);
-    await this.realtime.publishRefresh({
+    if (!this.deferredResults && !command.expected_match_id) await this.playoffs.afterMutation(before.id, false);
+    await this.refresh({
       kiosk_id: command.kiosk_id,
       match_id: before.id,
       source: command.source,
@@ -96,6 +130,11 @@ export class CanonicalScoringService implements CanonicalScoringPort {
   }
 
   async recordVisit(command: RecordVisitCommand): Promise<RecordVisitResult> {
+    if (this.deferredResults) {
+      const result=await this.repository.recordVisit(command);
+      if (result.kind==="recorded") await this.refresh({kiosk_id:command.kiosk_id,match_id:result.match_id,source:command.source,reason:"visit_recorded"});
+      return result;
+    }
     const matchId = await this.state.targetMatchIdForKiosk(command.kiosk_id, false);
     const result = await this.repository.recordVisit(command);
 
@@ -117,7 +156,7 @@ export class CanonicalScoringService implements CanonicalScoringPort {
       await withDbPriority("background", () => this.tournamentElo.syncTournamentElo(matchId));
       if (needsResultReconciliation) await withDbPriority("background", () => this.ranking.reconcileLinearRanking(matchId));
     }
-    await this.realtime.publishRefresh({
+    await this.refresh({
       kiosk_id: command.kiosk_id,
       match_id: matchId,
       source: command.source,
@@ -127,6 +166,11 @@ export class CanonicalScoringService implements CanonicalScoringPort {
   }
 
   async undoLastVisit(command: UndoVisitCommand): Promise<UndoVisitResult> {
+    if (this.deferredResults) {
+      const result=await this.repository.undoLastVisit(command);
+      if (result.kind==="undone") await this.refresh({kiosk_id:command.kiosk_id,match_id:result.match_id,source:command.source,reason:"visit_undone"});
+      return result;
+    }
     const matchId = await this.playoffs.assertUndoAllowed(command.kiosk_id);
     const result = await this.repository.undoLastVisit(command);
 
@@ -137,7 +181,7 @@ export class CanonicalScoringService implements CanonicalScoringPort {
     await this.playoffs.afterMutation(matchId, true);
     await this.tournamentElo.syncTournamentElo(matchId);
     await this.ranking.reconcileLinearRanking(matchId);
-    await this.realtime.publishRefresh({
+    await this.refresh({
       kiosk_id: command.kiosk_id,
       match_id: matchId,
       source: command.source,
@@ -150,3 +194,4 @@ export class CanonicalScoringService implements CanonicalScoringPort {
 type RepositoryCompatibility = MySqlCanonicalScoringRepository extends CanonicalScoringRepositoryPort ? true : never;
 const repositoryCompatibility: RepositoryCompatibility = true;
 void repositoryCompatibility;
+

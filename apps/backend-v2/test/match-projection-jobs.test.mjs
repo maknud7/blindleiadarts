@@ -13,8 +13,7 @@ test("projection job is guarded and atomically upserted using supplied transacti
  const s={withTransaction:async f=>f(db),withConnection:async f=>f(db)};
  assert.throws(()=>new MatchProjectionJobs(s,"bd_prod_"),/TEST-only/);
  const worker=new MatchProjectionJobs(s,"bd_test_");
- assert.equal(await worker.enqueue(db,"42"),false);
- worker.ready=true;
+ // Writes are durable even before the worker's first tick.
  assert.equal(await worker.enqueue(db,"42"),true);
  assert.equal(calls.length,1);
  assert.match(calls[0].sql,/revision=revision\+1/);
@@ -30,3 +29,4 @@ test("nightly maintenance is idempotent and records audit without rewriting hist
  assert.equal(writes.length,2);
  assert.deepEqual(JSON.parse(writes[1].params[1]),{retried:1,elo_drift:2,season_drift:2,statistics_drift:2});
 });
+

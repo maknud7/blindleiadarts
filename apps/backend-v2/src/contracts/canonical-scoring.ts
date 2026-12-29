@@ -13,7 +13,18 @@ export interface RecordVisitCommand {
   kiosk_id: DbId;
   source: ScoringSource;
   payload: VisitInput;
+  expected_match_id?: DbId;
 }
+
+export interface CorrectVisitCommand {
+  kiosk_id: DbId;
+  match_id: DbId;
+  visit_id: DbId;
+  expected_latest_visit_id: DbId;
+  expected_score: number;
+  score: number;
+}
+export interface CorrectVisitResult { readonly kind: "corrected"; readonly match_id: DbId }
 
 export interface UndoVisitCommand {
   kiosk_id: DbId;
@@ -54,4 +65,6 @@ export interface CanonicalScoringPort {
   startMatch(command: StartMatchCommand): Promise<StartMatchResult> | StartMatchResult;
   recordVisit(command: RecordVisitCommand): Promise<RecordVisitResult> | RecordVisitResult;
   undoLastVisit(command: UndoVisitCommand): Promise<UndoVisitResult> | UndoVisitResult;
+  correctVisit?(command: CorrectVisitCommand): Promise<CorrectVisitResult> | CorrectVisitResult;
 }
+
