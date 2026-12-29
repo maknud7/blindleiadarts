@@ -30,9 +30,9 @@ const liveData = {
   playoff:null,
 };
 const highlights = {
-  top_visits:[{display_name:"Magnus Nicolai Flørenæs Knudsen",score:180},{display_name:"Thomas Kildal",score:171},{display_name:"Magnus Knudsen",score:160}],
-  top_checkouts:[{display_name:"Kjell Moyle",checkout:120},{display_name:"Andreas Hasselgård",checkout:88},{display_name:"Andre Kendrick",checkout:70}],
-  top_three_dart_averages:[{display_name:"Thomas Kildal",three_dart_average:65},{display_name:"Bjørn Jarle Jahnsen",three_dart_average:60},{display_name:"Tormod Haga",three_dart_average:58}],
+  top_visits:[{display_name:"Magnus Nicolai Flørenæs Knudsen",score:180},{display_name:"Thomas Kildal",score:171},{display_name:"Magnus Knudsen",score:160},{display_name:"Bjørn Jarle Jahnsen",score:140},{display_name:"Tormod Haga",score:135},{display_name:"Skal ikke vises",score:134}],
+  top_checkouts:[{display_name:"Kjell Moyle",checkout:120},{display_name:"Andreas Hasselgård",checkout:88},{display_name:"Andre Kendrick",checkout:70},{display_name:"Tormod Haga",checkout:68},{display_name:"Thomas Kildal",checkout:66}],
+  top_three_dart_averages:[{display_name:"Thomas Kildal",three_dart_average:65,match_id:1},{display_name:"Bjørn Jarle Jahnsen",three_dart_average:60,match_id:2},{display_name:"Tormod Haga",three_dart_average:58,match_id:3},{display_name:"Thomas Kildal",three_dart_average:57,match_id:4},{display_name:"Magnus Knudsen",three_dart_average:55,match_id:5}],
 };
 
 async function mountLive(page, size, options = {}) {
@@ -185,6 +185,16 @@ test("1920x1080 TV automatically shows all original data on one page with readab
   await expect(page.locator("#boards .player-line strong").first()).toHaveAttribute("title","Magnus Nicolai Flørenæs Knudsen");
   await expect(page.locator("#boards .player-line strong").nth(1)).toHaveText("Andreas Hansen");
   await expect(page.locator("#highlights .live-top3-row strong").first()).toHaveText("Magnus Knudsen");
+  await expect(page.locator("#highlights .live-top3-block h3")).toHaveText(["Topp 5 visits","Topp 5 checkout","Topp 5 3DA (kamp)"]);
+  await expect(page.locator("#highlights .live-top3-row")).toHaveCount(15);
+  await expect(page.locator("#highlights")).not.toContainText("Skal ikke vises");
+  await expect(page.locator("#highlights .live-top3-block").last().locator(".live-top3-row strong").filter({hasText:"Thomas Kildal"})).toHaveCount(2);
+  const highlightRowsFit = await page.locator("#highlights .live-top3-block").evaluateAll(blocks => blocks.every(block => {
+    const list = block.querySelector(".live-top3-list").getBoundingClientRect();
+    const rows = [...block.querySelectorAll(".live-top3-row")].map(row => row.getBoundingClientRect());
+    return rows.length === 5 && rows.every((row,i) => row.height >= 14 && row.top >= list.top - 1 && row.bottom <= list.bottom + 1 && (i === 0 || row.top >= rows[i-1].bottom - 1));
+  }));
+  expect(highlightRowsFit).toBe(true);
   const withinViewport=await page.evaluate(()=>{
     const ids=["progressCards","wallScenes","boards","queue","results","tables","elo","highlights"];
     return ids.map(id=>{

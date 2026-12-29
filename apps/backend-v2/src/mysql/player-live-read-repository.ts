@@ -368,7 +368,7 @@ export class MySqlPlayerLiveReadRepository {
            INNER JOIN ${this.table("players")} p ON p.id=v.player_id
            LEFT JOIN ${this.table("kiosks")} k ON k.id=m.kiosk_id
           WHERE m.tournament_id=? AND v.is_bust=0
-          ORDER BY v.score DESC,v.created_at ASC,v.id ASC LIMIT 3`,
+          ORDER BY v.score DESC,v.created_at ASC,v.id ASC LIMIT 5`,
         [tournamentId],
       );
       const topCheckouts = await db.query<QueryResultRow>(
@@ -377,18 +377,18 @@ export class MySqlPlayerLiveReadRepository {
            INNER JOIN ${this.table("matches")} m ON m.id=v.match_id
            INNER JOIN ${this.table("players")} p ON p.id=v.player_id
           WHERE m.tournament_id=? AND v.is_bust=0 AND v.remaining_after=0 AND v.score>0
-          GROUP BY p.id,p.display_name ORDER BY checkout DESC,p.display_name ASC LIMIT 3`,
+          GROUP BY p.id,p.display_name ORDER BY checkout DESC,p.display_name ASC LIMIT 5`,
         [tournamentId],
       );
       const topAverages = await db.query<QueryResultRow>(
-        `SELECT p.id AS player_id,p.display_name,
-                ROUND(COALESCE(SUM(ms.average*COALESCE(ms.darts_thrown,0))/NULLIF(SUM(COALESCE(ms.darts_thrown,0)),0),AVG(ms.average)),2) AS three_dart_average,
-                SUM(COALESCE(ms.darts_thrown,0)) AS darts_thrown
+        `SELECT p.id AS player_id,p.display_name,m.id AS match_id,m.round_label,m.bracket_label,
+                ROUND(ms.average,2) AS three_dart_average,
+                COALESCE(ms.darts_thrown,0) AS darts_thrown
            FROM ${this.table("match_statistics")} ms
            INNER JOIN ${this.table("matches")} m ON m.id=ms.match_id
            INNER JOIN ${this.table("players")} p ON p.id=ms.player_id
           WHERE m.tournament_id=? AND m.status='completed' AND ms.average IS NOT NULL
-          GROUP BY p.id,p.display_name ORDER BY three_dart_average DESC,darts_thrown DESC,p.display_name ASC LIMIT 3`,
+          ORDER BY three_dart_average DESC,darts_thrown DESC,p.display_name ASC,m.id ASC,p.id ASC LIMIT 5`,
         [tournamentId],
       );
 

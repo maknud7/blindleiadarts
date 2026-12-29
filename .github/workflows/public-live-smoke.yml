@@ -35,7 +35,7 @@ jobs:
           echo "Public Live smoke failed: expected release did not become live." >&2
           exit 1
 
-      - name: Verify public Live 3DA, bracket scoring and top 3 UX
+      - name: Verify public Live 3DA, bracket scoring and top 5 UX
         env:
           BASE_URL: ${{ vars.TEST_BASE_URL || 'https://test.blindleiadarts.ingenting.org' }}
         run: |
@@ -66,9 +66,9 @@ jobs:
           grep -Fq 'grid-template-columns:repeat(3,minmax(0,1fr))' <<<"$playoff_css"
 
           live_js="$(curl -fsS "$base/live/live-v2.js?cb=$RANDOM")"
-          grep -Fq 'Topp 3 visits' <<<"$live_js"
-          grep -Fq 'Topp 3 checkout' <<<"$live_js"
-          grep -Fq 'Topp 3 3DA' <<<"$live_js"
+          grep -Fq 'Topp 5 visits' <<<"$live_js"
+          grep -Fq 'Topp 5 checkout' <<<"$live_js"
+          grep -Fq 'Topp 5 3DA (kamp)' <<<"$live_js"
           grep -Fq 'three-da-col' <<<"$live_js"
           grep -Fq 'three_dart_average' <<<"$live_js"
 
@@ -80,7 +80,7 @@ jobs:
           tournament_id="$(jq -r '.data.tournament.id // empty' <<<"$payload")"
           if [[ -n "$tournament_id" ]]; then
             highlights="$(curl -fsS "$base/api/v1/tournaments/$tournament_id/live-highlights?cb=$RANDOM")"
-            jq -e '.ok == true and (.data.top_visits | type == "array") and (.data.top_checkouts | type == "array") and (.data.top_three_dart_averages | type == "array")' <<<"$highlights" >/dev/null
+            jq -e '.ok == true and (.data.top_visits | type == "array") and (.data.top_checkouts | type == "array") and (.data.top_three_dart_averages | type == "array") and (.data.top_visits | length <= 5) and (.data.top_checkouts | length <= 5) and (.data.top_three_dart_averages | length <= 5) and (.data.top_three_dart_averages | all(.match_id != null))' <<<"$highlights" >/dev/null
           fi
 
           echo "PUBLIC_LIVE_SMOKE_OK=yes"

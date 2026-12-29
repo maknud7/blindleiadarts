@@ -156,7 +156,7 @@ final class LiveHighlightsApplication
              LEFT JOIN `%1$skiosks` k ON k.id=m.kiosk_id
              WHERE m.tournament_id=? AND v.is_bust=0
              ORDER BY v.score DESC,v.created_at ASC,v.id ASC
-             LIMIT 3',
+             LIMIT 5',
             $prefix
         );
         $stmt = $connection->prepare($sql);
@@ -178,7 +178,7 @@ final class LiveHighlightsApplication
              WHERE m.tournament_id=? AND v.is_bust=0 AND v.remaining_after=0 AND v.score>0
              GROUP BY p.id,p.display_name
              ORDER BY checkout DESC,p.display_name ASC
-             LIMIT 3',
+             LIMIT 5',
             $prefix
         );
         $stmt = $connection->prepare($sql);
@@ -193,19 +193,16 @@ final class LiveHighlightsApplication
     private function topThreeDartAverages(mysqli $connection, string $prefix, int $tournamentId): array
     {
         $sql = sprintf(
-            'SELECT p.id AS player_id,p.display_name,
-                    ROUND(COALESCE(
-                        SUM(ms.average * COALESCE(ms.darts_thrown,0)) / NULLIF(SUM(COALESCE(ms.darts_thrown,0)),0),
-                        AVG(ms.average)
-                    ),2) AS three_dart_average,
-                    SUM(COALESCE(ms.darts_thrown,0)) AS darts_thrown
+            'SELECT p.id AS player_id,p.display_name,m.id AS match_id,
+                    m.round_label,m.bracket_label,
+                    ROUND(ms.average,2) AS three_dart_average,
+                    COALESCE(ms.darts_thrown,0) AS darts_thrown
              FROM `%1$smatch_statistics` ms
              INNER JOIN `%1$smatches` m ON m.id=ms.match_id
              INNER JOIN `%1$splayers` p ON p.id=ms.player_id
              WHERE m.tournament_id=? AND m.status="completed" AND ms.average IS NOT NULL
-             GROUP BY p.id,p.display_name
-             ORDER BY three_dart_average DESC,darts_thrown DESC,p.display_name ASC
-             LIMIT 3',
+             ORDER BY three_dart_average DESC,darts_thrown DESC,p.display_name ASC,m.id ASC,p.id ASC
+             LIMIT 5',
             $prefix
         );
         $stmt = $connection->prepare($sql);

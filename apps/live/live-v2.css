@@ -41,7 +41,7 @@ body[data-public-live-v2="3da-top3"] #highlights.highlight-grid {
 .live-top3-list {
   min-height: 0;
   display: grid;
-  grid-template-rows: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(5, minmax(0, 1fr));
 }
 
 .live-top3-row {
@@ -94,6 +94,9 @@ body[data-public-live-v2="3da-top3"] #highlights.highlight-grid {
 
 .live-top3-loading {
   grid-column: 1 / -1;
+}
+.live-top3-list > .live-top3-empty {
+  grid-row: 1 / -1;
 }
 
 @media (min-width: 1180px) and (min-height: 650px) {
