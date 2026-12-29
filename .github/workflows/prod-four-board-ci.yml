@@ -49,6 +49,7 @@ jobs:
       - name: Migrate disposable production schema, build exact candidate
         run: |
           php -r '$db=new mysqli("127.0.0.1","root","ci-root","prod_scoring_ci",3306); $db->query("SET GLOBAL log_bin_trust_function_creators=1");'
+          DB_TABLE_PREFIX=bd_test_ IDENTITY_TABLE_PREFIX=bd_test_ HARDWARE_TABLE_PREFIX=bd_test_ php infra/sql/migrate.php
           php infra/sql/migrate.php
           npm install --no-package-lock --ignore-scripts
           npm run backend-v2:build
