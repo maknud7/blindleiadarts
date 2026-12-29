@@ -269,9 +269,14 @@ export class ScoliaEventProcessor {
     return { buffer, command, dart: { ...mapped.dart, label: mapped.label, score: mapped.score } };
   }
 
-  async undoCanonicalVisit(kioskIdInput: unknown): Promise<Record<string, unknown>> {
+  async undoCanonicalVisit(kioskIdInput: unknown, expectedMatchIdInput?: unknown): Promise<Record<string, unknown>> {
     const kioskId = requiredId(kioskIdInput, "kiosk_id");
-    const result = await this.scoring.undoLastVisit({ kiosk_id: asDbId(kioskId), source: "scolia" });
+    const expectedMatchId = expectedMatchIdInput == null ? null : requiredId(expectedMatchIdInput, "expected_match_id");
+    const result = await this.scoring.undoLastVisit({
+      kiosk_id: asDbId(kioskId),
+      source: "scolia",
+      ...(expectedMatchId ? { expected_match_id: asDbId(expectedMatchId) } : {}),
+    });
     if (result.kind === "no_visit") {
       throw new DomainValidationError("visit_not_found", "Det finnes ikke noe kast å angre.", 409);
     }

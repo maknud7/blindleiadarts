@@ -1,0 +1,35 @@
+name: Validate isolated Scolia GAME SHOT PROD backend
+on:
+  push:
+    branches:
+      - release/prod-scolia-game-shot-backend-20261229
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install JS dependencies
+        run: npm install --no-package-lock --ignore-scripts --no-audit --no-fund
+      - name: Typecheck PROD backend
+        run: npm run backend-v2:typecheck
+      - name: Build PROD backend
+        run: npm run backend-v2:build
+      - name: Test Scolia checkout undo and PROD schema regressions
+        run: |
+          node --test apps/backend-v2/test/scolia-kiosk-ui-parity.test.mjs
+          node --test apps/backend-v2/test/scolia-prod-schema-regression.test.mjs
+      - name: Confirm manual queue override and new matching guards coexist
+        run: |
+          grep -Fq 'body.override_pending === true' apps/backend-v2/src/runtime/scolia-runtime-router.ts
+          grep -Fq 'ignorePendingEventsForManualRecovery' apps/backend-v2/src/mysql/scolia-bridge-repository.ts
+          grep -Fq 'canUndoRecentCompletedCheckout' apps/backend-v2/src/runtime/scolia-runtime-router.ts
+          grep -Fq 'expected_match_id' apps/backend-v2/src/contracts/canonical-scoring.ts

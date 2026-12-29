@@ -18,6 +18,7 @@ export interface RecordVisitCommand {
 export interface UndoVisitCommand {
   kiosk_id: DbId;
   source: ScoringSource;
+  expected_match_id?: DbId;
 }
 
 export type StartMatchResult =

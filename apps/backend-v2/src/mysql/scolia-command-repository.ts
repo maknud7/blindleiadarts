@@ -182,6 +182,44 @@ export class MySqlScoliaCommandRepository {
     ).then(() => undefined));
   }
 
+  /**
+   * A completed match has no active kiosk snapshot, but the operator may need
+   * to undo its just-scored checkout before the next match is claimed.
+   * This is a read-only eligibility check; canonical scoring revalidates the
+   * exact expected match ID under the scoring transaction's row locks.
+   */
+  async canUndoRecentCompletedCheckout(
+    clubIdInput: unknown,
+    kioskIdInput: unknown,
+    matchIdInput: unknown,
+  ): Promise<boolean> {
+    const clubId = requiredId(clubIdInput, "club_id");
+    const kioskId = requiredId(kioskIdInput, "kiosk_id");
+    const matchId = requiredId(matchIdInput, "match_id");
+    return this.sessions.withConnection(async (db) => {
+      const rows = await db.query<QueryResultRow>(
+        `SELECT m.id
+           FROM \`${this.runtimePrefix}matches\` m
+           INNER JOIN \`${this.runtimePrefix}kiosks\` k
+             ON k.id=m.kiosk_id AND k.club_id=? AND k.is_active=1
+           INNER JOIN \`${this.runtimePrefix}visits\` v
+             ON v.id=(SELECT MAX(v2.id) FROM \`${this.runtimePrefix}visits\` v2 WHERE v2.match_id=m.id)
+          WHERE m.kiosk_id=? AND m.id=? AND m.status='completed'
+            AND m.finished_at>=DATE_SUB(NOW(),INTERVAL 3 MINUTE)
+            AND v.remaining_after=0
+            AND v.request_key LIKE 'scolia-%'
+            AND NOT EXISTS(
+              SELECT 1 FROM \`${this.runtimePrefix}matches\` newer
+               WHERE newer.kiosk_id=m.kiosk_id AND newer.id>m.id
+                 AND newer.status IN ('assigned','in_progress','completed')
+            )
+          LIMIT 1`,
+        [clubId,kioskId,matchId],
+      );
+      return rows.length === 1;
+    });
+  }
+
   async kioskUiSnapshot(clubIdInput: unknown, kioskIdInput: unknown): Promise<ScoliaKioskUiSnapshot> {
     const clubId = requiredId(clubIdInput, "club_id");
     const kioskId = requiredId(kioskIdInput, "kiosk_id");
