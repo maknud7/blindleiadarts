@@ -374,7 +374,15 @@ export class MySqlScoliaBridgeRepository {
       const providerId = stringValue(message.id) || null;
       const eventType = (stringValue(message.type) || "UNKNOWN").toUpperCase();
       const priority = eventPriority(eventType);
+      // Physical status is observational, never a scoring operation. Record it
+      // durably in the same ingress transaction without obstructing throw FIFO.
+      const statusObservation = ["SBC_STATUS", "SBC_STATUS_CHANGED", "SBC_BOARD_AVAILABILITY_CHANGED"].includes(eventType);
+      const acknowledgement = ["ACK", "ACKNOWLEDGED"].includes(eventType);
+      const initialStatus = statusObservation ? "processed" : acknowledgement ? "ignored" : "queued";
+      const initialMeta = statusObservation ? JSON.stringify({ status_update: true, at_ingress: true })
+        : acknowledgement ? JSON.stringify({ reason: "unsupported_event_type", at_ingress: true }) : null;
       const payload = recordOrEmpty(message.payload);
+
       const dedupeBasis = providerId !== null
         ? `id:${serial}:${providerId}`
         : `payload:${serial}:${eventType}:${JSON.stringify(message)}`;
@@ -389,9 +397,9 @@ export class MySqlScoliaBridgeRepository {
       const matchId = matchRows[0] ? idString(matchRows[0].id) : null;
       const inserted = await db.execute(
         `INSERT IGNORE INTO ${this.table(this.runtimePrefix, "scolia_events")}
-          (club_id,kiosk_id,match_id,provider_event_id,dedupe_key,event_type,priority,provider_detected_at,payload_json,next_attempt_at)
-         VALUES (?,?,?,?,?,?,?,?,?,NOW(3))`,
-        [runtimeClubId, runtimeKioskId, matchId, providerId, dedupeKey, eventType, priority, detectedAt, JSON.stringify(message)],
+          (club_id,kiosk_id,match_id,provider_event_id,dedupe_key,event_type,priority,provider_detected_at,payload_json,next_attempt_at,processing_status,processed_at,processing_meta_json)
+         VALUES (?,?,?,?,?,?,?,?,?,NOW(3),?,IF(?='queued',NULL,NOW(3)),?)`,
+        [runtimeClubId, runtimeKioskId, matchId, providerId, dedupeKey, eventType, priority, detectedAt, JSON.stringify(message), initialStatus, initialStatus, initialMeta],
       );
       let eventId = inserted.affectedRows > 0 ? idString(inserted.insertId) : null;
       if (eventId === null) {
@@ -401,11 +409,26 @@ export class MySqlScoliaBridgeRepository {
         );
         eventId = duplicates[0] ? requiredId(duplicates[0].id, "event_id") : "0";
       }
-      await db.execute(
-        `INSERT INTO ${this.table(this.runtimePrefix, "scolia_board_runtime")} (kiosk_id,last_event_at) VALUES (?,NOW(3))
-         ON DUPLICATE KEY UPDATE last_event_at=NOW(3)`,
-        [runtimeKioskId],
-      );
+      if (statusObservation && inserted.affectedRows > 0) {
+        const status = nullableString(payload.status ?? payload.boardStatus ?? payload.board_status);
+        const phase = nullableString(payload.boardPhase ?? payload.board_phase);
+        const error = nullableString(payload.errorType ?? payload.error_type);
+        await db.execute(
+          `INSERT INTO ${this.table(this.runtimePrefix, "scolia_board_runtime")}
+            (kiosk_id,connection_state,board_status,board_phase,error_type,last_bridge_heartbeat_at,last_event_at)
+           VALUES (?,\'connected\',?,?,?,NOW(3),NOW(3))
+           ON DUPLICATE KEY UPDATE connection_state=\'connected\',board_status=COALESCE(VALUES(board_status),board_status),
+             board_phase=COALESCE(board_phase,VALUES(board_phase)),error_type=VALUES(error_type),
+             last_bridge_heartbeat_at=NOW(3),last_event_at=NOW(3),connected_at=COALESCE(connected_at,NOW(3))`,
+          [runtimeKioskId, status, phase, error],
+        );
+      } else {
+        await db.execute(
+          `INSERT INTO ${this.table(this.runtimePrefix, "scolia_board_runtime")} (kiosk_id,last_event_at) VALUES (?,NOW(3))
+           ON DUPLICATE KEY UPDATE last_event_at=NOW(3)`,
+          [runtimeKioskId],
+        );
+      }
       return { id: eventId, duplicate: inserted.affectedRows === 0, priority, kiosk_id: runtimeKioskId, club_id: runtimeClubId };
     });
   }
