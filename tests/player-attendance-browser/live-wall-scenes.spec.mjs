@@ -406,6 +406,10 @@ for(const [size,count] of [[{width:1920,height:1080},40],[{width:1366,height:768
     await expect(page.locator(".checkin-player")).toHaveCount(count);
     await expect(page.locator(".checkin-player:visible")).toHaveCount(count);
     await expect(page.locator("#checkinRosterPage")).toBeEmpty();
+    const longName=page.locator('.checkin-player[title="Magnus Nicolai Flørenæs Knudsen"] strong');
+    await expect(longName).toContainText("Knudsen");
+    const nameFit=await longName.evaluate(el=>el.scrollHeight<=el.clientHeight+1&&el.scrollWidth<=el.clientWidth+1);
+    expect(nameFit).toBe(true);
     const fit=await page.evaluate(()=>[...document.querySelectorAll(".checkin-player")].every(row=>{
       const r=row.getBoundingClientRect(),list=row.parentElement.getBoundingClientRect();
       return r.right<=list.right+1&&r.bottom<=list.bottom+1;

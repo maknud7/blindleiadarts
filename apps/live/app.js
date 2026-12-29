@@ -272,7 +272,7 @@ function renderCheckinRoster(checkin, participants) {
   const markup = players.length ? players.map(player => {
     const name = String(player.display_name || "Spiller");
     const status = CHECKIN_STATUS[player.status];
-    return `<li class="checkin-player" data-status="${status.style}" title="${esc(name)}"><strong>${esc(name)}</strong><span class="checkin-player-status">${status.label}</span></li>`;
+    return `<li class="checkin-player" data-status="${status.style}" title="${esc(name)}"><strong aria-label="${esc(name)}">${esc(name)}</strong><span class="checkin-player-status">${status.label}</span></li>`;
   }).join("") : '<li class="checkin-empty">Ingen påmeldte ennå.</li>';
   // Ordinary polling must not disturb the visible page or recreate its rows.
   if (list.dataset.rosterMarkup !== markup) {
@@ -300,6 +300,26 @@ function checkinListLayout(count, width, height, rowHeight, gap, minColumnWidth,
   const columns = Math.min(maxColumns, Math.max(visible > 7 ? 2 : 1, Math.ceil(visible / maxRows)));
   const rows = Math.max(1, Math.ceil(visible / columns));
   return { ...info, columns, rows };
+}
+
+function fitCheckinPlayerNames(players, tv) {
+  // Keep first *and* last names readable even at the densest TV layout.
+  // Measure as a group, then tighten only the names which actually overflow.
+  const visible = players.filter(row => !row.hidden).map(row => {
+    const label = row.querySelector?.("strong");
+    return label ? { label, name: row.getAttribute("title") || label.textContent } : null;
+  }).filter(Boolean);
+  for (const {label,name} of visible) {
+    if (label.textContent !== name) label.textContent = name;
+    label.classList.remove("checkin-name-compact");
+  }
+  if (!tv) return;
+  const overflows = label => label.scrollHeight > label.clientHeight + 1 || label.scrollWidth > label.clientWidth + 1;
+  const compact = visible.filter(({label}) => overflows(label));
+  for (const {label} of compact) label.classList.add("checkin-name-compact");
+  for (const {label,name} of compact.filter(({label}) => overflows(label))) {
+    label.textContent = shortLiveName(name, 22);
+  }
 }
 
 function syncCheckinRosterPages(advance = false) {
@@ -330,6 +350,12 @@ function syncCheckinRosterPages(advance = false) {
   }
   state.checkinRosterPage = info.page;
   players.forEach((row,index) => { row.hidden = index < info.start || index >= info.end; });
+  const layoutKey = [tv,list.clientWidth,list.clientHeight,info.columns,info.rows,info.start,info.end].join(":");
+  if (state.checkinNameLayoutKey !== layoutKey || state.checkinNameLayoutMarkup !== list.dataset.rosterMarkup) {
+    state.checkinNameLayoutKey = layoutKey;
+    state.checkinNameLayoutMarkup = list.dataset.rosterMarkup;
+    fitCheckinPlayerNames(players, tv);
+  }
   if (label) label.textContent = info.total > 1 ? `Side ${info.page + 1} av ${info.total} · bytter automatisk` : "";
 }
 
