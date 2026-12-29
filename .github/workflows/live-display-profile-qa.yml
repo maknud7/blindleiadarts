@@ -1,0 +1,32 @@
+name: Live Display Profile QA
+on:
+  push:
+    branches:
+      - qa/live-display-profile-20261229
+      - feat/push-geofence-refresh-20261229
+    paths:
+      - 'apps/api/club-live-profile.php'
+      - 'apps/backend-v2/src/runtime/club-admin-router.ts'
+      - 'apps/backend-v2/src/mysql/club-admin-repository.ts'
+      - 'apps/backend-v2/test/club-admin.test.mjs'
+      - '.github/workflows/live-display-profile-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live-profile-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mysqli, curl
+          coverage: none
+      - run: npm install --no-package-lock --ignore-scripts
+      - run: npm run backend-v2:build
+      - run: node --test apps/backend-v2/test/club-admin.test.mjs apps/backend-v2/test/identity-auth-service.test.mjs
+      - run: php -l apps/api/club-live-profile.php

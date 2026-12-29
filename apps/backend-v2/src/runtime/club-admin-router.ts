@@ -38,6 +38,22 @@ export class ClubAdminRouter {
       };
     }
 
+    const liveProfile = /^\/v1\/clubs\/([1-9][0-9]*)\/live-display-profile$/.exec(path);
+    if (method === "PATCH" && liveProfile) {
+      if (this.config.environment !== "test" || this.config.prefixes.runtime !== "bd_test_") {
+        return error(404, "not_found", "This endpoint is only available in TEST.");
+      }
+      assertMutationAllowed(this.config);
+      const clubId = liveProfile[1]!;
+      const user = await this.requireUser(request);
+      this.requireClubManager(user, clubId);
+      const body = await readJsonObject(request);
+      return {
+        statusCode: 200,
+        payload: { ok: true, club: await this.clubs.updateLiveDisplayProfile(clubId, body.live_display_profile) },
+      };
+    }
+
     const createPlayerMatch = /^\/v1\/clubs\/([1-9][0-9]*)\/players$/.exec(path);
     if (method === "POST" && createPlayerMatch) {
       assertMutationAllowed(this.config);

@@ -130,6 +130,26 @@ export class MySqlClubAdminRepository {
     });
   }
 
+  async updateLiveDisplayProfile(clubIdInput: unknown, profile: unknown): Promise<Record<string, unknown>> {
+    const clubId = requiredId(clubIdInput, "club_id");
+    if (profile !== "blindleia" && profile !== "broadcast-dark") {
+      throw new DomainValidationError("invalid_live_display_profile", "Ugyldig Live-profil.", 422);
+    }
+    return this.sessions.withTransaction(async (db) => {
+      await db.execute(
+        `UPDATE \`${this.prefix}clubs\` SET live_display_profile=?, updated_at=NOW() WHERE id=?`,
+        [profile, clubId],
+      );
+      const rows = await db.query<QueryResultRow>(
+        `SELECT id,name,slug,live_code,live_display_profile FROM \`${this.prefix}clubs\` WHERE id=? LIMIT 1`,
+        [clubId],
+      );
+      const row = rows[0];
+      if (!row) throw new DomainValidationError("club_not_found", "Klubben finnes ikke.", 404);
+      return { ...row, id: requiredId(row.id, "club_id"), live_code: row.live_code ?? "" };
+    });
+  }
+
   async findById(clubIdInput: unknown): Promise<Record<string, unknown> | null> {
     const clubId = requiredId(clubIdInput, "club_id");
     return this.sessions.withConnection((db) => this.findByIdWith(db, clubId));

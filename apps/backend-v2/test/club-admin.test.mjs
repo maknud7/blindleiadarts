@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { MySqlIdentityAuthRepository } from "../dist/mysql/identity-auth-repository.js";
+import { createHash } from "node:crypto";
 import { MySqlClubAdminRepository } from "../dist/mysql/club-admin-repository.js";
 import { ClubAdminRouter } from "../dist/runtime/club-admin-router.js";
 
@@ -499,4 +501,110 @@ test("TEST-local player repository writes only runtime player data and rejects i
     repo.createLocalPlayer("42", { display_name: "Test Spiller", username: "test@example.invalid", password: "secret123" }),
     (error) => error?.code === "test_identity_fields_not_allowed" && error?.statusCode === 422,
   );
+});
+
+
+test("live profile saves with a canonical local TEST session and changes only the TEST club", async () => {
+  let currentProfile = "blindleia";
+  const reads = [];
+  const writes = [];
+  const token = "local-test-session";
+  const hash = createHash("sha256").update(token).digest("hex");
+  const db = {
+    async query(sql, params) {
+      reads.push({ sql, params });
+      if (sql.includes("INNER JOIN `bd_test_auth_sessions`")) {
+        assert.deepEqual(params, [hash]);
+        assert.match(sql, /INNER JOIN `bd_test_clubs` lc ON lc.slug = ic.slug/);
+        return [{ id: "7", role: "club_admin", admin_club_ids: "42", expires_at: "2099-01-01 00:00:00", session_id: "9" }];
+      }
+      if (sql.includes("FROM `bd_test_clubs` WHERE id=?")) {
+        assert.deepEqual(params, ["42"]);
+        return [{ id: "42", name: "Blindleia", slug: "blindleia", live_code: "1234", live_display_profile: currentProfile }];
+      }
+      throw new Error("Unexpected SQL: " + sql);
+    },
+    async execute(sql, params) {
+      writes.push({ sql, params });
+      assert.match(sql, /^UPDATE `bd_test_clubs` SET live_display_profile=\?, updated_at=NOW\(\) WHERE id=\?/);
+      assert.equal(params[1], "42");
+      currentProfile = params[0];
+      return { affectedRows: 1 };
+    },
+  };
+  const sessions = {
+    async withConnection(work) { return work(db); },
+    async withTransaction(work) { return work(db); },
+  };
+  const auth = new MySqlIdentityAuthRepository(sessions, "bd_test_", "bd_prod_");
+  const repo = new MySqlClubAdminRepository(sessions, "bd_test_");
+  const router = new ClubAdminRouter(config(), auth, repo);
+  const path = "/v1/clubs/42/live-display-profile";
+  for (const profile of ["broadcast-dark", "blindleia", "blindleia"]) {
+    const result = await router.handle("PATCH", path, request({ live_display_profile: profile }, "Bearer " + token));
+    assert.equal(result.statusCode, 200);
+    assert.equal(result.payload.club.live_display_profile, profile);
+    assert.equal(result.payload.club.id, "42");
+  }
+  assert.equal(writes.length, 3);
+  assert.ok(writes.every(({sql}) => !sql.includes("bd_prod_") && !sql.includes("auth_sessions")));
+  assert.ok(reads.every(({sql}) => !sql.includes("INNER JOIN `bd_prod_auth_sessions`")));
+  await assert.rejects(
+    router.handle("PATCH", path, request({ live_display_profile: "invalid" }, "Bearer " + token)),
+    (error) => error.code === "invalid_live_display_profile" && error.statusCode === 422,
+  );
+  assert.equal(writes.length, 3);
+  await assert.rejects(
+    router.handle("PATCH", "/v1/clubs/43/live-display-profile", request({ live_display_profile: "broadcast-dark" }, "Bearer " + token)),
+    (error) => error.code === "club_access_denied" && error.statusCode === 403,
+  );
+  assert.equal(writes.length, 3);
+});
+
+test("live profile refuses missing, invalid, non-admin, and readonly sessions before mutation", async () => {
+  const path = "/v1/clubs/42/live-display-profile";
+  const body = { live_display_profile: "broadcast-dark" };
+  for (const [options, authorization, code, status] of [
+    [{}, null, "missing_bearer_token", 401],
+    [{}, "Bearer invalid", "invalid_session", 401],
+    [{ role: "player" }, "Bearer club-admin-session", "admin_required", 403],
+    [{ mode: "readonly" }, "Bearer club-admin-session", "backend_v2_read_only", 403],
+  ]) {
+    const { router } = routerFixture(options);
+    await assert.rejects(router.handle("PATCH", path, request(body, authorization)), (error) => error.code === code && error.statusCode === status);
+  }
+  const cfg = config();
+  cfg.environment = "prod";
+  cfg.prefixes.runtime = "bd_prod_";
+  const auth = identity();
+  const router = new ClubAdminRouter(cfg, auth, {});
+  const result = await router.handle("PATCH", path, request(body));
+  assert.equal(result.statusCode, 404);
+  assert.deepEqual(auth.touches, []);
+});
+
+test("live profile accepts legacy shared identity sessions read-only and rejects expired sessions", async () => {
+  const token = "legacy-session";
+  let expires = "2099-01-01 00:00:00";
+  let updates = 0;
+  const db = {
+    async query(sql) {
+      if (sql.includes("INNER JOIN `bd_test_auth_sessions`")) return [];
+      if (sql.includes("INNER JOIN `bd_prod_auth_sessions`")) {
+        return [{ id: "7", role: "super_admin", expires_at: expires, session_id: "9" }];
+      }
+      throw new Error("Unexpected SQL: " + sql);
+    },
+    async execute() { throw new Error("Shared sessions must not be touched"); },
+  };
+  const auth = new MySqlIdentityAuthRepository({ async withConnection(work) { return work(db); } }, "bd_test_", "bd_prod_");
+  const router = new ClubAdminRouter(config(), auth, {
+    async updateLiveDisplayProfile(id, profile) { updates++; return { id, live_display_profile: profile }; },
+  });
+  const path = "/v1/clubs/42/live-display-profile";
+  const req = () => request({ live_display_profile: "broadcast-dark" }, "Bearer " + token);
+  assert.equal((await router.handle("PATCH", path, req())).statusCode, 200);
+  expires = "2000-01-01 00:00:00";
+  await assert.rejects(router.handle("PATCH", path, req()), (error) => error.code === "invalid_session" && error.statusCode === 401);
+  assert.equal(updates, 1);
 });
