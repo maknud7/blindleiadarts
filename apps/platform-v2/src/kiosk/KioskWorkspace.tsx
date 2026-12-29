@@ -602,8 +602,14 @@ export function KioskWorkspace() {
     setScoliaTurnActive(false);
     setScoliaRealtimeDarts([]);
     setScoliaRealtimeSeen(false);
-    setGameShot(null);
   }, [kioskCode, match?.id, effectiveScoringMode]);
+
+  useEffect(() => {
+    setGameShot(null);
+  }, [kioskCode, effectiveScoringMode]);
+  useEffect(() => {
+    if (match?.id) setGameShot(shot => shot && shot.matchId !== Number(match.id) ? null : shot);
+  }, [match?.id]);
 
   // The animation never drives a score mutation. The canonical event processor
   // advances the leg, then the GET /state confirmation allows this view to leave.
