@@ -48,7 +48,7 @@ test("react wheel preserves match identity, locks taps, cancels timer and passes
   assert.match(v2,/void start\(String\(player.id\)\)/);
   assert.match(v2,/body: \{ starting_player_id: starterId, expected_match_id: expectedMatchId \}/);
   assert.match(v2,/String\(current.id\) !== expectedMatchId/);
-  assert.match(v2,/active \? "Din tur"/);
+  assert.match(v2,/active \? "Kaster"/);
 });
 test("both kiosk surfaces reserve turn label space and raise numeric keys without changing save actions",()=>{
   const css=read("apps/platform-v2/src/kiosk/kiosk-interactions.css");
