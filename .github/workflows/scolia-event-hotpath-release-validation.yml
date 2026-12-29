@@ -1,0 +1,37 @@
+name: Validate Scolia event-driven SQL hotpath release
+on:
+  push:
+    branches:
+      - release/prod-scolia-event-sql-hotpath-20261229
+      - release/test-scolia-event-sql-hotpath-20261229
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm install --no-package-lock --ignore-scripts --no-audit --no-fund
+      - name: Typecheck and build backend
+        run: |
+          npm run backend-v2:typecheck
+          npm run backend-v2:build
+      - name: Run event-driven SQL count, correction and FIFO unit tests
+        run: |
+          node --test apps/backend-v2/test/scolia-event-sql-hotpath.test.mjs
+          node --test apps/backend-v2/test/scolia-bridge-boundary.test.mjs
+          node --test apps/backend-v2/test/scolia-bridge-ops.test.mjs
+      - name: Ensure PROD manual override is preserved
+        if: contains(github.ref_name, 'prod-scolia-event')
+        run: |
+          grep -Fq 'ignorePendingEventsForManualRecovery' apps/backend-v2/src/mysql/scolia-bridge-repository.ts
+          grep -Fq 'override_pending === true' apps/backend-v2/src/runtime/scolia-runtime-router.ts
+          grep -Fq 'canUndoRecentCompletedCheckout' apps/backend-v2/src/runtime/scolia-runtime-router.ts
