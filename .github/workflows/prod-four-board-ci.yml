@@ -50,7 +50,13 @@ jobs:
         run: |
           php -r '$db=new mysqli("127.0.0.1","root","ci-root","prod_scoring_ci",3306); $db->query("SET GLOBAL log_bin_trust_function_creators=1");'
           DB_TABLE_PREFIX=bd_test_ IDENTITY_TABLE_PREFIX=bd_test_ HARDWARE_TABLE_PREFIX=bd_test_ php infra/sql/migrate.php
-          # The historical one-time promotion requires a real hardware credential.\n          # It is already applied in live PROD, and is not part of this rollout.\n          # Omit only this old hardware-copy migration in the disposable CI database.\n          mv infra/sql/migrations/0065_promote_scolia_config_to_prod.php /tmp/0065-canonical-hardware-copy.php\n          php infra/sql/migrate.php\n          mv /tmp/0065-canonical-hardware-copy.php infra/sql/migrations/0065_promote_scolia_config_to_prod.php\n          npm install --no-package-lock --ignore-scripts
+          # The historical one-time promotion requires a real hardware credential.
+          # It is already applied in live PROD, and is not part of this rollout.
+          # Omit only this old hardware-copy migration in the disposable CI database.
+          mv infra/sql/migrations/0065_promote_scolia_config_to_prod.php /tmp/0065-canonical-hardware-copy.php
+          php infra/sql/migrate.php
+          mv /tmp/0065-canonical-hardware-copy.php infra/sql/migrations/0065_promote_scolia_config_to_prod.php
+          npm install --no-package-lock --ignore-scripts
           npm run backend-v2:build
       - name: Score four boards simultaneously using one production-mode runtime
         run: node apps/backend-v2/e2e/prod-four-board-ci.mjs
