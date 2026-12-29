@@ -1,4 +1,4 @@
-const VERSION = "20261221-profile-dart-first-01";
+const VERSION = "20261229-tournament-link-v2";
 const loaded = new Map();
 const deferredLoaded = new Set();
 
@@ -123,7 +123,11 @@ async function loadSection(target) {
   ensureStyles(key);
 
   if (!loaded.has(key)) {
-    loaded.set(key, importSequence(config.critical).then(() => {
+    // A link must not wait for idle/deferred UI or a club calendar read.
+    // Other visitors retain the original deferred discovery loading order.
+    const critical = key === "tournaments" && new URLSearchParams(window.location.search).has("turnering")
+      ? [...config.critical, "./tournament-discovery-ux.js"] : config.critical;
+    loaded.set(key, importSequence(critical).then(() => {
       window.dispatchEvent(new CustomEvent("bd:player-section-ready", { detail: { target: key } }));
       scheduleDeferred(key, config.deferred);
     }).catch((error) => {
@@ -152,3 +156,4 @@ if (document.readyState === "loading") {
 } else {
   queueMicrotask(() => loadSection(currentTarget()).catch(() => undefined));
 }
+

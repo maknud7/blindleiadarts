@@ -20,7 +20,7 @@ if (is_file($releasePath)) {
         $releaseSha = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) $release['sha']) ?: 'dev';
     }
 }
-$cacheName = sprintf('blindleia-pwa-%s-%s', $env, substr($releaseSha, 0, 12));
+$cacheName = sprintf('blindleia-pwa-%s-%s-v2', $env, substr($releaseSha, 0, 12));
 $appShell = [
     '/',
     '/index.html',
@@ -53,7 +53,7 @@ const CACHE_PREFIX = "blindleia-pwa-";
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) =>
-      Promise.all(APP_SHELL.map((url) => cache.add(url).catch(() => undefined)))
+      Promise.all(APP_SHELL.map((url) => cache.add(new Request(url, { cache: "reload" })).catch(() => undefined)))
     )
   );
   self.skipWaiting();
@@ -108,36 +108,38 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Only the canonical root can be stored as the offline root shell.
+  // Kiosk, LIVE, admin entry paths and other navigations are never substituted
+  // with a different page, even when they are controlled by this root worker.
   if (request.mode === "navigate" && url.origin === self.location.origin) {
+    if (url.pathname !== "/" && url.pathname !== "/index.html") return;
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: "no-store" })
         .then((response) => {
-          if (response.ok) {
+          if (response.ok && response.headers.get("content-type")?.includes("text/html")) {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put("/index.html", copy)).catch(() => undefined);
+            event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put("/index.html", copy)).catch(() => undefined));
           }
           return response;
         })
-        .catch(async () => (await caches.match("/index.html")) || caches.match("/"))
+        .catch(async () => (await (await caches.open(CACHE_NAME)).match("/index.html")) || Response.error())
     );
     return;
   }
 
   if (!isCacheableAsset(request, url)) return;
 
+  // Network first with the HTTP cache bypassed. Offline fallback is exact URL
+  // in this release's cache only; stale modules must not win a normal load.
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const network = fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined);
-          }
-          return response;
-        })
-        .catch(() => cached);
-      return cached || network;
-    })
+    fetch(request, { cache: "no-store" }).then((response) => {
+      if (response.ok) {
+        const copy = response.clone();
+        event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined));
+      }
+      return response;
+    }).catch(async () => (await (await caches.open(CACHE_NAME)).match(request)) || Response.error())
   );
 });
 JS;
+

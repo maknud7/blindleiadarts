@@ -41,6 +41,19 @@
   </main>
 
   <script type="module">
+    // Convert the previously shared hash format without changing the canonical
+    // router or any menu/module contract. New links use the normal tournament tab.
+    const shared = new URL(window.location.href);
+    const oldLink = /^#tournaments\/([1-9][0-9]*)$/.exec(shared.hash);
+    const candidate = oldLink?.[1] || (shared.searchParams.getAll("turnering").length === 1
+      ? shared.searchParams.get("turnering") : "");
+    if (!shared.searchParams.has("reset_token") && /^[1-9][0-9]*$/.test(candidate || "") &&
+        Number.isSafeInteger(Number(candidate)) && (oldLink || !shared.hash || shared.hash === "#tournaments")) {
+      shared.searchParams.set("turnering", candidate);
+      shared.hash = "#tournaments";
+      if (shared.href !== window.location.href) history.replaceState(history.state, "", shared.href);
+    }
+
     const VERSION = "20261130-phase-workspace-01";
     const app = (await import(`./packages/ui-assets/app-core.js?v=${VERSION}`)).default;
     const bootText = document.getElementById("portalBootText");
@@ -71,7 +84,7 @@
         .replace(/((?:href|src)=["'])\.\/([^"']+)/g, (_, start, rest) => `${start}${childPrefix}${rest}`)
         .replace(/((?:href|src)=["'])\.\.\/([^"']+)/g, (_, start, rest) => `${start}${rootPrefix}${rest}`)
         .replace(/portal-menu\.js(?:\?v=[^"']*)?(?=["'])/g, `portal-menu.js?v=${VERSION}`)
-        .replace(/tournament-loader\.js(?:\?v=[^"']*)?(?=["'])/g, `tournament-loader.js?v=${VERSION}`)
+        .replace(/tournament-loader\.js(?:\?v=[^"']*)?(?=["'])/g, `tournament-loader.js?v=20261229-tournament-link-v2`)
         .replace(/health-tracker\.js(?:\?v=[^"']*)?(?=["'])/g, `health-tracker.js?v=${VERSION}`)
         .replace(/activity-admin\.js(?:\?v=[^"']*)?(?=["'])/g, `activity-admin.js?v=${VERSION}`);
 

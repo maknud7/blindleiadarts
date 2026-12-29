@@ -109,7 +109,7 @@ async function registerCanonicalServiceWorker() {
         .filter((registration) => new URL(registration.scope).pathname.includes("/player/"))
         .map((registration) => registration.unregister().catch(() => false))
     );
-    await navigator.serviceWorker.register(workerUrl.href, { scope: rootUrl.pathname });
+    await navigator.serviceWorker.register(workerUrl.href, { scope: rootUrl.pathname, updateViaCache: "none" });
   } catch (error) {
     console.warn("PWA service worker kunne ikke registreres", error);
   }
@@ -118,3 +118,4 @@ async function registerCanonicalServiceWorker() {
 applyEnvironmentBranding();
 ensureInstallCard();
 window.addEventListener("load", registerCanonicalServiceWorker, { once: true });
+

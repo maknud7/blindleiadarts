@@ -1,7 +1,8 @@
+import { copyTournamentUrl, validTournamentId } from "../../packages/ui-assets/tournament-link-v2.js?v=20261229-share-v2";
 const API_ROOT = "../api/v1";
 const host = document.getElementById("tournaments");
 const MIN_PLAYERS = 4;
-const LEADER_VERSION = "20261130-phase-workspace-01";
+const LEADER_VERSION = "20261229-tournament-link-v2";
 
 if (host) {
   host.classList.add("tc-leader-v2-active");
@@ -106,7 +107,11 @@ if (host) {
               <strong id="tcLeaderName">Velg turnering</strong>
               <small id="tcLeaderMeta"></small>
             </div>
-            <button id="tcLeaderRefresh" type="button" class="button quiet">Oppdater</button>
+            <div class="tc-leader-header-actions">
+              <button id="tcLeaderShare" type="button" class="button secondary" disabled>Kopier lenke</button>
+              <button id="tcLeaderRefresh" type="button" class="button quiet">Oppdater</button>
+              <span id="tcLeaderShareStatus" role="status" aria-live="polite"></span>
+            </div>
           </div>
           <nav id="tcLeaderSteps" class="tc-leader-steps" aria-label="Turneringsflyt"></nav>
         </div>
@@ -117,6 +122,17 @@ if (host) {
       else main.prepend(root);
 
       root.querySelector("#tcLeaderRefresh")?.addEventListener("click", () => { document.getElementById("tcRefresh")?.click(); if(context?.view==="live")document.getElementById("opsRefresh")?.click(); if(isFinished())document.getElementById("poRefresh")?.click(); refresh({ announce: true }); });
+      root.querySelector("#tcLeaderShare")?.addEventListener("click", async (event) => {
+        const button = event.currentTarget;
+        const id = shareableTournamentId();
+        if (!id) return;
+        const note = root.querySelector("#tcLeaderShareStatus");
+        try {
+          const result = await copyTournamentUrl(id);
+          if (shareableTournamentId() === id) note.textContent = result === "copied" ? "Lenke kopiert." : "Kopier lenken som vises.";
+        } catch { note.textContent = "Kunne ikke kopiere lenken. Prøv igjen."; }
+        button.disabled = !shareableTournamentId();
+      });
       root.querySelector("#tcLeaderSteps")?.addEventListener("click", (event) => {
         const button = event.target.closest("[data-leader-step]");
         if (!button || button.disabled) return;
@@ -133,6 +149,12 @@ if (host) {
     const slot = root.querySelector(".tc-leader-picker-slot");
     if (picker && slot && picker.parentElement !== slot) slot.appendChild(picker);
     return root;
+  }
+
+  function shareableTournamentId() {
+    const id = validTournamentId(snapshot.detail?.id);
+    const selected = validTournamentId(document.getElementById("tcTournament")?.value);
+    return id && id === selected && id === validTournamentId(currentTournamentId()) ? id : "";
   }
 
   function registrations() {
@@ -429,6 +451,13 @@ if (host) {
     const root = ensureMount();
     if (!root) return;
     const detail = snapshot.detail;
+    const share = root.querySelector("#tcLeaderShare");
+    const shareId = shareableTournamentId();
+    if (share.dataset.tournamentId !== shareId) {
+      share.dataset.tournamentId = shareId;
+      root.querySelector("#tcLeaderShareStatus").textContent = "";
+    }
+    share.disabled = !shareId;
     const checked = checkedCount();
     const active = registrations().filter((item) => ["registered", "checked_in", "waitlisted", "paused"].includes(String(item.status))).length;
     const start = detail?.start_at ? formatDate(detail.start_at) : "";
@@ -804,7 +833,7 @@ if (host) {
     configurePolling();
     if (!document.hidden && ["draft", "in_progress"].includes(status())) scheduleRefresh(0);
   });
-  host.addEventListener("change",event=>{if(event.target.closest("#tcBoardSelection input[data-board-id]"))render();});
+  host.addEventListener("change",event=>{if(event.target.closest("#tcBoardSelection input[data-board-id],#tcTournament"))render();});
   window.addEventListener("bd:tournament-board-selection-change",()=>render());
   window.addEventListener("bd:tournament-boards-updated",()=>render());
   host.addEventListener("click", (event) => {
@@ -816,3 +845,4 @@ if (host) {
   ensureMount();
   refresh().catch(() => render());
 }
+

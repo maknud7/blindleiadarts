@@ -163,7 +163,14 @@ export class MySqlTournamentCatalogReadRepository {
     return this.sessions.withConnection(async (db) => {
       const rows = await db.query<QueryResultRow>(
         `SELECT t.id,t.club_id,c.name AS club_name,t.season_id,t.name,t.slug,t.provider_system,t.status,
-                t.max_visits_per_leg,t.start_at,t.end_at
+                t.max_visits_per_leg,t.start_at,t.end_at,
+                t.registration_opens_at,t.registration_closes_at,t.max_players,
+                CASE
+                  WHEN t.status IN ('ready','in_progress','completed','archived','cancelled','canceled') THEN 'closed'
+                  WHEN t.registration_opens_at IS NOT NULL AND t.registration_opens_at>NOW() THEN 'not_open'
+                  WHEN t.registration_closes_at IS NOT NULL AND t.registration_closes_at<NOW() THEN 'closed'
+                  ELSE 'open'
+                END AS registration_state
            FROM \`${this.prefix}tournaments\` t
            INNER JOIN \`${this.prefix}clubs\` c ON c.id=t.club_id
           WHERE t.id=? LIMIT 1`,
@@ -174,6 +181,10 @@ export class MySqlTournamentCatalogReadRepository {
       return {
         ...formatTournament(tournament),
         club_name: tournament.club_name ?? null,
+        registration_opens_at: tournament.registration_opens_at ?? null,
+        registration_closes_at: tournament.registration_closes_at ?? null,
+        registration_state: tournament.registration_state ?? null,
+        max_players: tournament.max_players == null ? null : numberValue(tournament.max_players),
         registrations: await this.listRegistrationsWith(db, tournamentId),
         matches: await this.listMatchesWith(db, tournamentId),
       };
@@ -314,11 +325,9 @@ export class MySqlTournamentCatalogReadRepository {
 
   private async listRegistrationsWith(db: SqlExecutor, tournamentId: string): Promise<Record<string, unknown>[]> {
     const rows = await db.query<QueryResultRow>(
-      `SELECT tp.id,tp.player_id,tp.seed,tp.status,tp.created_at,p.display_name,p.nickname,
-              mp.contact_email,mp.contact_phone
+      `SELECT tp.id,tp.player_id,tp.seed,tp.status,tp.created_at,p.display_name,p.nickname
          FROM \`${this.prefix}tournament_players\` tp
          INNER JOIN \`${this.prefix}players\` p ON p.id=tp.player_id
-         LEFT JOIN \`${this.prefix}member_profiles\` mp ON mp.player_id=p.id
         WHERE tp.tournament_id=?
         ORDER BY tp.created_at ASC,p.display_name ASC`,
       [tournamentId],
@@ -331,8 +340,6 @@ export class MySqlTournamentCatalogReadRepository {
       created_at: row.created_at ?? null,
       display_name: row.display_name ?? null,
       nickname: row.nickname ?? null,
-      contact_email: row.contact_email ?? null,
-      contact_phone: row.contact_phone ?? null,
     }));
   }
 

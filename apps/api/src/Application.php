@@ -548,6 +548,11 @@ final class Application
                 return JsonResponse::error(404, 'tournament_not_found', 'Tournament was not found.');
             }
 
+            // Public tournament links must not disclose personal contact fields.
+            foreach ($tournament['registrations'] as &$registration) {
+                unset($registration['contact_email'], $registration['contact_phone']);
+            }
+            unset($registration);
             return JsonResponse::ok([
                 'tournament' => $tournament,
             ]);
@@ -1388,3 +1393,4 @@ final class Application
     }
 
 }
+

@@ -167,7 +167,16 @@ final class TournamentRepository
                 t.status,
                 t.max_visits_per_leg,
                 t.start_at,
-                t.end_at
+                t.end_at,
+                t.registration_opens_at,
+                t.registration_closes_at,
+                t.max_players,
+                CASE
+                    WHEN t.status IN ("ready","in_progress","completed","archived","cancelled","canceled") THEN "closed"
+                    WHEN t.registration_opens_at IS NOT NULL AND t.registration_opens_at > NOW() THEN "not_open"
+                    WHEN t.registration_closes_at IS NOT NULL AND t.registration_closes_at < NOW() THEN "closed"
+                    ELSE "open"
+                END AS registration_state
              FROM `%1$stournaments` t
              INNER JOIN `%1$sclubs` c ON c.id = t.club_id
              WHERE t.id = ?
@@ -1523,3 +1532,4 @@ final class TournamentRepository
         return $rows;
     }
 }
+

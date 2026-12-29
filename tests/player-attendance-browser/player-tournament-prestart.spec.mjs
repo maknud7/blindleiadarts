@@ -33,6 +33,7 @@ test("prestart groups stay hidden and check-in fails closed until the server ope
         await import("./tournament-prestart-detail.js");
         await import("./tournament-groups-detail.js");
       </script>` });
+    if (pathname === "/packages/ui-assets/tournament-link-v2.js") return route.fulfill({contentType:"text/javascript",body:fs.readFileSync(new URL("../../packages/ui-assets/tournament-link-v2.js",import.meta.url),"utf8")});
     if (pathname.startsWith("/player/") && pathname.endsWith(".js")) {
       return route.fulfill({ contentType: "text/javascript", body: fs.readFileSync(root + "/" + pathname.split("/").pop(), "utf8") });
     }
@@ -95,3 +96,4 @@ test("prestart groups stay hidden and check-in fails closed until the server ope
   await expect(dialog.locator(".tdx-groups-panel")).toContainText("Gruppe A");
   expect(groupsReads).toBe(1);
 });
+

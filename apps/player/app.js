@@ -373,6 +373,12 @@ async function handleLogin(event) {
     await loadCurrentUser();
     setStatus("Innlogging lykkes.", "success");
     elements.loginForm.reset();
+    // The URL, not session storage or a club selection, preserves login return.
+    const linked = new URLSearchParams(window.location.search);
+    const tournamentId = linked.get("turnering") || "";
+    if (state.me && window.location.hash === "#profile" &&
+        linked.getAll("turnering").length === 1 && /^[1-9][0-9]*$/.test(tournamentId) &&
+        Number.isSafeInteger(Number(tournamentId))) window.location.hash = "#tournaments";
   } catch (error) {
     setStatus(error.message, "error");
   }
@@ -518,3 +524,4 @@ async function bootstrap() {
 }
 
 bootstrap();
+

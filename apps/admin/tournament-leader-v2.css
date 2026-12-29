@@ -124,3 +124,11 @@
   #tournaments .ops-match-move{min-width:0}
 }
 @media(max-width:390px){#tournaments .tc-history-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}#tournaments .tc-leader-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+
+/* Sharing belongs to the visible leader header, never the hidden context card. */
+.tc-leader-header-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+.tc-leader-header-actions button{min-height:44px;white-space:nowrap}
+#tcLeaderShareStatus{flex:0 0 100%;font-size:12px;text-align:right;color:var(--muted)}
+#tcLeaderShareStatus:empty{display:none}
+@media(max-width:700px){.tc-leader-header-actions{grid-column:1/-1;justify-content:stretch}.tc-leader-header-actions button{flex:1}}

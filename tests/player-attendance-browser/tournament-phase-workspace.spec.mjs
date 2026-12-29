@@ -30,6 +30,7 @@ async function boot(page){
       else if(suffix==="results")data={items:[{id:10,player_a_id:1,player_b_id:2,player_a_name:"Spiller 1",player_b_name:"Spiller 2",player_a_legs:2,player_b_legs:1}]};
       return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({ok:true,data})});
     }
+    if(url.pathname==="/packages/ui-assets/tournament-link-v2.js")return route.fulfill({contentType:"text/javascript",body:await fs.readFile(new URL("../../packages/ui-assets/tournament-link-v2.js",import.meta.url),"utf8")});
     if(url.pathname.startsWith("/admin/")){
       const bytes=await fs.readFile(path.join(root,"apps",url.pathname.slice(1))).catch(()=>null);
       if(bytes)return route.fulfill({status:200,body:bytes,contentType:url.pathname.endsWith(".css")?"text/css":"text/javascript"});
@@ -65,3 +66,4 @@ for(const width of [360,390,768,1440]){
     expect(errors).toEqual([]);expect(writes).toEqual([]);
   });
 }
+

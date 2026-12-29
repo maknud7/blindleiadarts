@@ -1,5 +1,5 @@
 const host = document.getElementById("tournaments");
-const MODULE_VERSION = "20261229-queue-override-01";
+const MODULE_VERSION = "20261229-tournament-link-v2";
 let requested = false;
 let loading = null;
 let waitTimer = null;
@@ -191,4 +191,5 @@ document.getElementById("clubSelect")?.addEventListener("change", tryLoad);
 if (tournamentRouteRequested()) {
   requestTournamentRoom();
 }
+
 

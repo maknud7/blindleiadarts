@@ -29,7 +29,8 @@ async function boot(page,{tournaments=[next,other],registrations=[],checkin=null
     else if(/\/tournaments\/\d+$/.test(u.pathname))data={tournament:{...tournaments.find(t=>t.id===Number(u.pathname.split("/").at(-1))),registrations:[],matches:[]}};
     return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({ok:true,data})});
   }
-  if(u.pathname.startsWith("/player/")){
+  if(u.pathname==="/packages/ui-assets/tournament-link-v2.js")return route.fulfill({contentType:"text/javascript",body:await fs.readFile(new URL("../../packages/ui-assets/tournament-link-v2.js",import.meta.url),"utf8")});
+    if(u.pathname.startsWith("/player/")){
     const bytes=await fs.readFile(path.join(root,"apps",u.pathname.slice(1))).catch(()=>null);
     if(bytes)return route.fulfill({status:200,body:bytes,contentType:u.pathname.endsWith(".css")?"text/css":"text/javascript"});
   }
@@ -72,3 +73,4 @@ test("empty home points to club calendar and never to unrelated statistics",asyn
  await expect(page.locator("#playerNowBody button")).toHaveText("Se turneringskalender");
  expect(writes).toEqual([]);
 });
+
