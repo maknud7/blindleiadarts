@@ -50,9 +50,10 @@ function snapshot(overrides = {}) {
   };
 }
 
-function routerWith({ uiSnapshot = snapshot(), board = {}, queueCommand } = {}) {
+function routerWith({ uiSnapshot = snapshot(), board = {}, queueCommand, canUndoCompleted, undoCanonicalVisit } = {}) {
   const commands = {
     async kioskUiSnapshot() { return uiSnapshot; },
+    async canUndoRecentCompletedCheckout(...args) { return canUndoCompleted ? canUndoCompleted(...args) : false; },
     async queueCommand(...args) {
       if (queueCommand) return queueCommand(...args);
       return { id: "1", type: String(args[2]) };
@@ -79,9 +80,9 @@ function routerWith({ uiSnapshot = snapshot(), board = {}, queueCommand } = {}) 
     config(),
     {},
     commands,
-    {},
+    { async undoCanonicalVisit(...args) { return undoCanonicalVisit ? undoCanonicalVisit(...args) : {}; } },
     kioskAuth,
-    {},
+    { async resetPhase() {} },
     scoliaAdmin,
   );
 }
