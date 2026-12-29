@@ -6,6 +6,7 @@ on:
       - fix/scolia-board4-availability-20261229
     paths:
       - '.github/workflows/scolia-board4-readonly-diagnostic.yml'
+      - 'infra/sql/scolia_board4_readonly_diagnostic.php'
   workflow_dispatch:
 
 permissions:
@@ -31,6 +32,7 @@ jobs:
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
         run: php infra/sql/scolia_board4_readonly_diagnostic.php
       - name: Compare public Scolia health without mutating the board
+        if: always()
         run: |
           curl --fail --silent --show-error --max-time 20 \
             "https://blindleiadart.ingenting.org/api/scolia-health.php?cb=$RANDOM" \
