@@ -42,7 +42,7 @@ export class MySqlScoliaKioskRuntimeRepository {
     const reason = String(reasonInput ?? "Scolia WebSocket disconnected").trim().slice(0, 255) || "Scolia WebSocket disconnected";
     await this.sessions.withTransaction(async (db) => {
       const runtimeRows = await db.query<QueryResultRow>(
-        `SELECT id,club_id,source_kiosk_id FROM \`${this.runtimePrefix}kiosks\` WHERE id=? AND is_active=1 LIMIT 1 FOR UPDATE`,
+        `SELECT id,club_id${this.runtimePrefix === this.hardwarePrefix ? "" : ",source_kiosk_id"} FROM \`${this.runtimePrefix}kiosks\` WHERE id=? AND is_active=1 LIMIT 1 FOR UPDATE`,
         [kioskId],
       );
       const runtime = runtimeRows[0];

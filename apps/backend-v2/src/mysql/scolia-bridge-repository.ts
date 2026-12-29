@@ -689,7 +689,7 @@ export class MySqlScoliaBridgeRepository {
 
   private async boardContextWith(db: SqlExecutor, kioskId: string): Promise<ScoliaBoardContext | null> {
     const runtimeRows = await db.query<QueryResultRow>(
-      `SELECT k.id,k.club_id,k.source_kiosk_id,c.slug FROM ${this.table(this.runtimePrefix, "kiosks")} k
+      `SELECT k.id,k.club_id,${this.runtimePrefix === this.hardwarePrefix ? "" : "k.source_kiosk_id,"}c.slug FROM ${this.table(this.runtimePrefix, "kiosks")} k
          INNER JOIN ${this.table(this.runtimePrefix, "clubs")} c ON c.id=k.club_id WHERE k.id=? AND k.is_active=1 LIMIT 1`,
       [kioskId],
     );
