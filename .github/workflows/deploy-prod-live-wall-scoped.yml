@@ -1,0 +1,131 @@
+name: Deploy scoped production live wall
+on:
+  push:
+    branches: [release/live-wall-20261229]
+    paths: [.github/workflows/deploy-prod-live-wall-scoped.yml]
+permissions:
+  contents: read
+concurrency:
+  group: deploy-production-live-finals
+  cancel-in-progress: false
+jobs:
+  live-wall:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CANDIDATE: 4ecf6f8c4386119b9160af320ac60360b7a917eb
+      BACKEND_RELEASE: 37c0ffb4e9de8211c6504f7da55f732b03cc6458
+      TEST_URL: https://test.blindleiadarts.ingenting.org
+      PROD_URL: https://blindleiadarts.ingenting.org
+      BACKEND_URL: https://blindleia-backend-v2-readonly.onrender.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4ecf6f8c4386119b9160af320ac60360b7a917eb
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+      - name: Validate and build exact live candidate
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          for file in apps/live/*.js; do node --check "$file"; done
+          php -l apps/api/src/LiveHighlightsApplication.php
+          bash infra/deploy/build-release.sh prod
+          cat >/tmp/live-files <<'FILES'
+          api/src/LiveHighlightsApplication.php
+          live/app.js
+          live/live-v2.css
+          live/live-v2.js
+          live/venue-wall-current.css
+          live/venue-wall-boards.js
+          live/route-bootstrap.js
+          live/index.html
+          FILES
+          while IFS= read -r file; do test -s "dist/prod/$file"; done </tmp/live-files
+      - name: Verify matching live assets on TEST
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+          mkdir -p /tmp/live-test/api/src /tmp/live-test/live
+          while IFS= read -r file; do printf 'get /www/blindleiadarts/test/%s /tmp/live-test/%s\n' "$file" "$file"; done </tmp/live-files >/tmp/live-test-get
+          sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b /tmp/live-test-get "$SFTP_USERNAME@$SFTP_HOST"
+          while IFS= read -r file; do
+            cmp "dist/prod/$file" "/tmp/live-test/$file"
+            if [[ "$file" == live/* ]]; then
+              curl -fsSL --retry 4 --retry-all-errors --max-time 30 "$TEST_URL/$file?cb=$RANDOM" -o /tmp/live-test-http
+              cmp "dist/prod/$file" /tmp/live-test-http
+            fi
+          done </tmp/live-files
+          echo "TEST_LIVE_ASSETS_EXACT=yes"
+      - name: Wait for targeted backend promotion and verify tournament highlights
+        run: |
+          set -Eeuo pipefail
+          for attempt in $(seq 1 100); do
+            health="$(curl -fsS --max-time 20 "$BACKEND_URL/health" || true)"
+            if jq -e --arg sha "$BACKEND_RELEASE" '.ok == true and .environment == "prod" and .mode == "prod-canary" and .release_sha == $sha and .runtime_prefix == "bd_prod_" and .canonical_side_effects_ready == true' <<<"$health" >/dev/null 2>&1; then
+              break
+            fi
+            test "$attempt" -lt 100
+            sleep 7
+          done
+          curl -fsS --max-time 30 "$PROD_URL/api/v1/tournaments/7568/live-highlights?cb=$RANDOM" >/tmp/live-highlight-probe
+          jq -e '.ok == true and (.data.top_visits | length <= 5) and (.data.top_checkouts | length <= 5) and (.data.top_three_dart_averages | length > 0 and length <= 5 and all(.match_id != null))' /tmp/live-highlight-probe >/dev/null
+          echo "PROD_HIGHLIGHTS_MATCH_AVERAGES=yes"
+      - name: Snapshot only affected production files
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p /tmp/live-backup/api/src /tmp/live-backup/live
+          while IFS= read -r file; do printf 'get /www/blindleiadarts/prod/%s /tmp/live-backup/%s\n' "$file" "$file"; done </tmp/live-files >/tmp/live-get
+          sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b /tmp/live-get "$SFTP_USERNAME@$SFTP_HOST"
+          while IFS= read -r file; do test -s "/tmp/live-backup/$file"; done </tmp/live-files
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-prod-before-${{ github.sha }}
+          path: /tmp/live-backup
+          retention-days: 30
+      - name: Deploy eight live files only and verify or restore
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          sftp_run(){ sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b "$1" "$SFTP_USERNAME@$SFTP_HOST"; }
+          rollback(){
+            trap - ERR
+            while IFS= read -r file; do printf 'put /tmp/live-backup/%s /www/blindleiadarts/prod/%s\n' "$file" "$file"; done </tmp/live-files >/tmp/live-rollback
+            sftp_run /tmp/live-rollback
+            exit 1
+          }
+          trap rollback ERR
+          mkdir -p /tmp/live-verify/api/src /tmp/live-verify/live
+          # HTML is last so its versioned asset references are published only when scripts/styles exist.
+          while IFS= read -r file; do printf 'put dist/prod/%s /www/blindleiadarts/prod/%s\nget /www/blindleiadarts/prod/%s /tmp/live-verify/%s\n' "$file" "$file" "$file" "$file"; done </tmp/live-files >/tmp/live-put
+          sftp_run /tmp/live-put
+          while IFS= read -r file; do
+            cmp "dist/prod/$file" "/tmp/live-verify/$file"
+            if [[ "$file" == live/* ]]; then
+              curl -fsSL --retry 4 --retry-all-errors --max-time 30 "$PROD_URL/$file?cb=$RANDOM" -o /tmp/live-http
+              cmp "dist/prod/$file" /tmp/live-http
+            fi
+          done </tmp/live-files
+          curl -fsS --max-time 30 "$PROD_URL/live/7568?cb=$RANDOM" -o /tmp/public-live-route
+          grep -Fq 'route-bootstrap.js?v=20261229-live-top5-01' /tmp/public-live-route
+          curl -fsS --max-time 30 "$PROD_URL/api/v1/tournaments/7568/live-highlights?cb=$RANDOM" | jq -e '.ok == true and (.data.top_three_dart_averages | length > 0 and length <= 5 and all(.match_id != null))' >/dev/null
+          trap - ERR
+          echo "PROD_LIVE_EXACT=yes"
+          echo "Live-only release: $CANDIDATE; backend: $BACKEND_RELEASE" >> "$GITHUB_STEP_SUMMARY"
