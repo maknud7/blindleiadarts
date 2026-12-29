@@ -75,6 +75,21 @@ type CompletionState = {
   confirmed: boolean;
 };
 
+// Immediate Scolia checkout is a PREVIEW. Canonical scoring only advances after
+// TAKEOUT_FINISHED, in event order. Keep the celebration visible for at least
+// three seconds AND until the server has confirmed the leg/match result.
+type ScoliaGameShot = {
+  matchId: number;
+  legNumber: number;
+  playerId: number;
+  playerName: string;
+  isMatchShot: boolean;
+  startedAt: number;
+  takeoutSeen: boolean;
+  canonicalConfirmed: boolean;
+  holdElapsed: boolean;
+};
+
 function text(error: unknown): string { return error instanceof Error ? error.message : "Ukjent feil"; }
 function matchIsAssigned(match: KioskMatch | null | undefined): boolean { return Boolean(match && ["assigned", "ready", "pending"].includes(String(match.status || "").toLowerCase())); }
 function currentPlayer(match: KioskMatch | null | undefined): PlayerScore | null {
@@ -309,6 +324,8 @@ export function KioskWorkspace() {
   const [scoliaTurnActive, setScoliaTurnActive] = useState(false);
   const [scoliaRealtimeDarts, setScoliaRealtimeDarts] = useState<ManualDart[]>([]);
   const [scoliaRealtimeSeen, setScoliaRealtimeSeen] = useState(false);
+  const [gameShot, setGameShot] = useState<ScoliaGameShot | null>(null);
+  const [gameShotUndoBusy, setGameShotUndoBusy] = useState(false);
   const mounted = useRef(true);
   const snapshotRef = useRef<KioskSnapshot | null>(null);
   const scoliaTurnRef = useRef<ScoliaRealtimeTurn | null>(null);
