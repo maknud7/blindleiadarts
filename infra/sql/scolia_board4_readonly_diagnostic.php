@@ -62,6 +62,16 @@ try {
         $q->execute();
         $board['status_probe_commands'] = $q->get_result()->fetch_all(MYSQLI_ASSOC);
         $q->close();
+        $stage = 'nonterminal_commands';
+        $q = $db->prepare("SELECT id,command_type,status,attempt_count,
+                TIMESTAMPDIFF(SECOND,created_at,NOW(3)) AS age_seconds
+              FROM bd_prod_scolia_commands
+              WHERE kiosk_id=? AND status IN ('queued','failed','delivered')
+              ORDER BY id ASC LIMIT 12");
+        $q->bind_param('i', $id);
+        $q->execute();
+        $board['nonterminal_commands'] = $q->get_result()->fetch_all(MYSQLI_ASSOC);
+        $q->close();
         $stage = 'recent_events';
         $q = $db->prepare("SELECT id,event_type,processing_status FROM bd_prod_scolia_events WHERE kiosk_id=? ORDER BY id DESC LIMIT 8");
         $q->bind_param('i', $id);
