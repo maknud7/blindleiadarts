@@ -374,6 +374,13 @@ export class MySqlScoliaBridgeRepository {
       const providerId = stringValue(message.id) || null;
       const eventType = (stringValue(message.type) || "UNKNOWN").toUpperCase();
       const priority = eventPriority(eventType);
+      // Physical status is observational, never a scoring operation. Record it
+      // durably in the same ingress transaction without obstructing throw FIFO.
+      const statusObservation = ["SBC_STATUS", "SBC_STATUS_CHANGED", "SBC_BOARD_AVAILABILITY_CHANGED"].includes(eventType);
+      const acknowledgement = ["ACK", "ACKNOWLEDGED"].includes(eventType);
+      const initialStatus = statusObservation ? "processed" : acknowledgement ? "ignored" : "queued";
+      const initialMeta = statusObservation ? JSON.stringify({ status_update: true, at_ingress: true })
+        : acknowledgement ? JSON.stringify({ reason: "unsupported_event_type", at_ingress: true }) : null;
       const payload = recordOrEmpty(message.payload);
       const dedupeBasis = providerId !== null
         ? `id:${serial}:${providerId}`
@@ -389,9 +396,9 @@ export class MySqlScoliaBridgeRepository {
       const matchId = matchRows[0] ? idString(matchRows[0].id) : null;
       const inserted = await db.execute(
         `INSERT IGNORE INTO ${this.table(this.runtimePrefix, "scolia_events")}
-          (club_id,kiosk_id,match_id,provider_event_id,dedupe_key,event_type,priority,provider_detected_at,payload_json,next_attempt_at)
-         VALUES (?,?,?,?,?,?,?,?,?,NOW(3))`,
-        [runtimeClubId, runtimeKioskId, matchId, providerId, dedupeKey, eventType, priority, detectedAt, JSON.stringify(message)],
+          (club_id,kiosk_id,match_id,provider_event_id,dedupe_key,event_type,priority,provider_detected_at,payload_json,next_attempt_at,processing_status,processed_at,processing_meta_json)
+         VALUES (?,?,?,?,?,?,?,?,?,NOW(3),?,IF(?=\'queued\',NULL,NOW(3)),?)`,
+        [runtimeClubId, runtimeKioskId, matchId, providerId, dedupeKey, eventType, priority, detectedAt, JSON.stringify(message), initialStatus, initialStatus, initialMeta],
       );
       let eventId = inserted.affectedRows > 0 ? idString(inserted.insertId) : null;
       if (eventId === null) {
@@ -401,11 +408,26 @@ export class MySqlScoliaBridgeRepository {
         );
         eventId = duplicates[0] ? requiredId(duplicates[0].id, "event_id") : "0";
       }
-      await db.execute(
-        `INSERT INTO ${this.table(this.runtimePrefix, "scolia_board_runtime")} (kiosk_id,last_event_at) VALUES (?,NOW(3))
-         ON DUPLICATE KEY UPDATE last_event_at=NOW(3)`,
-        [runtimeKioskId],
-      );
+      if (statusObservation && inserted.affectedRows > 0) {
+        const status = nullableString(payload.status ?? payload.boardStatus ?? payload.board_status);
+        const phase = nullableString(payload.boardPhase ?? payload.board_phase);
+        const error = nullableString(payload.errorType ?? payload.error_type);
+        await db.execute(
+          `INSERT INTO ${this.table(this.runtimePrefix, "scolia_board_runtime")}
+            (kiosk_id,connection_state,board_status,board_phase,error_type,last_bridge_heartbeat_at,last_event_at)
+           VALUES (?,\'connected\',?,?,?,NOW(3),NOW(3))
+           ON DUPLICATE KEY UPDATE connection_state=\'connected\',board_status=COALESCE(VALUES(board_status),board_status),
+             board_phase=COALESCE(board_phase,VALUES(board_phase)),error_type=VALUES(error_type),
+             last_bridge_heartbeat_at=NOW(3),last_event_at=NOW(3),connected_at=COALESCE(connected_at,NOW(3))`,
+          [runtimeKioskId, status, phase, error],
+        );
+      } else {
+        await db.execute(
+          `INSERT INTO ${this.table(this.runtimePrefix, "scolia_board_runtime")} (kiosk_id,last_event_at) VALUES (?,NOW(3))
+           ON DUPLICATE KEY UPDATE last_event_at=NOW(3)`,
+          [runtimeKioskId],
+        );
+      }
       return { id: eventId, duplicate: inserted.affectedRows === 0, priority, kiosk_id: runtimeKioskId, club_id: runtimeClubId };
     });
   }
@@ -473,7 +495,10 @@ export class MySqlScoliaBridgeRepository {
 
   async scoringContext(kioskIdInput: unknown): Promise<ScoliaScoringContext | null> {
     const kioskId = requiredId(kioskIdInput, "kiosk_id");
-    return this.sessions.withConnection(async (db) => {
+    return this.sessions.withConnection((db) => this.scoringContextWith(db, kioskId));
+  }
+
+  private async scoringContextWith(db: SqlExecutor, kioskId: string): Promise<ScoliaScoringContext | null> {
       const matches = await db.query<QueryResultRow>(
         `SELECT m.id,m.player_a_id,m.player_b_id,l.id AS leg_id,l.start_score,l.starting_player_id
            FROM ${this.table(this.runtimePrefix, "matches")} m
@@ -500,18 +525,35 @@ export class MySqlScoliaBridgeRepository {
       );
       const remaining = remainingRows[0] ? numberValue(remainingRows[0].remaining_after) : numberValue(match.start_score || 501);
       return { match_id: asDbId(requiredId(match.id, "match_id")), player_id: asDbId(current), remaining };
-    });
   }
 
   async getVisitBuffer(kioskIdInput: unknown): Promise<ScoliaVisitBuffer | null> {
     const kioskId = requiredId(kioskIdInput, "kiosk_id");
-    return this.sessions.withConnection(async (db) => {
+    return this.sessions.withConnection((db) => this.visitBufferWith(db, kioskId));
+  }
+
+  private async visitBufferWith(db: SqlExecutor, kioskId: string): Promise<ScoliaVisitBuffer | null> {
       const rows = await db.query<QueryResultRow>(
         `SELECT kiosk_id,match_id,player_id,darts_json,event_ids_json,provider_event_ids_json
            FROM ${this.table(this.runtimePrefix, "scolia_visit_buffers")} WHERE kiosk_id=? LIMIT 1`,
         [kioskId],
       );
       return rows[0] ? bufferRow(rows[0]) : null;
+  }
+
+  // One admitted connection for the board safety checks, canonical player and
+  // buffered darts. Holding the slot only during these SQL reads avoids repeated
+  // re-entry behind kiosk/TV status polling and preserves the canonical visit path.
+  async readThrowState(kioskIdInput: unknown): Promise<{ board: ScoliaBoardContext | null; context: ScoliaScoringContext | null; buffer: ScoliaVisitBuffer | null }> {
+    const kioskId = requiredId(kioskIdInput, "kiosk_id");
+    return this.sessions.withConnection(async (db) => {
+      const board = await this.boardContextWith(db, kioskId);
+      if (!board || board.mode === "off" || board.fallback_active === 1 || board.needs_reconciliation === 1 || board.turn_locked_until_takeout === 1) {
+        return { board, context: null, buffer: null };
+      }
+      const context = await this.scoringContextWith(db, kioskId);
+      const buffer = context ? await this.visitBufferWith(db, kioskId) : null;
+      return { board, context, buffer };
     });
   }
 

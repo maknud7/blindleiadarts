@@ -78,7 +78,8 @@ export class MySqlScoliaKioskAuthRepository {
 
     return this.sessions.withConnection(async (db) => {
       const rows = await db.query<QueryResultRow>(
-        `SELECT id,club_id,code,pairing_token_hash
+        `SELECT id,club_id,code,pairing_token_hash,
+                (last_seen_at IS NULL OR last_seen_at < DATE_SUB(NOW(),INTERVAL 10 SECOND)) AS touch_due
            FROM \`${this.runtimePrefix}kiosks\`
           WHERE code=? AND is_active=1 LIMIT 1`,
         [code],
@@ -90,7 +91,7 @@ export class MySqlScoliaKioskAuthRepository {
       }
       const kioskId = id(row.id, "kiosk_id");
       const clubId = id(row.club_id, "club_id");
-      if (touch) await db.execute(`UPDATE \`${this.runtimePrefix}kiosks\` SET last_seen_at=NOW() WHERE id=?${this.runtimePrefix==="bd_test_"?" AND (last_seen_at IS NULL OR last_seen_at < DATE_SUB(NOW(),INTERVAL 15 SECOND))":""}`, [kioskId]);
+      if (touch && (row.touch_due == null || Number(row.touch_due) === 1)) await db.execute(`UPDATE \`${this.runtimePrefix}kiosks\` SET last_seen_at=NOW() WHERE id=? AND (last_seen_at IS NULL OR last_seen_at < DATE_SUB(NOW(),INTERVAL 10 SECOND))`, [kioskId]);
       return { kiosk_id: kioskId, club_id: clubId, code: String(row.code ?? code) };
     });
   }
@@ -108,7 +109,8 @@ export class MySqlScoliaKioskAuthRepository {
 
     return this.sessions.withConnection(async (db) => {
       const rows = await db.query<QueryResultRow>(
-        `SELECT id,club_id,code,pairing_token_hash
+        `SELECT id,club_id,code,pairing_token_hash,
+                (last_seen_at IS NULL OR last_seen_at < DATE_SUB(NOW(),INTERVAL 10 SECOND)) AS touch_due
            FROM \`${this.runtimePrefix}kiosks\`
           WHERE code=? AND is_active=1 LIMIT 1`,
         [code],
@@ -136,7 +138,7 @@ export class MySqlScoliaKioskAuthRepository {
 
       const kioskId = id(row.id, "kiosk_id");
       const clubId = id(row.club_id, "club_id");
-      if (touch) await db.execute(`UPDATE \`${this.runtimePrefix}kiosks\` SET last_seen_at=NOW() WHERE id=?${this.runtimePrefix==="bd_test_"?" AND (last_seen_at IS NULL OR last_seen_at < DATE_SUB(NOW(),INTERVAL 15 SECOND))":""}`, [kioskId]);
+      if (touch && (row.touch_due == null || Number(row.touch_due) === 1)) await db.execute(`UPDATE \`${this.runtimePrefix}kiosks\` SET last_seen_at=NOW() WHERE id=? AND (last_seen_at IS NULL OR last_seen_at < DATE_SUB(NOW(),INTERVAL 10 SECOND))`, [kioskId]);
       return { kiosk_id: kioskId, club_id: clubId, code: String(row.code ?? code) };
     });
   }

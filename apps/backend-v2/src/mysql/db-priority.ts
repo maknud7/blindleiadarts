@@ -11,6 +11,8 @@ export function currentDbPriority(): DbPriority {
 
 /** Classify existing operations, never a client-provided priority header. */
 export function requestDbPriority(method: string, path: string): DbPriority {
+  if (method === "POST" && (/\/scolia\/bridge\/(?:events|drain)$/.test(path) || /\/kiosks\/[^/]+\/scolia\/(?:visit|undo|fallback|resume|reset-phase|delete-throw|correct-throw)$/.test(path))) return "critical";
+  if ((method === "POST" && /\/scolia\/bridge\/commands\/poll$/.test(path)) || (method === "GET" && /\/kiosks\/[^/]+\/scolia\/status$/.test(path))) return "background";
   if (method === "POST" && (
     /\/(?:kiosks\/[^/]+|scoring)\/(?:start-match|visit|correct-visit|undo|next-match|release-next-match)$/.test(path) ||
     /\/tournaments\/\d+\/(?:start|operations\/reconcile|operations\/matches\/\d+\/replace|playoffs\/reconcile)$/.test(path)

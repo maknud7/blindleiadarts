@@ -33,8 +33,8 @@ export class ScoliaEventProcessor {
     private readonly commands: ScoliaCommandPort = bridge as unknown as ScoliaCommandPort,
   ) {}
 
-  async drain(limitInput: unknown = 25, maxProcessingMs = 750): Promise<Record<string, unknown>> {
-    const limit = clampInt(limitInput, 1, 25, 25);
+  async drain(limitInput: unknown = 25, maxProcessingMs = 4000): Promise<Record<string, unknown>> {
+    const limit = clampInt(limitInput, 1, 8, 8);
     const budgetMs = Math.min(5000, Math.max(100, maxProcessingMs));
     const events = await this.bridge.claimEvents(limit);
     if (events.length === 0) return { claimed: 0, processed: 0, failed: 0 };
@@ -81,9 +81,12 @@ export class ScoliaEventProcessor {
   }
 
   async processEvent(event: ScoliaEventRow): Promise<{ status: string; visit_id?: string; meta?: Record<string, unknown> }> {
-    const board = await this.bridge.boardContext(event.kiosk_id);
-    if (!board) throw new DomainValidationError("scolia_board_not_found", "Scolia-boardet finnes ikke lenger.", 404);
     const type = event.event_type.toUpperCase();
+    // Only real throws need the combined hot-path read; legacy queued events keep
+    // their ordered behavior. New observational events are finalized at ingress.
+    let throwState = type === "THROW_DETECTED" ? await this.bridge.readThrowState(event.kiosk_id) : null;
+    const board = throwState ? throwState.board : await this.bridge.boardContext(event.kiosk_id);
+    if (!board) throw new DomainValidationError("scolia_board_not_found", "Scolia-boardet finnes ikke lenger.", 404);
     const message = event.payload;
     const payload = recordOrEmpty(message.payload);
 
@@ -121,6 +124,7 @@ export class ScoliaEventProcessor {
       const falseTakeout = boolValue(payload.falseTakeout ?? payload.false_takeout ?? false);
       await this.bridge.updateRuntimeStatus(event.kiosk_id, { ...payload, boardPhase: falseTakeout ? "Takeout" : "Throw" });
       if (falseTakeout) return { status: "processed", meta: { false_takeout: true } };
+      if (board.fallback_active === 1 || board.needs_reconciliation === 1) return { status: "ignored", meta: { reason: "manual_fallback_or_reconciliation" } };
       const buffer = await this.bridge.getVisitBuffer(event.kiosk_id);
       const result = buffer && buffer.darts.length > 0 ? await this.finalizeBuffer(event.kiosk_id, buffer) : null;
       await this.bridge.setTurnLocked(event.kiosk_id, false);
@@ -135,11 +139,18 @@ export class ScoliaEventProcessor {
       return { status: "ignored", meta: { reason: "turn_complete_waiting_for_takeout" } };
     }
 
-    await this.scoring.startMatch({ kiosk_id: asDbId(event.kiosk_id), source: "scolia" });
-    const context = await this.bridge.scoringContext(event.kiosk_id);
+    if (!throwState) throw new Error("Missing Scolia throw state");
+    if (!throwState.context) {
+      await this.scoring.startMatch({ kiosk_id: asDbId(event.kiosk_id), source: "scolia" });
+      throwState = await this.bridge.readThrowState(event.kiosk_id);
+      if (!throwState.board || throwState.board.mode === "off" || throwState.board.fallback_active === 1 || throwState.board.needs_reconciliation === 1 || throwState.board.turn_locked_until_takeout === 1) {
+        return { status: "ignored", meta: { reason: "board_state_changed" } };
+      }
+    }
+    const context = throwState.context;
     if (!context) return { status: "ignored", meta: { reason: "no_active_match" } };
 
-    let buffer = await this.bridge.getVisitBuffer(event.kiosk_id);
+    let buffer = throwState.buffer;
     if (buffer && (buffer.match_id !== context.match_id || buffer.player_id !== context.player_id)) {
       await this.disconnects.markDisconnected(event.kiosk_id, "Scolia-bufferen samsvarer ikke med aktiv kamp/spiller. Manuell avstemming kreves.");
       throw new DomainValidationError("scolia_buffer_context_mismatch", "Scolia-bufferen samsvarer ikke med canonical kampstate.", 409);
@@ -311,7 +322,8 @@ export class ScoliaEventProcessor {
       source: "scolia",
       payload: { input_mode: "per_dart", darts, darts_used: darts.length, request_id: requestKey },
     });
-    const visitId = await this.bridge.findVisitByRequestKey(requestKey);
+    const visitId = result.kind === "recorded" && result.live_score?.score.visit_id
+      ? String(result.live_score.score.visit_id) : await this.bridge.findVisitByRequestKey(requestKey);
     await this.bridge.clearVisitBuffer(kioskId);
     return {
       status: "processed",

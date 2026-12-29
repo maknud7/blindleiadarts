@@ -225,7 +225,8 @@ export class MySqlScoliaCommandRepository {
       );
       const matchId = optionalId(matchRows[0]?.id);
       const latestCanonicalVisit = matchId === null ? null : await this.latestVisitWith(db, kioskId, matchId, false);
-      const lastVisit = matchId === null ? null : await this.latestVisitWith(db, kioskId, matchId, true);
+      const lastVisit = matchId === null ? null : latestCanonicalVisit?.source === "scolia"
+        ? latestCanonicalVisit : await this.latestVisitWith(db, kioskId, matchId, true);
 
       const bufferRows = await db.query<QueryResultRow>(
         `SELECT match_id,player_id,darts_json,updated_at
