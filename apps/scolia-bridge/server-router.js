@@ -254,11 +254,27 @@ class BoardConnection {
     if (Number(this.config.force_connect || 0) === 1) url.searchParams.set("forceConnect", "true");
 
     this.state = "connecting";
-    this.ws = new WebSocket(url);
-    this.ws.on("open", () => this.onOpen());
-    this.ws.on("message", (data) => this.onMessage(data));
-    this.ws.on("close", (code, reason) => this.onClose(code, reason));
-    this.ws.on("error", (error) => this.onError(error));
+    const socket = new WebSocket(url);
+    this.ws = socket;
+    // EventEmitter does not await async listeners. Unhandled rejections here
+    // previously could terminate the whole Railway bridge, stopping heartbeats
+    // and leaving an active match in manual fallback.
+    const safely = (phase, operation) => {
+      Promise.resolve().then(operation).catch((error) => {
+        const code = String(error?.code || error?.name || "unexpected_error");
+        console.error(`Skive ${this.config.board_number}: Scolia ${phase} handler failed (${code})`);
+        if (socket !== this.ws || this.closedByConfig) return;
+        if (phase !== "close" && socket.readyState < WebSocket.CLOSING) {
+          // Fail closed, then let the existing close/reconnect path reconcile
+          // scoring. Never silently continue after failing to spool a throw.
+          socket.terminate();
+        }
+      });
+    };
+    socket.on("open", () => safely("open", () => this.onOpen()));
+    socket.on("message", (data) => safely("message", () => this.onMessage(data)));
+    socket.on("close", (code, reason) => safely("close", () => this.onClose(code, reason)));
+    socket.on("error", (error) => safely("error", () => this.onError(error)));
   }
 
   async onOpen() {
