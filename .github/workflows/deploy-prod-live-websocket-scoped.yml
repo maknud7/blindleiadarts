@@ -1,0 +1,153 @@
+name: Deploy scoped production live WebSocket
+on:
+  push:
+    branches: [release/live-websocket-prod-20261229]
+    paths: [.github/workflows/deploy-prod-live-websocket-scoped.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: deploy-production-live-finals
+  cancel-in-progress: false
+jobs:
+  provision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: backend-v2-prod-render-promote
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Confirm successful exact TEST checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -Eeuo pipefail
+          for id in 52467272531 52467272503 52467272490 52467272576; do
+            gh api "repos/$REPO/actions/runs/$id" | jq -e --arg sha "2506d442e929d6038e807a539d0d6e7c2477890f" '.head_sha == $sha and .status == "completed" and .conclusion == "success"' >/dev/null
+          done
+      - name: Provision and verify the approved paid PROD relay and promote backend
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+        run: |
+          set -Eeuo pipefail
+          npm install --prefix /tmp/live-ws-probe --no-audit --no-fund --no-package-lock ws@8
+          node --check infra/deploy/provision-prod-realtime.mjs
+          node infra/deploy/provision-prod-realtime.mjs
+  live-wall:
+    needs: provision
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CANDIDATE: 2506d442e929d6038e807a539d0d6e7c2477890f
+      BACKEND_RELEASE: 96642cbf1d84f60c43c55323f68982f5f23271fc
+      TEST_URL: https://test.blindleiadarts.ingenting.org
+      PROD_URL: https://blindleiadarts.ingenting.org
+      BACKEND_URL: https://blindleia-backend-v2-readonly.onrender.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2506d442e929d6038e807a539d0d6e7c2477890f
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate and build exact live candidate
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          for file in apps/live/*.js; do node --check "$file"; done
+          bash infra/deploy/build-release.sh prod
+          cat >/tmp/live-files <<'FILES'
+          live/app.js
+          live/playoff-live-v6.js
+          live/route-bootstrap.js
+          live/index.html
+          FILES
+          while IFS= read -r file; do test -s "dist/prod/$file"; done </tmp/live-files
+      - name: Verify matching live assets on TEST
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+          mkdir -p /tmp/live-test/api/src /tmp/live-test/live
+          while IFS= read -r file; do printf 'get /www/blindleiadarts/test/%s /tmp/live-test/%s\n' "$file" "$file"; done </tmp/live-files >/tmp/live-test-get
+          sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b /tmp/live-test-get "$SFTP_USERNAME@$SFTP_HOST"
+          while IFS= read -r file; do
+            cmp "dist/prod/$file" "/tmp/live-test/$file"
+            if [[ "$file" == live/* ]]; then
+              curl -fsSL --retry 4 --retry-all-errors --max-time 30 "$TEST_URL/$file?cb=$RANDOM" -o /tmp/live-test-http
+              cmp "dist/prod/$file" /tmp/live-test-http
+            fi
+          done </tmp/live-files
+          echo "TEST_LIVE_ASSETS_EXACT=yes"
+      - name: Verify exact backend and canonical production frontend WebSocket config
+        run: |
+          set -Eeuo pipefail
+          health="$(curl -fsS --max-time 20 "$BACKEND_URL/health")"
+          jq -e --arg sha "$BACKEND_RELEASE" '.ok == true and .environment == "prod" and .mode == "prod-canary" and .release_sha == $sha and .runtime_prefix == "bd_prod_" and .canonical_side_effects_ready == true and .realtime_publish_enabled == true and .max_connections == 1' <<<"$health" >/dev/null
+          backend_config="$(curl -fsS --max-time 30 "$BACKEND_URL/v1/realtime/config")"
+          ws_url="$(jq -er 'select(.ok == true and .enabled == true and .transport == "websocket") | .websocket_url | select(startswith("wss://"))' <<<"$backend_config")"
+          for base in "$PROD_URL" https://blindleiadart.ingenting.org; do
+            public_config="$(curl -fsSL --max-time 30 "$base/api/v1/realtime/config?cb=$RANDOM")"
+            jq -e --arg ws "$ws_url" '.ok == true and ((.data // .) | .enabled == true and .transport == "websocket" and .websocket_url == $ws)' <<<"$public_config" >/dev/null
+          done
+          echo "Canonical PROD public relay configuration verified."
+      - name: Snapshot only affected production files
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p /tmp/live-backup/api/src /tmp/live-backup/live
+          while IFS= read -r file; do printf 'get /www/blindleiadarts/prod/%s /tmp/live-backup/%s\n' "$file" "$file"; done </tmp/live-files >/tmp/live-get
+          sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b /tmp/live-get "$SFTP_USERNAME@$SFTP_HOST"
+          while IFS= read -r file; do test -s "/tmp/live-backup/$file"; done </tmp/live-files
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-prod-before-${{ github.sha }}
+          path: /tmp/live-backup
+          retention-days: 30
+      - name: Deploy four live files only and verify or restore
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          sftp_run(){ sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b "$1" "$SFTP_USERNAME@$SFTP_HOST"; }
+          rollback(){
+            trap - ERR
+            while IFS= read -r file; do printf 'put /tmp/live-backup/%s /www/blindleiadarts/prod/%s\n' "$file" "$file"; done </tmp/live-files >/tmp/live-rollback
+            sftp_run /tmp/live-rollback
+            exit 1
+          }
+          trap rollback ERR
+          mkdir -p /tmp/live-verify/api/src /tmp/live-verify/live
+          # HTML is last so its versioned asset references are published only when scripts/styles exist.
+          while IFS= read -r file; do printf 'put dist/prod/%s /www/blindleiadarts/prod/%s\nget /www/blindleiadarts/prod/%s /tmp/live-verify/%s\n' "$file" "$file" "$file" "$file"; done </tmp/live-files >/tmp/live-put
+          sftp_run /tmp/live-put
+          while IFS= read -r file; do
+            cmp "dist/prod/$file" "/tmp/live-verify/$file"
+            if [[ "$file" == live/* ]]; then
+              curl -fsSL --retry 4 --retry-all-errors --max-time 30 "$PROD_URL/$file?cb=$RANDOM" -o /tmp/live-http
+              cmp "dist/prod/$file" /tmp/live-http
+            fi
+          done </tmp/live-files
+          curl -fsS --max-time 30 "$PROD_URL/live/7568?cb=$RANDOM" -o /tmp/public-live-route
+          grep -Fq 'route-bootstrap.js?v=20261229-live-score-ws-01' /tmp/public-live-route
+          curl -fsS --max-time 30 "$PROD_URL/api/v1/realtime/config?cb=$RANDOM" | jq -e '.ok == true and ((.data // .) | .enabled == true and .transport == "websocket")' >/dev/null
+          grep -Fq 'receiveLiveScorePatch' /tmp/live-verify/live/app.js
+          trap - ERR
+          echo "PROD_LIVE_WS_EXACT=yes"
+          echo "Live-only release: $CANDIDATE; backend: $BACKEND_RELEASE" >> "$GITHUB_STEP_SUMMARY"
