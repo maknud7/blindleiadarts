@@ -7,7 +7,7 @@ const el = Object.fromEntries([
   "activeExperience", "checkinStage", "liveDashboard",
   "clubName", "tournamentName", "tournamentMeta", "connectionLabel", "progressCards", "boards",
   "queue", "results", "tables", "playoffSection", "playoffChampion", "playoff", "elo", "highlights", "updatedAt",
-  "checkinTournamentName", "checkinCode", "checkinWindow", "checkinCount", "checkinProgressBar",
+  "checkinCode", "checkinWindow", "checkinCount", "checkinProgressBar", "checkinProgressTrack",
   "checkinRosterCount", "checkinParticipants", "checkinLead", "checkinCodeLabel", "checkinCodeCard", "checkinUpdatedAt",
 ].map((id) => [id, document.getElementById(id)]));
 
@@ -119,6 +119,10 @@ function setPhase(phase) {
   el.checkinStage?.classList.toggle("hidden", phase !== "checkin");
   el.liveDashboard?.classList.toggle("hidden", phase !== "live");
   if (phase === "standby") document.title = "Blindleia Dartklubb";
+  if (phase === "checkin") {
+    state.checkinPageNextAt = Date.now() + CHECKIN_PAGE_MS;
+    syncCheckinRosterPages();
+  }
   if (phase === "live") {
     wallSceneState.manualSelection = false;
     showWallScene(canShowFullWall() ? "all" : "arena");
@@ -241,16 +245,89 @@ function livePayloadIsRelevant(payload) {
   return sameLocalDay(date) || (Date.now() - date.getTime() >= 0 && Date.now() - date.getTime() <= 8 * 60 * 60 * 1000);
 }
 
-function participantStatus(status) {
-  if (status === "checked_in") return "Sjekket inn";
-  if (status === "waitlisted") return "Venteliste";
-  return "Påmeldt";
+const CHECKIN_GROUPS = [
+  { key: "pending", status: "registered", empty: "Ingen venter på innsjekk" },
+  { key: "checked", status: "checked_in", empty: "Ingen har sjekket inn ennå" },
+  { key: "waitlisted", status: "waitlisted", empty: "Ingen på venteliste" },
+];
+const CHECKIN_WALL_QUERY = "(min-width: 1180px) and (min-height: 650px)";
+const CHECKIN_PAGE_MS = 12000;
+
+function checkinGroupPlayers(participants, status) {
+  return participants
+    .filter(player => player?.status === status)
+    .slice()
+    .sort((a,b) => String(a.display_name || "").localeCompare(String(b.display_name || ""), "nb-NO"));
 }
-function participantClass(status) {
-  if (status === "checked_in") return "checked-in";
-  if (status === "waitlisted") return "waitlisted";
-  return "registered";
+
+function renderCheckinRoster(checkin, participants) {
+  // Preserve the paging clock and current page during normal three-second
+  // polling. Only change a group's markup if its actual membership changes.
+  const key = String(checkin.tournament_id || checkin.tournament_name || "");
+  if (state.checkinRosterKey !== key) {
+    state.checkinRosterKey = key;
+    state.checkinRosterPages = {};
+    state.checkinPageNextAt = Date.now() + CHECKIN_PAGE_MS;
+  }
+  for (const group of CHECKIN_GROUPS) {
+    const container = el.checkinParticipants.querySelector(`[data-checkin-group="${group.key}"]`);
+    if (!container) continue;
+    const players = checkinGroupPlayers(participants, group.status);
+    container.hidden = group.key === "waitlisted" && players.length === 0;
+    container.querySelector("[data-checkin-group-count]").textContent = String(players.length);
+    const list = container.querySelector("[data-checkin-list]");
+    const markup = players.length ? players.map(player => {
+      // Keep the full player name for long names and assistive technologies.
+      const name = String(player.display_name || "Spiller");
+      return `<li class="checkin-player" title="${esc(name)}"><strong>${esc(name)}</strong></li>`;
+    }).join("") : `<li class="checkin-empty">${group.empty}</li>`;
+    if (list.dataset.rosterMarkup !== markup) {
+      list.innerHTML = markup;
+      list.dataset.rosterMarkup = markup;
+    }
+  }
+  if (state.phase === "checkin") syncCheckinRosterPages();
 }
+
+function checkinPageInfo(count, capacity, page, advance = false) {
+  const size = Math.max(1, Math.floor(capacity));
+  const total = Math.max(1, Math.ceil(count / size));
+  const current = Math.min(Math.max(0, page || 0), total - 1);
+  const selected = advance ? (current + 1) % total : current;
+  return { page: selected, total, start: selected * size, end: Math.min(count, (selected + 1) * size) };
+}
+
+function syncCheckinRosterPages(advance = false) {
+  if (state.phase !== "checkin" || !el.checkinParticipants) return;
+  const tv = window.matchMedia(CHECKIN_WALL_QUERY).matches;
+  state.checkinRosterPages ||= {};
+  for (const container of el.checkinParticipants.querySelectorAll("[data-checkin-group]")) {
+    if (container.hidden) continue;
+    const key = container.dataset.checkinGroup;
+    const list = container.querySelector("[data-checkin-list]");
+    const label = container.querySelector("[data-checkin-page]");
+    const rows = [...list.querySelectorAll(".checkin-player")];
+    let capacity = Math.max(1, rows.length);
+    if (tv && list.clientHeight > 0) {
+      const style = window.getComputedStyle(list);
+      const height = parseFloat(style.gridAutoRows);
+      const gap = parseFloat(style.rowGap) || 0;
+      if (Number.isFinite(height) && height > 0) capacity = Math.max(1, Math.floor((list.clientHeight + gap + .5) / (height + gap)));
+    }
+    const info = checkinPageInfo(rows.length, capacity, state.checkinRosterPages[key], advance);
+    state.checkinRosterPages[key] = info.page;
+    rows.forEach((row,index) => { row.hidden = index < info.start || index >= info.end; });
+    label.textContent = info.total > 1 ? `Side ${info.page + 1} av ${info.total} · bytter automatisk` : "";
+  }
+}
+
+window.addEventListener("resize", () => syncCheckinRosterPages());
+window.setInterval(() => {
+  if (state.phase !== "checkin" || Date.now() < (state.checkinPageNextAt || 0)) return;
+  syncCheckinRosterPages(true);
+  state.checkinPageNextAt = Date.now() + CHECKIN_PAGE_MS;
+}, 1000);
+
 function renderCheckin(data) {
   const checkin = data?.active ? data.checkin : null;
   if (!checkin) return false;
@@ -264,37 +341,31 @@ function renderCheckin(data) {
   const participants = Array.isArray(checkin.participants) ? checkin.participants : [];
   const progress = total > 0 ? Math.min(100, Math.round((checkedIn / total) * 100)) : 0;
 
-  el.clubName.textContent = "Blindleia Dartklubb";
   el.tournamentName.textContent = checkin.tournament_name || "Turnering";
   const start = formatDateTime(checkin.start_at);
   el.tournamentMeta.textContent = start ? `Innsjekk · ${start}` : "Innsjekk";
-  el.connectionLabel.textContent = "Innsjekk";
-  el.checkinTournamentName.textContent = checkin.tournament_name || "Turnering";
+  el.connectionLabel.textContent = "Innsjekk åpen";
   el.checkinLead.textContent = usesCode
-    ? "Sjekk inn på Min side med koden under, eller hos turneringsleder."
+    ? checkin.method === "admin_or_code"
+      ? "Åpne Min side og bruk koden, eller sjekk inn hos turneringsleder."
+      : "Åpne Min side og bruk koden for å sjekke inn."
     : checkin.code_missing
-      ? "Innsjekk-koden er ikke konfigurert. Ta kontakt med turneringsleder. Spillerlisten oppdateres her fortløpende."
-      : "Innsjekk foretas hos turneringsleder. Spillerlisten oppdateres her fortløpende.";
+      ? "Innsjekkingskoden er ikke tilgjengelig. Ta kontakt med turneringsleder."
+      : "Sjekk inn hos turneringsleder.";
   el.checkinCodeCard?.classList.toggle("admin-only", !usesCode);
-  el.checkinCodeLabel.textContent = usesCode ? "Innsjekk-kode" : "Slik sjekker du inn";
+  el.checkinCodeLabel.textContent = usesCode ? "Innsjekkingskode" : "Slik sjekker du inn";
   el.checkinCode.textContent = usesCode ? checkin.code : "Hos turneringsleder";
   if (el.checkinUpdatedAt) {
     el.checkinUpdatedAt.dataset.stale = "0";
     el.checkinUpdatedAt.textContent = `Oppdatert kl. ${new Intl.DateTimeFormat("nb-NO", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date(state.checkinFetchedAt))}`;
   }
   const startTime = formatTime(checkin.start_at);
-  el.checkinWindow.textContent = startTime ? `Turneringen starter kl. ${startTime}` : "Innsjekk er åpen";
-  el.checkinCount.textContent = `${checkedIn} av ${total} sjekket inn`;
+  el.checkinWindow.textContent = startTime ? `kl. ${startTime}` : "Ikke angitt";
+  el.checkinCount.textContent = `${checkedIn} / ${total}`;
   el.checkinProgressBar.style.width = `${progress}%`;
-  el.checkinRosterCount.textContent = String(participants.length || total);
-  const rosterMarkup = participants.length
-    ? participants.map((player) => `<div class="checkin-person ${participantClass(String(player.status || ""))}"><strong>${esc(player.display_name)}</strong><span class="checkin-person-status">${esc(participantStatus(String(player.status || "")))}</span></div>`).join("")
-    : `<div class="checkin-empty">Ingen påmeldte ennå.</div>`;
-  // Three-second polling must not reset the visible roster/scroll position.
-  if (state.lastCheckinRosterMarkup !== rosterMarkup) {
-    el.checkinParticipants.innerHTML = rosterMarkup;
-    state.lastCheckinRosterMarkup = rosterMarkup;
-  }
+  el.checkinProgressTrack?.setAttribute("aria-valuenow", String(progress));
+  el.checkinRosterCount.textContent = `${total} påmeldte`;
+  renderCheckinRoster(checkin, participants);
   document.title = `${checkin.tournament_name || "Blindleia Darts"} · Innsjekk`;
   return true;
 }

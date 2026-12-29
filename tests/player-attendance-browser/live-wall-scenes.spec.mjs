@@ -46,7 +46,7 @@ async function mountLive(page, size, options = {}) {
     if (p.startsWith("/api/")) {
       const data = p.endsWith("/club-live.php")
         ? {club:{id:7,name:"Blindleia Dartklubb",slug:"blindleia-dartklubb",live_display_profile:"blindleia"}}
-        : p.endsWith("/check-in-display") ? {active:false}
+        : p.endsWith("/check-in-display") ? (typeof options.checkinData === "function" ? options.checkinData() : options.checkinData || {active:false})
         : p.endsWith("/live-highlights") ? highlights
         : p.endsWith("/realtime/config") ? (options.realtime || {enabled:false})
         : p.endsWith("/live") ? (options.onLiveRead?.(), options.liveData || liveData) : {};
@@ -62,6 +62,10 @@ async function mountLive(page, size, options = {}) {
   });
   const response=await page.goto(origin+"/live/1234");
   expect(response?.ok()).toBe(true);
+  if (options.checkinData) {
+    await expect(page.locator("body")).toHaveClass(/phase-checkin/,{timeout:12000});
+    return;
+  }
   await expect(page.locator("body")).toHaveClass(/phase-live/,{timeout:12000});
   await expect(page.locator("#boards .board-card")).toHaveCount((options.liveData || liveData).boards.length);
   await expect(page.locator("#tables .table-card")).toHaveCount(Math.min(2, (options.liveData || liveData).tables.groups.length));
@@ -337,4 +341,90 @@ test("WebSocket updates four TV scorecards without re-fetching the tournament", 
   await expect(page.locator("#boards .board-card .player-line:first-child .remaining")).toHaveText(["101","102","103","104"]);
   await expect(page.locator("#boards .board-card .player-line.active .remaining")).toHaveText(["321","322","323","324"]);
   expect(liveReads).toBe(before);
+});
+
+function attendance(pending, checked, waitlisted=0) {
+  const participants = [
+    ...Array.from({length:pending},(_,i)=>({player_id:String(i+1),status:"registered",display_name:i===0?"Magnus Nicolai Flørenæs Knudsen":`Ventende ${String(i+1).padStart(2,"0")}`})),
+    ...Array.from({length:checked},(_,i)=>({player_id:String(100+i),status:"checked_in",display_name:`Innsjekket spiller ${i+1}`})),
+    ...Array.from({length:waitlisted},(_,i)=>({player_id:String(200+i),status:"waitlisted",display_name:`Venteliste spiller ${i+1}`})),
+  ];
+  return {active:true,checkin:{tournament_id:"55",tournament_name:"Jubileumsturnering",method:"admin_or_code",code:"R7P4K2",start_at:"2026-12-29 18:30:00",participant_count:pending+checked,checked_in_count:checked,
+    registered_count:pending,waitlisted_count:waitlisted,participants}};
+}
+const checkinGroup=(page,key)=>page.locator(`[data-checkin-group="${key}"]`);
+
+for(const size of [{width:1920,height:1080},{width:1366,height:768},{width:1180,height:650}]){
+  test(`Check-in wall groups statuses with readable code and no cropped rows at ${size.width}x${size.height}`,async({page},testInfo)=>{
+    const errors=[];
+    page.on("pageerror",error=>errors.push(error.message));
+    await mountLive(page,size,{checkinData:attendance(6,7,2)});
+    await expect(page.locator("#checkinCode")).toHaveText("R7P4K2");
+    await expect(page.locator("#checkinCount")).toHaveText("7 / 13");
+    await expect(page.locator("#checkinProgressTrack")).toHaveAttribute("aria-valuenow","54");
+    for(const [key,count] of [["pending",6],["checked",7],["waitlisted",2]]){
+      const group=checkinGroup(page,key);
+      await expect(group.locator("[data-checkin-group-count]")).toHaveText(String(count));
+      await expect(group.locator(".checkin-player")).toHaveCount(count);
+    }
+    const geometry=await page.evaluate(()=>{
+      const rect=el=>el.getBoundingClientRect();
+      const items=[...document.querySelectorAll(".checkin-player:not([hidden])")];
+      const code=document.querySelector("#checkinCode");
+      const main=document.querySelector(".checkin-stage-main");
+      return {
+        scrollHeight:document.documentElement.scrollHeight,width:document.documentElement.scrollWidth,
+        stageBottom:rect(document.querySelector("#checkinStage")).bottom,
+        codeSize:parseFloat(getComputedStyle(code).fontSize),
+        nameSize:parseFloat(getComputedStyle(items[0].querySelector("strong")).fontSize),
+        cutOff:items.some(item=>rect(item).bottom>rect(item.closest("ul")).bottom+1),
+        mainOverflow:main.scrollHeight>main.clientHeight+1,
+        codeOverflow:code.scrollWidth>code.clientWidth+1,
+      };
+    });
+    expect(geometry.scrollHeight).toBeLessThanOrEqual(size.height+1);
+    expect(geometry.width).toBeLessThanOrEqual(size.width+1);
+    expect(geometry.stageBottom).toBeLessThanOrEqual(size.height+1);
+    expect(geometry.codeSize).toBeGreaterThanOrEqual(40);
+    expect(geometry.nameSize).toBeGreaterThanOrEqual(16);
+    expect(geometry.cutOff).toBe(false);
+    expect(geometry.mainOverflow).toBe(false);
+    expect(geometry.codeOverflow).toBe(false);
+    expect(errors).toEqual([]);
+    await page.screenshot({path:testInfo.outputPath("checkin-wall.png"),animations:"disabled"});
+  });
+}
+
+test("Full TV roster pages automatically without poll resets or waitlist inflation",async({page})=>{
+  const data=attendance(37,4,0);
+  await mountLive(page,{width:1366,height:768},{checkinData:()=>data});
+  const pending=checkinGroup(page,"pending");
+  await expect(checkinGroup(page,"waitlisted")).toBeHidden();
+  await expect(pending.locator(".checkin-player")).toHaveCount(37);
+  await expect(pending.locator("[data-checkin-page]")).toHaveText(/Side 1 av [2-9]/);
+  const initialNames=await pending.locator(".checkin-player:visible strong").allTextContents();
+  expect(initialNames.length).toBeLessThan(37);
+  expect(initialNames.length).toBeGreaterThan(2);
+  await expect(pending.locator("[data-checkin-page]")).toHaveText(/Side 2 av/,{timeout:15000});
+  const nextNames=await pending.locator(".checkin-player:visible strong").allTextContents();
+  expect(nextNames).not.toEqual(initialNames);
+  const player=data.checkin.participants[0];
+  player.status="checked_in";
+  data.checkin.checked_in_count++;
+  data.checkin.registered_count--;
+  await expect(checkinGroup(page,"checked").locator(".checkin-player")).toHaveCount(5,{timeout:5000});
+  await expect(pending.locator(".checkin-player")).toHaveCount(36);
+  await expect(page.locator("#checkinCount")).toHaveText("5 / 41");
+});
+
+test("Phone shows all names and directs admin-only check-in to the organizer",async({page},testInfo)=>{
+  const data=attendance(20,9,3);
+  Object.assign(data.checkin,{method:"admin_only",code:null});
+  await mountLive(page,{width:390,height:844},{checkinData:data});
+  await expect(page.locator("#checkinCode")).toHaveText("Hos turneringsleder");
+  await expect(page.locator("#checkinCount")).toHaveText("9 / 29");
+  await expect(page.locator(".checkin-player")).toHaveCount(32);
+  expect(await page.locator(".checkin-player:visible").count()).toBe(32);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  await page.screenshot({path:testInfo.outputPath("checkin-mobile.png"),fullPage:true,animations:"disabled"});
 });

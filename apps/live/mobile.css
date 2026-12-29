@@ -36,10 +36,6 @@
   .highlight:last-child:nth-child(odd){grid-column:1/-1}
 
   /* Check-in should be easy to scan while walking into the venue. */
-  .checkin-stage{grid-template-columns:1fr;min-height:0}
-  .checkin-stage-main,.checkin-roster-panel{min-width:0}
-  .checkin-participants{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .checkin-person{min-width:0}
 }
 
 @media (max-width:520px){
@@ -83,28 +79,10 @@
   .highlight{padding:11px;text-align:left}
   .highlight strong{font-size:1.45rem}
 
-  .checkin-stage{margin-top:8px;gap:8px}
-  .checkin-stage-main{padding:16px}
-  .checkin-stage-main h2{font-size:1.85rem}
-  .checkin-lead{font-size:.92rem;margin-bottom:16px}
-  .checkin-code-card{padding:16px 8px}
-  .checkin-code-card strong{font-size:clamp(2.45rem,12vw,3.6rem);letter-spacing:.07em;white-space:nowrap}
-  .checkin-code-card small{font-size:.76rem}
-  .checkin-progress{margin-top:16px}
-  .checkin-roster-panel{padding:14px}
-  .checkin-roster-head{margin-bottom:10px}
-  .checkin-roster-head h3{font-size:1.4rem}
-  .checkin-roster-count{min-width:46px;height:38px;font-size:1rem}
-  .checkin-participants{grid-template-columns:1fr}
-  .checkin-person{grid-template-columns:minmax(0,1fr) auto;min-height:50px;padding:9px 10px}
-  .checkin-person strong{white-space:normal;line-height:1.2}
-  .checkin-person-status{font-size:.62rem;padding:4px 6px}
 }
 
 @media (max-width:380px){
   .section-head{display:grid}
   .section-head>.muted{text-align:left}
   .player-line{grid-template-columns:minmax(0,1fr) auto auto}
-  .checkin-person{grid-template-columns:1fr;gap:5px}
-  .checkin-person-status{justify-self:start}
 }

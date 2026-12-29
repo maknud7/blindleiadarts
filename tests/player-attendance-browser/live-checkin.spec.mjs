@@ -67,16 +67,16 @@ test("Admin-only registration appears on actual Live HTML and refreshes without 
     if (path.endsWith("/realtime/config")) return { enabled: false };
     return { tournament: { status: "draft" } };
   });
-  await expect(page.locator("#checkinCount")).toHaveText("2 av 3 sjekket inn", { timeout: 10000 });
+  await expect(page.locator("#checkinCount")).toHaveText("2 / 3", { timeout: 10000 });
   await expect(page.locator("#checkinCode")).toHaveText("Hos turneringsleder");
   await expect(page.locator("#checkinUpdatedAt")).toContainText("Oppdatert kl.");
-  await expect(page.locator("#checkinParticipants .checkin-person")).toHaveCount(4);
-  await page.evaluate(() => document.querySelector("#checkinParticipants .checkin-person").dataset.qaPersistence = "kept");
+  await expect(page.locator("#checkinParticipants .checkin-player")).toHaveCount(4);
+  await page.evaluate(() => document.querySelector("#checkinParticipants .checkin-player").dataset.qaPersistence = "kept");
   await page.waitForTimeout(3300);
-  await expect(page.locator("#checkinParticipants .checkin-person").first()).toHaveAttribute("data-qa-persistence", "kept");
+  await expect(page.locator("#checkinParticipants .checkin-player").first()).toHaveAttribute("data-qa-persistence", "kept");
   current = roster({ checked: 3 });
-  await expect(page.locator("#checkinCount")).toHaveText("3 av 3 sjekket inn", { timeout: 9000 });
-  await expect(page.locator("#checkinParticipants .checked-in")).toHaveCount(3);
+  await expect(page.locator("#checkinCount")).toHaveText("3 / 3", { timeout: 9000 });
+  await expect(page.locator('#checkinParticipants [data-checkin-group="checked"] .checkin-player')).toHaveCount(3);
 });
 
 test("Live never represents stale cached attendance as freshly updated after 502", async ({ page }) => {
@@ -90,10 +90,10 @@ test("Live never represents stale cached attendance as freshly updated after 502
   await expect(page.locator("#checkinCode")).toHaveText("ABC", { timeout: 10000 });
   failure = true;
   await expect(page.locator("#checkinUpdatedAt")).toContainText("Oppdatering forsinket", { timeout: 9500 });
-  await expect(page.locator("#checkinCount")).toHaveText("2 av 3 sjekket inn");
+  await expect(page.locator("#checkinCount")).toHaveText("2 / 3");
   failure = false;
   current = roster({ method: "admin_or_code", code: "ABC", checked: 3 });
-  await expect(page.locator("#checkinCount")).toHaveText("3 av 3 sjekket inn", { timeout: 9500 });
+  await expect(page.locator("#checkinCount")).toHaveText("3 / 3", { timeout: 9500 });
   await expect(page.locator("#checkinUpdatedAt")).not.toContainText("Oppdatering forsinket");
 });
 
@@ -105,7 +105,7 @@ test("Check-in wall is readable on a phone, including a misconfigured code fallb
     return { tournament: { status: "draft" } };
   });
   await expect(page.locator("#checkinCode")).toHaveText("Hos turneringsleder", { timeout: 10000 });
-  await expect(page.locator("#checkinLead")).toContainText("ikke konfigurert");
+  await expect(page.locator("#checkinLead")).toContainText("ikke tilgjengelig");
   const size = await page.evaluate(() => ({
     viewport: window.innerWidth,
     document: document.documentElement.scrollWidth,

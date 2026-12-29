@@ -8,14 +8,14 @@
   <title>Blindleia Darts · Live</title>
   <link rel="icon" href="../static/club-logos/blindleia-dartklubb-logo.png" type="image/png">
   <link rel="stylesheet" href="./styles.css?v=20261105-live-shell-failsafe-01">
-  <link rel="stylesheet" href="./checkin.css?v=20261105-attendance-live-02">
-  <link rel="stylesheet" href="./mobile.css?v=20260826-1536">
+  <link rel="stylesheet" href="./checkin.css?v=20261229-checkin-wall-01">
+  <link rel="stylesheet" href="./mobile.css?v=20261229-checkin-wall-01">
   <link rel="stylesheet" href="./venue.css?v=20260827-0811">
   <link rel="stylesheet" href="./venue-fluid.css?v=20260827-0830">
   <link rel="stylesheet" href="./live-v2.css?v=20261229-live-score-ws-01">
   <link rel="stylesheet" href="./venue-wall-v3.css?v=20260828-1746">
   <link rel="stylesheet" href="./venue-playoff-v4.css?v=20260828-1818">
-  <link rel="stylesheet" href="./venue-wall-readability.css?v=20260831-2205">
+  <link rel="stylesheet" href="./venue-wall-readability.css?v=20261229-checkin-wall-01">
   <link rel="stylesheet" href="./code-entry.css?v=20260829-01">
   <link rel="stylesheet" href="./live-profiles.css?v=20260901-1330">
   <link rel="stylesheet" href="./venue-wall-current.css?v=20261229-live-score-ws-01">
@@ -69,28 +69,48 @@
         <div class="live-status"><span class="pulse"></span><span id="connectionLabel">Oppdaterer …</span></div>
       </header>
 
-      <section id="checkinStage" class="checkin-stage hidden" aria-live="polite">
+      <section id="checkinStage" class="checkin-stage hidden" aria-label="Innsjekk">
         <div class="checkin-stage-main">
-          <p class="eyebrow">Innsjekk er åpen</p>
-          <h2 id="checkinTournamentName">Turnering</h2>
-          <p id="checkinLead" class="checkin-lead">Sjekk inn på Min side med koden under, eller hos turneringsleder.</p>
-          <div id="checkinCodeCard" class="checkin-code-card">
-            <span id="checkinCodeLabel">Innsjekk-kode</span>
-            <strong id="checkinCode">------</strong>
-            <small id="checkinWindow">Innsjekk er åpen</small>
+          <div class="checkin-action">
+            <h2>Sjekk inn</h2>
+            <p id="checkinLead" class="checkin-lead">Åpne Min side og bruk innsjekkingskoden.</p>
+            <div id="checkinCodeCard" class="checkin-code-card">
+              <span id="checkinCodeLabel">Innsjekkingskode</span>
+              <strong id="checkinCode">–</strong>
+            </div>
           </div>
+          <div class="checkin-window"><span>Planlagt start</span><strong id="checkinWindow">–</strong></div>
           <div class="checkin-progress">
-            <strong id="checkinCount">0 av 0 sjekket inn</strong>
-            <div class="checkin-progress-track"><span id="checkinProgressBar"></span></div>
-            <p id="checkinUpdatedAt" class="checkin-updated-at" role="status" aria-live="off">Henter oppmøte …</p>
+            <div class="checkin-progress-summary">
+              <strong id="checkinCount">0 / 0</strong>
+              <span>sjekket inn</span>
+            </div>
+            <div id="checkinProgressTrack" class="checkin-progress-track" role="progressbar" aria-label="Andel sjekket inn" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="checkinProgressBar"></span></div>
           </div>
+          <p id="checkinUpdatedAt" class="checkin-updated-at" role="status" aria-live="off">Henter oppmøte …</p>
         </div>
         <div class="checkin-roster-panel">
           <div class="checkin-roster-head">
-            <div><p class="eyebrow">Oppmøte</p><h3>Spillere og venteliste</h3></div>
-            <span id="checkinRosterCount" class="checkin-roster-count">0</span>
+            <h3>Spillere</h3>
+            <span id="checkinRosterCount" class="checkin-roster-count">0 påmeldte</span>
           </div>
-          <div id="checkinParticipants" class="checkin-participants"></div>
+          <div id="checkinParticipants" class="checkin-roster-groups">
+            <section class="checkin-group checkin-group--pending" data-checkin-group="pending" aria-label="Mangler innsjekk">
+              <div class="checkin-group-head"><span class="checkin-group-mark" aria-hidden="true"></span><h4>Mangler innsjekk</h4><strong data-checkin-group-count>0</strong></div>
+              <ul class="checkin-group-list" data-checkin-list aria-label="Mangler innsjekk"><li class="checkin-empty">Ingen venter på innsjekk</li></ul>
+              <p class="checkin-group-page" data-checkin-page aria-live="off"></p>
+            </section>
+            <section class="checkin-group checkin-group--checked" data-checkin-group="checked" aria-label="Sjekket inn">
+              <div class="checkin-group-head"><span class="checkin-group-mark" aria-hidden="true"></span><h4>Sjekket inn</h4><strong data-checkin-group-count>0</strong></div>
+              <ul class="checkin-group-list" data-checkin-list aria-label="Sjekket inn"><li class="checkin-empty">Ingen har sjekket inn ennå</li></ul>
+              <p class="checkin-group-page" data-checkin-page aria-live="off"></p>
+            </section>
+            <section class="checkin-group checkin-group--waitlisted" data-checkin-group="waitlisted" aria-label="Venteliste" hidden>
+              <div class="checkin-group-head"><span class="checkin-group-mark" aria-hidden="true"></span><h4>Venteliste</h4><strong data-checkin-group-count>0</strong></div>
+              <ul class="checkin-group-list" data-checkin-list aria-label="Venteliste"><li class="checkin-empty">Ingen på venteliste</li></ul>
+              <p class="checkin-group-page" data-checkin-page aria-live="off"></p>
+            </section>
+          </div>
         </div>
       </section>
 
@@ -152,6 +172,6 @@
   </main>
   <script src="../packages/ui-assets/player-avatar.js?v=20261221-player-photos-01"></script>
   <script src="./venue-wall-boards.js?v=20261228-live-wall-ux-01"></script>
-  <script src="./route-bootstrap.js?v=20261229-live-recovery-01"></script>
+  <script src="./route-bootstrap.js?v=20261229-checkin-wall-01"></script>
 </body>
 </html>
