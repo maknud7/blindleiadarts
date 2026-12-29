@@ -167,8 +167,12 @@ export class ScoliaRuntimeRouter {
 
     if (method === "GET" && action === "status") {
       const state = await this.kioskUiState(paired.club_id, paired.kiosk_id);
-      const isLiveScolia = state.board.mode === "live" && state.board.effective_scoring_mode === "scolia";
-      if (state.match_id !== null && isLiveScolia && state.board.bridge_heartbeat_fresh === true) {
+      // Continue non-mutating physical status probes while an active match is in
+      // manual fallback. Otherwise the last physical status ages out and the
+      // operator can never see the safe "score reconciled / resume Scolia"
+      // action after the bridge reconnects.
+      const physicalScoliaConfigured = state.board.mode === "live";
+      if (state.match_id !== null && physicalScoliaConfigured && state.board.bridge_heartbeat_fresh === true) {
         const probeAge = state.last_status_probe_age_seconds;
         if (probeAge === null || probeAge >= 15) {
           try {
