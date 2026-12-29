@@ -308,7 +308,11 @@ class BoardConnection {
         matchedCommand = pending;
         clearTimeout(pending.timeout);
         this.pendingCommands.delete(key);
-        await targetApi(this.config.target_api_base, `/scolia/bridge/commands/${pending.commandId}/result`, {
+        // ACK reporting is control-plane telemetry. Do not await its HTTP
+        // response before assigning a durable bridge_sequence to this Scolia
+        // message: a later THROW_DETECTED could otherwise overtake the status
+        // ACK in the shared spool while the HTTP request is still in flight.
+        void targetApi(this.config.target_api_base, `/scolia/bridge/commands/${pending.commandId}/result`, {
           method: "POST",
           body: {
             result: acknowledged ? "acked" : "refused",
