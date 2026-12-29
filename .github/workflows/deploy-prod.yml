@@ -97,8 +97,8 @@ jobs:
         if: steps.request.outputs.full_runtime == 'YES'
         env:
           READ_ACTIONS_TOKEN: ${{ github.token }}
-          SCORING_RUN: "52495505344"
-          SCORING_HEAD: "af556b247d8e5711209958899946093a22342da5"
+          SCORING_RUN: "52495759937"
+          SCORING_HEAD: "08467b3ae48edf2dbec381240aba26bde6648519"
         run: |
           set -Eeuo pipefail
           for attempt in $(seq 1 60); do

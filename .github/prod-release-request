@@ -5,6 +5,6 @@ migration_review_confirmed=YES
 purpose=full-runtime-20261229-confirmed-stale-tournament
 verification_evidence_run=52493254362
 snapshot_evidence_run=52493698114
-isolated_scoring_evidence_run=52495505344
+isolated_scoring_evidence_run=52495759937
 full_runtime_rollout=YES
 allow_stale_tournament_id=32
