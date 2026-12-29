@@ -1542,7 +1542,6 @@ function ScoliaScoreSurface({ pending, board, lastVisit, throwing }: { pending: 
 
 function PlayerTile({ player, active, showLegScores }: { player: PlayerScore; active: boolean; showLegScores: boolean }) {
   return <article className={`player-tile ${active ? "active" : ""}`} aria-current={active ? "true" : undefined}>
-    <p className={`turn-indicator ${active ? "" : "turn-indicator-idle"}`} aria-hidden={!active}><span className="turn-indicator-dot" aria-hidden="true" />{active ? "Kaster" : "\u00a0"}</p>
     <h2 title={player.display_name} aria-label={player.display_name}>{compactKioskPlayerName(player.display_name)}</h2>
     <div className="remaining">{player.remaining}</div>
     {showLegScores && <p className="player-leg-score">{Number(player.legs_won || 0)} {Number(player.legs_won || 0) === 1 ? "leg" : "legs"}</p>}

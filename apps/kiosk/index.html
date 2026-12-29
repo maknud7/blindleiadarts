@@ -26,7 +26,7 @@
   <link rel="stylesheet" href="./kiosk-state-actions.css?v=20261105-ui-cleanup-01">
   <link rel="stylesheet" href="./prod-test-entry.css?v=20260907-test-runtime-03">
   <link rel="stylesheet" href="./scolia-live-ux.css?v=20260907-test-runtime-03">
-  <link rel="stylesheet" href="./kiosk-fine-polish.css?v=20261229-turn-wheel-01">
+  <link rel="stylesheet" href="./kiosk-fine-polish.css?v=20261229-turn-wheel-02">
   <link rel="stylesheet" href="../packages/ui-assets/blindleia-palette.css?v=20261212-blindleia-palette-01">
 </head>
 <body data-bd-theme="light">
@@ -105,7 +105,7 @@
       <section id="matchState" class="match-layout hidden">
         <section class="scoreboard">
           <div id="playerABox" class="player-card">
-            <span id="playerATurn" class="throw-marker">Kaster</span>
+            <span id="playerATurn" class="throw-marker" aria-hidden="true"></span>
             <h2 id="playerAName">—</h2>
             <div id="playerARemaining" class="remaining">501</div>
             <div id="playerALegs" class="legs">0 legs</div>
@@ -117,7 +117,7 @@
             <button id="undoButton" class="ghost-button" type="button">Angre siste kast</button>
           </div>
           <div id="playerBBox" class="player-card">
-            <span id="playerBTurn" class="throw-marker">Kaster</span>
+            <span id="playerBTurn" class="throw-marker" aria-hidden="true"></span>
             <h2 id="playerBName">—</h2>
             <div id="playerBRemaining" class="remaining">501</div>
             <div id="playerBLegs" class="legs">0 legs</div>

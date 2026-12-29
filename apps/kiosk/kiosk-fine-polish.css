@@ -47,32 +47,12 @@ body.kiosk-fine-polish.kiosk-ux-v2 .player-card.active {
   color: #fff !important;
 }
 
-/* A full-width turn label replaces the little corner badge. The reserved row
- * stays the same on both cards, including when the hidden DOM marker changes. */
+/* The entire card indicates the active player; no badge or text row. */
 body.kiosk-fine-polish.kiosk-ux-v2 #matchState .player-card {
-  grid-template-rows: 24px minmax(0, auto) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
 }
 body.kiosk-fine-polish.kiosk-ux-v2 #matchState .player-card .throw-marker {
-  position: static;
-  display: flex !important;
-  width: 100%;
-  min-height: 24px;
-  padding: 2px 4px;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  border-radius: 6px;
-  background: #fff;
-  color: #075333;
-  font-size: clamp(14px, 2.5vw, 19px);
-  line-height: 1;
-  font-weight: 950;
-  letter-spacing: .06em;
-  text-transform: uppercase;
-  visibility: hidden;
-}
-body.kiosk-fine-polish.kiosk-ux-v2 #matchState .player-card.active .throw-marker:not(.hidden) {
-  visibility: visible;
+  display: none !important;
 }
 body.kiosk-fine-polish.kiosk-ux-v2 #matchState .player-card.active h2,
 body.kiosk-fine-polish.kiosk-ux-v2 #matchState .player-card.active .remaining,

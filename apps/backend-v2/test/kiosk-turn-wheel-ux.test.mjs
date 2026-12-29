@@ -48,13 +48,15 @@ test("react wheel preserves match identity, locks taps, cancels timer and passes
   assert.match(v2,/void start\(String\(player.id\)\)/);
   assert.match(v2,/body: \{ starting_player_id: starterId, expected_match_id: expectedMatchId \}/);
   assert.match(v2,/String\(current.id\) !== expectedMatchId/);
-  assert.match(v2,/active \? "Kaster"/);
+  assert.doesNotMatch(v2,/className=\{`turn-indicator/);
 });
-test("both kiosk surfaces reserve turn label space and raise numeric keys without changing save actions",()=>{
+test("both kiosk surfaces use the full active card without a text marker and raise numeric keys without changing save actions",()=>{
   const css=read("apps/platform-v2/src/kiosk/kiosk-interactions.css");
   const oldCss=read("apps/kiosk/kiosk-fine-polish.css");
   assert.match(css,/\.match-view \.player-tile.active\s*\{[^}]*background: #08643e/);
-  assert.match(css,/\.turn-indicator-idle\s*\{\s*visibility: hidden/);
+  assert.doesNotMatch(css,/\.turn-indicator\b/); 
+  assert.match(oldCss,/\.player-card \.throw-marker\s*\{\s*display: none !important/); 
+  assert.doesNotMatch(read("apps/kiosk/index.html"),/class="throw-marker"[^>]*>[^<]+<\/span>/);
   assert.match(css,/\.keypad button.numeric-key-v2 \{ font-size: clamp\(25px, 5vw, 35px\)/);
   assert.match(oldCss,/\.player-card.active\s*\{[^}]*background: #08643e/);
   assert.match(oldCss,/button\[data-key\]:not\(\[data-key="del"\]\):not\(\[data-key="ok"\]\)/);

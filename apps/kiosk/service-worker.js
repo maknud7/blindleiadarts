@@ -1,4 +1,4 @@
-const SHELL_CACHE = "bd-kiosk-shell-v56";
+const SHELL_CACHE = "bd-kiosk-shell-v57";
 const SHELL = [
   "./",
   "./index.html",
