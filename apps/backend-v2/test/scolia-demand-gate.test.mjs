@@ -242,3 +242,33 @@ test("active match status read may enqueue the rate-limited physical probe", asy
   assert.equal(result?.payload.match_id, "9007199254740993");
   assert.deepEqual(queued, [{ clubId: "10", kioskId: "2", type: "GET_SBC_STATUS", payload: {} }]);
 });
+
+test("a live match in manual fallback still refreshes physical status for safe resume", async () => {
+  const queued = [];
+  const router = routerWith({
+    bridge: {},
+    kioskAuth: {
+      async resolve() { return { club_id: "10", kiosk_id: "2" }; },
+    },
+    scoliaAdmin: {
+      async getBoardSettings() {
+        return {
+          ...liveBoardSettings(),
+          fallback_active: 1,
+          needs_reconciliation: 1,
+        };
+      },
+    },
+    commands: {
+      async kioskUiSnapshot() { return freshUiSnapshot("9007199254740993"); },
+      async queueCommand(clubId, kioskId, type, payload) {
+        queued.push({ clubId, kioskId, type, payload });
+        return { id: "1" };
+      },
+    },
+  });
+  const result = await router.handle("GET", "/v1/kiosks/BOARD-2/scolia/status", request());
+  assert.equal(result?.statusCode, 200);
+  assert.equal(result?.payload.board.effective_scoring_mode, "manual");
+  assert.deepEqual(queued, [{ clubId: "10", kioskId: "2", type: "GET_SBC_STATUS", payload: {} }]);
+});
