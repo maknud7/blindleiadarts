@@ -225,6 +225,15 @@ export class ScoliaRuntimeRouter {
       });
     }
     if (action === "fallback") {
+      const body = await readJsonObject(request);
+      if (body.override_pending === true) {
+        if (body.reconciled !== true || body.acknowledge_skip_pending !== true) {
+          throw new DomainValidationError("scolia_override_confirmation_required", "Bekreft kontrollert score, tom skive og at ubehandlede hendelser hoppes over.", 409);
+        }
+        return ok(await this.bridge.ignorePendingEventsForManualRecovery(
+          paired.club_id, paired.kiosk_id, body.expected_match_id,
+        ));
+      }
       return ok({ board: await this.kioskRuntime.fallback(paired.club_id, paired.kiosk_id) });
     }
     if (action === "reset-phase") {
