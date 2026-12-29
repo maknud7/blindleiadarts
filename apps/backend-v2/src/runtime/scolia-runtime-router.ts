@@ -167,8 +167,10 @@ export class ScoliaRuntimeRouter {
 
     if (method === "GET" && action === "status") {
       const state = await this.kioskUiState(paired.club_id, paired.kiosk_id);
-      const isLiveScolia = state.board.mode === "live" && state.board.effective_scoring_mode === "scolia";
-      if (state.match_id !== null && isLiveScolia && state.board.bridge_heartbeat_fresh === true) {
+      // Status probes are read-only and must still run during manual fallback,
+      // otherwise physical availability can never recover for safe reconciliation.
+      const physicalScoliaConfigured = state.board.mode === "live";
+      if (state.match_id !== null && physicalScoliaConfigured && state.board.bridge_heartbeat_fresh === true) {
         const probeAge = state.last_status_probe_age_seconds;
         if (probeAge === null || probeAge >= 15) {
           try {
