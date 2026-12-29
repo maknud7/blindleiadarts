@@ -12,14 +12,16 @@ const user={id:2,role:"player",username:"test@example.invalid",display_name:"Tes
 const adminFixture=`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;--line:#dbe3eb;--muted:#526b85;--text:#132f51}</style></head><body><section id="tournaments"><div class="tc-workspace"><div class="tc-workflow-main"><div class="tc-context-card"><label class="tc-tournament-picker"><span>Turnering</span><select id="tcTournament"><option value="123">Lagturneringen</option><option value="456">Annen</option></select></label></div></div></div></section><script type="module" src="/admin/tournament-leader-v2.js"></script></body></html>`;
 
 test.use({serviceWorkers:"block"});
-async function setup(page,{missingFromCalendar=false,admin=false,failOnce=false,registered=false}={}){
+async function setup(page,{missingFromCalendar=false,admin=false,failOnce=false,registered=false,active=false}={}){
   const requests=[];let failed=false;
-  await page.addInitScript(({admin})=>{
+  await page.addInitScript(({admin,active})=>{
+    window.addEventListener("bd:player-section-deferred-ready",event=>{if(event.detail?.target==="tournaments")window.tournamentEnhancementsReady=true;});
     Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async(value)=>{window.copiedTournamentUrl=value;}}});
     Object.defineProperty(navigator,"share",{configurable:true,value:undefined});
     localStorage.setItem("bd:playerClubId","1");
     if(admin)localStorage.setItem("bd:token","admin-test");
-  },{admin});
+    else if(active)localStorage.setItem("bd:token","player-test");
+  },{admin,active});
   await page.route(origin+"/**",async route=>{
     const u=new URL(route.request().url()), p=u.pathname;
     if(p.startsWith("/api/")){
@@ -31,13 +33,13 @@ async function setup(page,{missingFromCalendar=false,admin=false,failOnce=false,
       if(/\/clubs\/\d+\/(registration-tournaments|tournaments)$/.test(p))return ok({items:missingFromCalendar?[]:[tournament,other]});
       if(p==="/api/v1/auth/login" && method==="POST")return ok({access_token:"player-test",user});
       if(p==="/api/v1/auth/me")return auth?ok({user}):route.fulfill({status:401,body:""});
-      if(p==="/api/v1/me/dashboard")return ok({user,dashboard:{stats:{},registrations:registered?[{tournament_id:123,club_id:2,status:"registered"}]:[]}});
+      if(p==="/api/v1/me/dashboard")return ok({user,dashboard:{stats:{},registrations:registered?[{tournament_id:123,club_id:2,status:active?"checked_in":"registered"}]:[]}});
       if(p==="/api/v1/me/eligibility")return ok({eligibility:{can_register:true}});
       if(p.endsWith("/check-in-status"))return ok({registration_status:"registered",window_state:"closed"});
       if(/^\/api\/v1\/tournaments\/\d+$/.test(p)){
         const id=Number(p.split("/").at(-1));
         if(id===123&&failOnce&&!failed){failed=true;return route.fulfill({status:503,body:""});}
-        if(id===123||id===456)return ok({tournament:id===123?tournament:other});
+        if(id===123||id===456)return ok({tournament:id===123?(active?{...tournament,name:"Blindleia Dartklubb – Mandagsserien høst 2026",status:"in_progress",registration_state:"closed"}:tournament):other});
         return route.fulfill({status:404,contentType:"application/json",body:JSON.stringify({ok:false,error:{message:"not found"}})});
       }
       if(p.endsWith("/checkin-settings"))return route.fulfill({status:403,body:""});
@@ -71,6 +73,41 @@ test("actual canonical portal opens the exact shared tournament without a login 
   await detail(page).locator(".tdx-back").click();
   await expect(detail(page)).not.toBeVisible();
   await expect(page).toHaveURL(origin+"/#tournaments");
+});
+test("shared tournament header stays compact and readable at mobile and desktop widths",async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await setup(page,{active:true,registered:true});
+  await page.goto(link(123));
+  await expect(title(page)).toHaveText("Blindleia Dartklubb – Mandagsserien høst 2026");
+  await expect(detail(page).getByRole("button",{name:"Grupper",exact:true})).toBeVisible();
+  await expect(detail(page).getByRole("button",{name:"Sjekket inn",exact:true})).toBeVisible();
+  // The actual canonical portal loads additional tournament CSS asynchronously.
+  await expect.poll(()=>page.evaluate(()=>window.tournamentEnhancementsReady)).toBe(true);
+  await expect(page.locator('link[href*="tournament-detail-desktop-ux.css"]')).toHaveCount(1);
+  for(const width of [320,360,390,430,768,1440]){
+    await page.setViewportSize({width,height:844});
+    await expect.poll(async()=>detail(page).locator(".tdx-page-head").evaluate(header=>{
+      const r=el=>el.getBoundingClientRect();
+      const h=r(header),back=r(header.querySelector(".tdx-back")),heading=r(header.querySelector(".tdx-page-title")),name=r(header.querySelector("h2")),date=r(header.querySelector("p")),share=r(header.querySelector("[data-share-tournament]"));
+      return {
+        compact:h.height>42&&h.height<=125,
+        ordered:back.right<=heading.left+1&&heading.right<=share.left+1,
+        oneRow:back.top>=h.top&&back.bottom<=h.bottom+1&&share.top>=h.top&&share.bottom<=h.bottom+1,
+        controls:back.width>=40&&back.width<=46&&share.width>=48&&share.width<=72&&share.height>=42,
+        title:heading.width>=120&&name.height>=16&&name.width>=120,
+        date:date.height>=12&&date.height<=28&&date.width>=120,
+        inside:h.left>=-1&&h.right<=window.innerWidth+1&&share.right<=h.right+1,
+        noOverflow:header.scrollWidth<=header.clientWidth+1
+      };
+    }),{message:"Header geometry at "+width+"px"}).toEqual({compact:true,ordered:true,oneRow:true,controls:true,title:true,date:true,inside:true,noOverflow:true});
+    if(width===390)await page.screenshot({path:test.info().outputPath("tournament-header-iphone.png")});
+  }
+  await page.setViewportSize({width:390,height:844});
+  await detail(page).getByRole("button",{name:"Del",exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.copiedTournamentUrl)).toBe(link(123));
+  await detail(page).getByRole("button",{name:"Deltakere",exact:true}).click();
+  await expect(title(page)).toBeVisible();
+  await expect(detail(page).getByRole("button",{name:"Del",exact:true})).toBeVisible();
 });
 test("previous hash links and links pasted without the fragment normalize to one URL",async({page})=>{
   await setup(page,{missingFromCalendar:true});

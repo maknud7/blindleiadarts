@@ -1,4 +1,4 @@
-const VERSION = "20261229-tournament-link-v2";
+const VERSION = "20261229-share-header-01";
 const loaded = new Map();
 const deferredLoaded = new Set();
 

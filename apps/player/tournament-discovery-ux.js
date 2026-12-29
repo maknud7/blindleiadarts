@@ -156,7 +156,15 @@ style.textContent += `
   @media(max-width:759px){body dialog.tdx-detail .tdx-page>.tdx-content{padding:12px 12px calc(16px + env(safe-area-inset-bottom))!important}body dialog.tdx-detail .tdx-page>.tdx-page-head{padding:10px 12px!important;gap:10px!important}body dialog.tdx-detail .tdx-page>.tdx-page-head>.tdx-back{flex:0 0 44px;width:44px!important;min-height:44px!important;height:44px!important;padding:0!important;background:#edf2f6!important;color:#174f91!important;box-shadow:none!important}body dialog.tdx-detail .tdx-page-title h2{font-size:18px!important}}
 `;
 style.textContent += `
-  .tdx-share-button{flex:0 0 auto;min-height:44px;padding:8px 13px;border-radius:10px;border:1px solid #d4e2f2;background:#edf5ff;color:#174f91;font-weight:850;white-space:nowrap}
+  /* The portal's default buttons are full-width. Reserve bounded columns for
+     the header controls so neither can squeeze the tournament title to zero. */
+  body dialog.tdx-detail .tdx-page>.tdx-page-head{display:grid!important;grid-template-columns:44px minmax(0,1fr);align-items:center;box-sizing:border-box;width:100%;max-width:100%;height:auto;min-width:0}
+  body dialog.tdx-detail .tdx-page>.tdx-page-head.tdx-page-head--share{grid-template-columns:44px minmax(0,1fr) 56px}
+  body dialog.tdx-detail .tdx-page>.tdx-page-head>.tdx-back{width:44px!important;max-width:44px!important;min-width:0!important;min-height:44px!important;height:44px!important;padding:0!important;justify-self:center}
+  body dialog.tdx-detail .tdx-page>.tdx-page-head>.tdx-page-title{min-width:0;width:100%;max-width:100%;overflow:hidden}
+  body dialog.tdx-detail .tdx-page>.tdx-page-head>.tdx-page-title h2{display:-webkit-box;white-space:normal!important;overflow-wrap:anywhere;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.2!important}
+  body dialog.tdx-detail .tdx-page>.tdx-page-head>.tdx-page-title p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  body dialog.tdx-detail .tdx-page>.tdx-page-head>.tdx-share-button{display:flex!important;align-items:center;justify-content:center;box-sizing:border-box;width:56px!important;min-width:0!important;max-width:56px!important;height:44px!important;min-height:44px!important;padding:0 6px!important;border-radius:10px!important;border:1px solid #d4e2f2!important;background:#edf5ff!important;color:#174f91!important;box-shadow:none!important;font-size:14px!important;line-height:1!important;font-weight:850;white-space:nowrap}
   .tdx-share-feedback{font-size:12px;color:#126b42}
   .tdx-share-feedback:empty{display:none}
 `;
@@ -270,7 +278,7 @@ function renderDetail(t,players,matches,reg,tab){
   const completed=matches.filter(m=>String(m.status)==="completed"); const participantCount=players.filter(p=>String(p.status)!=="withdrawn").length; const finished=isFinished(t); const groupsVisible=showsGroups(t);
   const preservedAdminTab=dialog.querySelector(".tdx-admin-tab");
   if(preservedAdminTab) preservedAdminTab.classList.remove("active");
-  dialog.innerHTML=`<div class="tdx-page"><div class="tdx-page-head"><button class="tdx-back">‹</button><div class="tdx-page-title"><h2>${esc(t.name)}</h2><p>${esc(fmtDate(t.start_at))}${fmtTime(t.start_at)?` · ${esc(fmtTime(t.start_at))}`:""}</p></div><button type="button" class="tdx-share-button" data-share-tournament>Del</button></div>
+  dialog.innerHTML=`<div class="tdx-page"><div class="tdx-page-head tdx-page-head--share"><button class="tdx-back">‹</button><div class="tdx-page-title"><h2>${esc(t.name)}</h2><p>${esc(fmtDate(t.start_at))}${fmtTime(t.start_at)?` · ${esc(fmtTime(t.start_at))}`:""}</p></div><button type="button" class="tdx-share-button" data-share-tournament>Del</button></div>
     <nav class="tdx-detail-tabs" aria-label="Turneringsvisning">${["completed","archived"].includes(String(t.status))?`<button class="${tab==="results"?"active":""}" data-tab="results">Resultater</button>`:""}<button class="${tab==="overview"?"active":""}" data-tab="overview">Oversikt</button>${groupsVisible?`<button data-tab="groups">Grupper</button>`:""}<button class="${tab==="players"?"active":""}" data-tab="players">Deltakere</button></nav>
     <div class="tdx-content"><div class="tdx-hero"><div class="tdx-status-row"><span class="tdx-pill">${esc(publicStatus(t))}</span>${!finished?`<span class="tdx-pill" data-personal-reg ${reg?"":"hidden"}>${reg?esc(statusLabel(reg.status)):""}</span>`:""}</div><h1>${esc(t.name)}</h1><div class="tdx-facts"><div class="tdx-fact"><small>Når</small><strong>${esc(fmtLong(t.start_at))}</strong></div><div class="tdx-fact"><small>Deltakere</small><strong>${participantCount}</strong></div>${groupsVisible?`<div class="tdx-fact"><small>Kamper</small><strong>${matches.length}</strong></div><div class="tdx-fact"><small>Ferdige</small><strong>${completed.length}</strong></div>`:""}</div></div>
     <p class="tdx-share-feedback" role="status" aria-live="polite"></p>${tab==="results"?`<section class="tdx-section tdx-results"><p class="muted">Henter resultater …</p></section>`:tab==="players"?playersHtml(players):overviewHtml(t,players,matches)}</div>${detailActionsMarkup}</div>`;

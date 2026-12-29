@@ -2,7 +2,7 @@
 // global mobile consolidation module, which made every player page pay the cost.
 await import("./remove-checkout-percentage.js?v=20260830-1835");
 await import("./tournament-sidebar-nav-failsafe.js?v=20260831-1055");
-await import("./tournament-discovery-ux.js?v=20261229-tournament-link-v2");
+await import("./tournament-discovery-ux.js?v=20261229-share-header-01");
 // Same versioned URL as the direct-link loader; the module evaluates once.
 await import("./tournament-calendar-polish.js?v=20261111-personal-calendar-01");
 await import("./tournament-prestart-detail.js?v=20261218-phase-gate-01");
