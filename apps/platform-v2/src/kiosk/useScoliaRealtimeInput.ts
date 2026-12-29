@@ -60,7 +60,7 @@ export function useScoliaRealtimeInput({
         scheduleRetry();
         return;
       }
-      if (!config.enabled || !config.websocket_url) return;
+      if (!config.enabled || !config.websocket_url) { scheduleRetry(); return; }
 
       try {
         const socket = new WebSocket(config.websocket_url);
@@ -86,7 +86,8 @@ export function useScoliaRealtimeInput({
         });
 
         socket.addEventListener("close", () => {
-          if (socketRef.current === socket) socketRef.current = null;
+          if (socketRef.current !== socket || stopped || generation !== generationRef.current) return;
+          socketRef.current = null;
           setConnected(false);
           scheduleRetry();
         });

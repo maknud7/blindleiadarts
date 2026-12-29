@@ -106,7 +106,7 @@
   }
 
   function shouldAutoFallback(board) {
-    if (testLeasePending()) return false;
+    if (testLeasePending() || (typeof scoliaHasFreshInput === "function" && scoliaHasFreshInput())) return false;
     if (!board || board.mode !== "live") return false;
     if (board.effective_scoring_mode !== "scolia") return false;
     if (fallbackActive(board)) return false;
@@ -120,7 +120,7 @@
     return board?.mode === "live"
       && board?.effective_scoring_mode === "scolia"
       && !fallbackActive(board)
-      && isBoardAvailable(board);
+      && (isBoardAvailable(board) || (typeof scoliaHasFreshInput === "function" && scoliaHasFreshInput()));
   }
 
   function activePlayerName() {
@@ -373,26 +373,24 @@
     document.body.classList.add("scolia-live-active");
     surface.classList.remove("hidden");
 
-    const bufferDarts = Array.isArray(board?.buffer?.darts) ? board.buffer.darts : [];
+    const live = typeof scoliaLiveDarts === "function" ? scoliaLiveDarts() : null;
+    const stale = board?.buffer?.match_id != null && String(board.buffer.match_id) !== String(currentMatch()?.id) || board?.buffer?.player_id != null && String(board.buffer.player_id) !== String(currentMatch()?.current_player_id);
+    const bufferDarts = live === null ? (stale ? [] : (Array.isArray(board?.buffer?.darts) ? board.buffer.darts : [])) : live;
     const lastVisit = data?.last_visit || null;
     const showingBuffer = bufferDarts.length > 0;
-    const darts = showingBuffer
-      ? bufferDarts
-      : (Array.isArray(lastVisit?.darts) ? lastVisit.darts : []);
-    const total = showingBuffer
-      ? darts.reduce((sum, dart) => sum + dartScore(dart), 0)
-      : (lastVisit ? Number(lastVisit.score || 0) : null);
-    const title = showingBuffer ? "Kaster nå" : (lastVisit ? "Siste kast" : "Klar for kast");
-    const playerName = showingBuffer ? activePlayerName() : String(lastVisit?.player_name || "");
+    const darts = bufferDarts;
+    const total = showingBuffer ? darts.reduce((sum, dart) => sum + dartScore(dart), 0) : null;
+    const title = showingBuffer ? "Kaster nå" : "Klar for kast";
+    const playerName = activePlayerName();
     const statusParts = [board?.board_status, board?.board_phase].filter(Boolean);
     const phaseText = statusParts.length ? statusParts.join(" · ") : "Klar";
     const warning = statusError || queueWarning(board);
     const canUndo = showingBuffer || Boolean(lastVisit);
     const undoText = showingBuffer ? "↶ Angre siste pil" : "↶ Angre siste Scolia-kast";
-    const bust = !showingBuffer && Boolean(lastVisit?.is_bust);
+    const bust = false;
     const metaText = showingBuffer
       ? `${darts.length}/3 piler registrert${playerName ? ` · ${playerName}` : ""}`
-      : (lastVisit ? `${playerName || "Scolia"}${bust ? " · BUST" : ""}` : "Kast når du er klar");
+      : "Kast når du er klar";
 
     const fingerprint = JSON.stringify({
       phaseText,
@@ -426,7 +424,7 @@
         </div>
       </div>
       <div class="scolia-live-footer">
-        <span class="scolia-live-hint">${warning ? `⚠ ${escapeHtml(warning)}` : (showingBuffer ? "Registreres automatisk fra skiva" : "Siste registrerte Scolia-kast blir stående her")}</span>
+        <span class="scolia-live-hint">${warning ? `⚠ ${escapeHtml(warning)}` : (showingBuffer ? "Registreres automatisk fra skiva" : "Klar for neste kast")}</span>
         ${canUndo ? `<button type="button" class="ghost-button scolia-undo-button" data-scolia-live-undo ${mutating ? "disabled" : ""}>${undoText}</button>` : ""}
       </div>`;
 
@@ -473,7 +471,7 @@
 
   async function undoLast() {
     if (mutating || !current) return;
-    const bufferDarts = Array.isArray(current.board?.buffer?.darts) ? current.board.buffer.darts : [];
+    const bufferDarts = typeof scoliaLiveDarts === "function" && scoliaLiveDarts() !== null ? scoliaLiveDarts() : (Array.isArray(current.board?.buffer?.darts) ? current.board.buffer.darts : []);
     if (bufferDarts.length === 0) {
       const confirmed = window.confirm("Ta pilene ut av skiva først. Angre siste Scolia-kast?");
       if (!confirmed) return;
@@ -517,6 +515,16 @@
       polling = false;
     }
   }
+
+  // Read-only bridge input: render synchronously, independently of the slow
+  // status poll. Explicit lease/fallback gates still take precedence.
+  window.bdScoliaLiveInputAllowed = () => shouldPollScolia() && !testLeasePending() && !fallbackActive(current?.board);
+  window.addEventListener("bd:scolia-input", () => {
+    if (!current?.board && typeof currentKiosk === "function" && currentKiosk()?.scoring_mode === "scolia") {
+      current = { board: { mode: "live", effective_scoring_mode: "scolia", connection_state: "connected" } };
+    }
+    if (current) render(current);
+  });
 
   window.addEventListener("bd:scolia-test-lease-ready", () => {
     offlineSince = 0;

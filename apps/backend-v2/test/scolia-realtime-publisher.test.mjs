@@ -50,3 +50,11 @@ test("Scolia realtime publisher preserves per-kiosk publish order", async () => 
   await Promise.all([one, two]);
   assert.deepEqual(order, ["start:1", "end:1", "start:2", "end:2"]);
 });
+
+test("direct realtime input and canonical spool retries produce one notification per sequence", async () => {
+  const sequences=[];
+  const publisher = new ScoliaRealtimePublisher({publishUrl:"https://relay.example/publish",publishSecret:"secret"},
+    async (_url,init)=>{sequences.push(JSON.parse(init.body).payload.bridge_sequence);return new Response("",{status:200});});
+  await Promise.all([publisher.publishInput("BOARD",{bridge_sequence:100}),publisher.publishInput("BOARD",{bridge_sequence:"100"}),publisher.publishInput("BOARD",{bridge_sequence:101})]);
+  assert.deepEqual(sequences,[100,101]);
+});

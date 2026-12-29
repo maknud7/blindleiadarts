@@ -63,6 +63,25 @@ export class ScoliaRuntimeRouter {
       assertMutationAllowed(this.config);
       if (method === "POST" && path === "/v1/scolia/bridge/events") {
         const body = await readJsonObject(request);
+        // An independently delivered, already durably spooled input may be
+        // relayed while the canonical FIFO waits on MySQL. It must never
+        // enqueue a second event or open a database connection. The wrapper
+        // deliberately has no serial_number/message at top level so old
+        // backend releases reject it rather than treating it as a write.
+        if (body.realtime_input !== null && typeof body.realtime_input === "object" && !Array.isArray(body.realtime_input)) {
+          const input = body.realtime_input as Record<string, unknown>;
+          const kioskCode = stringValue(input.kiosk_code);
+          const message = input.message;
+          const sequence = stringValue(input.bridge_sequence);
+          if (!kioskCode || !/^\d+$/.test(sequence) || !isLiveInput(message)) {
+            throw new DomainValidationError("scolia_realtime_invalid", "A routed physical scoring input is required.", 422);
+          }
+          await this.realtime?.publishInput(kioskCode, {
+            bridge_sequence: sequence, spooled_at: input.spooled_at ?? null,
+            environment: input.environment ?? null, message,
+          });
+          return ok({ realtime_published: this.realtime !== null });
+        }
         const serial = stringValue(body.serial_number);
         const message = body.message;
         if (!serial || message === null || typeof message !== "object" || Array.isArray(message)) {
@@ -73,7 +92,7 @@ export class ScoliaRuntimeRouter {
         const routedMessage = bridgeSequence === ""
           ? message as Record<string, unknown>
           : { ...(message as Record<string, unknown>), bridgeSequence };
-        if (kioskCode !== "") {
+        if (kioskCode !== "" && isLiveInput(routedMessage)) {
           void this.realtime?.publishInput(kioskCode, {
             bridge_sequence: bridgeSequence || null,
             spooled_at: body.spooled_at ?? null,
@@ -82,7 +101,7 @@ export class ScoliaRuntimeRouter {
           });
         }
         const event = await this.bridge.enqueueEvent(serial, routedMessage, body.kiosk_id);
-        return ok({ event, queued: true, realtime_published: kioskCode !== "" }, event.duplicate === true ? 200 : 202);
+        return ok({ event, queued: true, realtime_published: kioskCode !== "" && isLiveInput(routedMessage) }, event.duplicate === true ? 200 : 202);
       }
       if (method === "POST" && path === "/v1/scolia/bridge/drain") {
         const body = await readJsonObject(request);
@@ -398,4 +417,10 @@ function objectValue(value: unknown): Record<string, unknown> {
 }
 function ok(payload: Record<string, unknown>, statusCode = 200): ScoliaRuntimeRouteResult {
   return { statusCode, payload: { ok: true, ...payload } };
+}
+
+function isLiveInput(message: unknown): message is Record<string, unknown> {
+  if (message === null || typeof message !== "object" || Array.isArray(message)) return false;
+  const type = String((message as Record<string, unknown>).type ?? "").toUpperCase();
+  return type === "THROW_DETECTED" || type === "TAKEOUT_FINISHED";
 }

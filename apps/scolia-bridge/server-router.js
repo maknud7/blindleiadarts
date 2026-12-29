@@ -36,6 +36,7 @@ await fs.mkdir(SPOOL_DIR, { recursive: true });
 
 const connections = new Map();
 const pendingDrainTargets = new Set();
+const realtimeTails = new Map();
 let commandPollInFlight = false;
 let routerUnavailableWarned = false;
 let configTimer = null;
@@ -49,12 +50,12 @@ function bridgeHeaders(extra = {}) {
   };
 }
 
-async function requestJson(url, { method = "GET", body } = {}) {
+async function requestJson(url, { method = "GET", body, timeoutMs = 10000 } = {}) {
   const response = await fetch(url, {
     method,
     headers: bridgeHeaders(body === undefined ? {} : { "Content-Type": "application/json" }),
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(10000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload?.ok) {
@@ -114,14 +115,40 @@ async function spool(serial, targetApiBase, message, route = {}) {
   const name = `${bridgeSequence}-${safeFileName(serial)}-${randomUUID()}.json`;
   const temp = path.join(SPOOL_DIR, `.${name}.tmp`);
   const final = path.join(SPOOL_DIR, name);
-  await fs.writeFile(temp, JSON.stringify(record), { encoding: "utf8", flag: "wx" });
-  await fs.rename(temp, final);
+  const durable = fs.writeFile(temp, JSON.stringify(record), { encoding: "utf8", flag: "wx" }).then(() => fs.rename(temp, final));
+  // Assign the realtime lane synchronously in bridge sequence order, but send
+  // only after the file is durable. It never waits for canonical HTTP/MySQL.
+  scheduleRealtimeInput(record, durable);
+  await durable;
 
   // Every durable write wakes the sender. If a message arrives while a flush is in
   // progress, the coalescing runner guarantees an immediate follow-up pass instead
   // of leaving the new file asleep until the periodic retry timer.
   requestSpoolFlush().catch((error) => console.warn("Spool flush failed:", error.message));
   return final;
+}
+
+function scheduleRealtimeInput(record, durable) {
+  const type = String(record.message?.type || "").toUpperCase();
+  if (!record.kiosk_code || !["THROW_DETECTED", "TAKEOUT_FINISHED"].includes(type)) return;
+  const key = `${record.target_api_base}:${record.kiosk_code}`;
+  const previous = realtimeTails.get(key) || Promise.resolve();
+  const next = previous.catch(() => undefined).then(async () => {
+    await durable;
+    // Never replay an old preview when the network comes back. Canonical
+    // processing is always guaranteed by the independent durable spool.
+    if (Date.now() - record.bridge_sequence > 5000) return;
+    await targetApi(record.target_api_base, "/scolia/bridge/events", {
+      method: "POST", timeoutMs: 1800,
+      body: { realtime_input: {
+        kiosk_code: record.kiosk_code, bridge_sequence: record.bridge_sequence,
+        environment: record.environment, spooled_at: record.spooled_at, message: record.message,
+      } },
+    });
+  }).catch(() => undefined).finally(() => {
+    if (realtimeTails.get(key) === next) realtimeTails.delete(key);
+  });
+  realtimeTails.set(key, next);
 }
 
 async function flushSpoolPass() {

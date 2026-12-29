@@ -9,6 +9,9 @@ const state = {
   snapshot: null,
   pollHandle: null,
   socket: null,
+  // Scolia input is an ephemeral projection only. The durable bridge/worker
+  // is the sole scoring writer; there is no second browser visit POST.
+  scoliaInput: { code: "", sequence: 0, seen: false, lastAt: 0, turn: null, pending: [], timer: null },
   realtime: null,
   reconnectHandle: null,
   inputMode: localStorage.getItem("bd:kioskInputMode") || "sum",
@@ -103,6 +106,7 @@ function persistPairing(code) {
   localStorage.removeItem("bd:kioskClub");
 }
 function clearLocalPairing({ newToken = true } = {}) {
+  resetScoliaInput();
   state.kioskCode = "";
   state.snapshot = null;
   state.renderedView = "";
@@ -118,6 +122,7 @@ function isKioskTestMode() {
   return localStorage.getItem("bd:kioskTestMode") === "1";
 }
 function clearTestBoardSelection() {
+  resetScoliaInput();
   state.kioskCode = "";
   state.snapshot = null;
   state.renderedView = "";
@@ -249,7 +254,7 @@ function renderVisits() {
 }
 function renderMatch() {
   const kiosk = currentKiosk(), match = currentMatch(), player = currentPlayer(); showState("match", el.matchState); applyBranding(); setConnection(`Board ${kiosk.board_number} · live`, "good");
-  el.playerAName.textContent = match.player_a.display_name; el.playerBName.textContent = match.player_b.display_name; el.playerARemaining.textContent = match.player_a.remaining; el.playerBRemaining.textContent = match.player_b.remaining; el.playerALegs.textContent = `${match.player_a.legs_won} legs`; el.playerBLegs.textContent = `${match.player_b.legs_won} legs`;
+  el.playerAName.textContent = match.player_a.display_name; el.playerBName.textContent = match.player_b.display_name; el.playerARemaining.textContent = scoliaPreviewRemaining(match.player_a); el.playerBRemaining.textContent = scoliaPreviewRemaining(match.player_b); el.playerALegs.textContent = `${match.player_a.legs_won} legs`; el.playerBLegs.textContent = `${match.player_b.legs_won} legs`;
   const aTurn = String(match.current_player_id) === String(match.player_a.id); el.playerABox.classList.toggle("active", aTurn); el.playerBBox.classList.toggle("active", !aTurn); el.playerATurn.classList.toggle("hidden", !aTurn); el.playerBTurn.classList.toggle("hidden", aTurn);
   el.matchBoard.textContent = `Board ${kiosk.board_number}`; el.currentLeg.textContent = `Leg ${match.current_leg?.leg_number || 1}`; el.matchRound.textContent = roundLabel(match); el.throwingPlayer.textContent = player?.display_name || "—"; el.undoButton.disabled = state.mutating || hasPendingVisits();
   el.manualScoring.classList.toggle("hidden", !isManual()); el.scoliaScoring.classList.toggle("hidden", isManual()); renderInput(); renderVisits(); renderSettings(); renderVisitQueueStatus();
@@ -355,7 +360,7 @@ async function loadState() {
   const code = state.kioskCode, epoch = state.visitEpoch;
   const isCurrent = () => code === state.kioskCode && epoch === state.visitEpoch && !state.mutating && !hasPendingVisits();
   const read = (async () => {
-  try { const data = await api(`/kiosks/${encodeURIComponent(code)}/state`); if (isCurrent()) { state.snapshot = data; render(); } }
+  try { const data = await api(`/kiosks/${encodeURIComponent(code)}/state`); if (isCurrent()) { acceptScoliaSnapshot(data); } }
   catch (error) {
     if (!isCurrent()) return;
     const status = Number(error.status);
@@ -758,6 +763,143 @@ async function submitDarts() {
   enqueueOptimisticVisit({ input_mode: "per_dart", darts_used: checkout ? state.darts.length : 3, darts });
 }
 
+// Realtime scoring projection. Physical Scolia events are persisted by the
+// bridge and processed by the backend. Only the displayed turn is optimistic.
+function resetScoliaInput() {
+  if (state.scoliaInput?.timer != null) clearTimeout(state.scoliaInput.timer);
+  state.scoliaInput = { code: state.kioskCode || "", sequence: 0, seen: false, lastAt: 0, turn: null, pending: [], timer: null };
+}
+function notifyScoliaInput() {
+  window.dispatchEvent(new CustomEvent("bd:scolia-input"));
+}
+function scoliaLiveDarts() {
+  const input = state.scoliaInput;
+  return input.code === state.kioskCode && input.seen ? (input.turn?.darts || []) : null;
+}
+function scoliaHasFreshInput() {
+  return state.scoliaInput.code === state.kioskCode && Date.now() - state.scoliaInput.lastAt < 30000;
+}
+function scoliaBool(value) {
+  return value === true || value === 1 || ["1", "true", "yes", "on"].includes(String(value ?? "").trim().toLowerCase());
+}
+function scoliaDart(payload) {
+  const sector = String(payload.sector ?? "").trim();
+  if (scoliaBool(payload.bounceout) || !sector || sector.toLowerCase() === "none") return { multiplier: "S", value: 0 };
+  if (sector === "25") return { multiplier: "S", value: "BULL" };
+  if (sector.toLowerCase() === "bull") return { multiplier: "D", value: "BULL" };
+  const match = /^([SDT])(\d{1,2})$/i.exec(sector);
+  const value = Number(match?.[2]);
+  return match && value >= 1 && value <= 20 ? { multiplier: match[1].toUpperCase(), value } : null;
+}
+function scoliaPreviewRemaining(player) {
+  const turn = state.scoliaInput.turn;
+  if (!turn || String(turn.playerId) !== String(player.id)) return player.remaining;
+  const visit = optimisticVisitSnapshot(state.snapshot, { input_mode: "per_dart", darts_used: turn.darts.length, darts: turn.darts })?.snapshot.match.recent_visits[0];
+  return visit?.remaining_after ?? player.remaining;
+}
+function confirmScoliaSnapshot(actual, expected) {
+  if (!visitSnapshotMatches(actual, expected)) return false;
+  if (expected.final) return true;
+  const actualVisit = actual?.match?.recent_visits?.[0];
+  const projected = expected.snapshot.match.recent_visits[0];
+  return Boolean(actualVisit && projected && ["player_id", "visit_number", "score", "darts_used", "remaining_after", "is_bust"].every(k => Number(actualVisit[k] || 0) === Number(projected[k] || 0)));
+}
+function scheduleScoliaReconcile() {
+  const input = state.scoliaInput;
+  if (input.timer != null || !input.pending.length) return;
+  input.timer = setTimeout(async () => {
+    input.timer = null;
+    if (state.scoliaInput !== input) return;
+    await loadState().catch(() => undefined);
+    if (state.scoliaInput === input) scheduleScoliaReconcile();
+  }, 2000);
+}
+function acceptScoliaSnapshot(data) {
+  const input = state.scoliaInput;
+  if (input.code !== state.kioskCode) resetScoliaInput();
+  else if (input.pending.length) {
+    // A canonical response may confirm several visits at once. Never restore
+    // an earlier player or score while a newer local visit is still pending.
+    let confirmed = -1;
+    for (let i = input.pending.length - 1; i >= 0; i--) {
+      if (confirmScoliaSnapshot(data, input.pending[i].expected)) { confirmed = i; break; }
+    }
+    if (confirmed >= 0) input.pending.splice(0, confirmed + 1);
+    if (input.pending.length) {
+      // On an actual discrepancy, recover from canonical state after the
+      // current physical turn, rather than leave the kiosk wrong indefinitely.
+      if (!input.turn && Date.now() - input.pending[0].at > 30000) {
+        input.pending = [];
+        input.seen = false;
+        state.visitFinalPending = false;
+        showToast("Scolia-score avstemt mot server.");
+      } else { scheduleScoliaReconcile(); return; }
+    }
+    state.visitFinalPending = false;
+  }
+  // The worker may already save the three darts before they are removed.
+  // Keep the physical thrower on screen until TAKEOUT_FINISHED.
+  if (state.scoliaInput.turn) return;
+  const beforeId = currentMatch()?.id;
+  state.snapshot = data;
+  if (String(beforeId || "") !== String(data?.match?.id || "")) resetScoliaInput();
+  render();
+  notifyScoliaInput();
+}
+function handleScoliaInput(input) {
+  if (isManual() || state.mutating || state.visitFinalPending || state.visitQueueConflict || state.visitStorageFailed) return;
+  if (!window.bdScoliaLiveInputAllowed?.()) return;
+  if (state.scoliaInput.code !== state.kioskCode) resetScoliaInput();
+  const projection = state.scoliaInput, message = input?.message;
+  const seq = Number(input?.bridge_sequence ?? message?.bridgeSequence);
+  const type = String(message?.type || "").toUpperCase();
+  if (!["THROW_DETECTED", "TAKEOUT_FINISHED"].includes(type) || !Number.isSafeInteger(seq) || seq <= projection.sequence) return;
+  // Never project stale durable replay into a different live match.
+  if (input.spooled_at && Date.now() - Date.parse(input.spooled_at) > 15000) return;
+  projection.sequence = seq;
+  projection.lastAt = Date.now();
+  const payload = message.payload || {};
+  if (type === "THROW_DETECTED") {
+    const match = currentMatch();
+    if (match?.status !== "in_progress") return;
+    const dart = scoliaDart(payload);
+    if (!dart) return;
+    if (!projection.turn) {
+      projection.turn = { matchId: match.id, playerId: match.current_player_id, darts: [] };
+      state.visitEpoch++;
+    }
+    const turn = projection.turn;
+    if (String(turn.matchId) !== String(match.id) || String(turn.playerId) !== String(match.current_player_id) || turn.darts.length >= 3) return;
+    // Ignore physical throws after a bust or double-out, matching canonical 501.
+    if (turn.darts.length) {
+      const previous = optimisticVisitSnapshot(state.snapshot, { input_mode: "per_dart", darts_used: turn.darts.length, darts: turn.darts })?.snapshot.match.recent_visits[0];
+      if (previous?.is_bust || previous?.remaining_after === 0) return;
+    }
+    turn.darts.push(dart);
+    projection.seen = true;
+    render();
+    notifyScoliaInput();
+    return;
+  }
+  if (scoliaBool(payload.falseTakeout ?? payload.false_takeout)) return;
+  const turn = projection.turn;
+  projection.seen = true;
+  projection.turn = null;
+  state.visitEpoch++;
+  if (turn?.darts.length && String(turn.matchId) === String(currentMatch()?.id) && String(turn.playerId) === String(currentMatch()?.current_player_id)) {
+    const expected = optimisticVisitSnapshot(state.snapshot, { input_mode: "per_dart", darts_used: turn.darts.length, darts: turn.darts });
+    if (expected) {
+      projection.pending.push({ expected, at: Date.now() });
+      state.snapshot = expected.snapshot;
+      state.visitFinalPending = expected.final;
+    }
+  }
+  render();
+  notifyScoliaInput();
+  scheduleScoliaReconcile();
+  if (!projection.pending.length) loadState().catch(() => undefined);
+}
+
 function startPolling() {
   clearInterval(state.pollHandle);
   state.pollHandle = setInterval(() => {
@@ -794,22 +936,35 @@ async function startLive() {
       socket.send(JSON.stringify({ type: "subscribe", channels }));
     });
     socket.addEventListener("message", (event) => {
-      if (state.mutating || hasPendingVisits()) return;
+      if (state.socket !== socket) return;
       try {
         const message = JSON.parse(event.data);
+        // Inputs are NOT blocked by an earlier canonical write/read.
+        if (message?.type === "event" && message?.event === "scolia_input") {
+          handleScoliaInput(message.payload);
+          return;
+        }
+        if (state.mutating || hasPendingVisits()) return;
         if (message?.type === "event" && message?.event === "snapshot" && message?.payload) {
           if (message.payload.refresh === true) {
             loadState().catch(() => undefined);
             return;
           }
-          state.snapshot = message.payload;
-          render();
+          if (!isManual()) { loadState().catch(() => undefined); return; }
+          acceptScoliaSnapshot(message.payload);
         }
       } catch {}
     });
     socket.addEventListener("close", () => {
       if (state.socket !== socket) return;
       state.socket = null;
+      // Never invent a turn from a partial stream after a disconnect. The
+      // canonical worker will reconcile any durable physical events.
+      state.scoliaInput.seen = false;
+      state.scoliaInput.turn = null;
+      state.visitEpoch++;
+      render();
+      notifyScoliaInput();
       startPolling();
       clearTimeout(state.reconnectHandle);
       state.reconnectHandle = setTimeout(() => startLive().catch(() => undefined), 2500);
