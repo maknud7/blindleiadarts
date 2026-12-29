@@ -1,0 +1,162 @@
+name: Deploy Production Platform v2 Kiosk Static
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - '.github/prod-platform-v2-kiosk-release-request'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-prod-v2-kiosk-static
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Read static release request
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate one-file release request and exact immutable SHA
+        id: request
+        run: |
+          set -Eeuo pipefail
+          marker=.github/prod-platform-v2-kiosk-release-request
+          test -f "$marker"
+          expected="$(awk -F= '$1=="release_sha" {print $2}' "$marker" | tr -d '[:space:]')"
+          scope="$(awk -F= '$1=="scope" {print $2}' "$marker" | tr -d '[:space:]')"
+          [[ "$expected" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$scope" == "platform-v2-kiosk-static-only" ]]
+          mapfile -t changed < <(git diff --name-only HEAD^ HEAD)
+          (( ${#changed[@]} == 1 )) && [[ "${changed[0]}" == "$marker" ]]
+          git cat-file -e "${expected}^{commit}"
+          echo "sha=$expected" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout exact previously tested kiosk source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.request.outputs.sha }}
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mysqli
+          coverage: none
+      - name: Typecheck and build exact kiosk release
+        run: |
+          set -Eeuo pipefail
+          npm install --no-audit --no-fund
+          npm run v2:typecheck
+          bash infra/deploy/build-release.sh prod
+          test -s dist/prod/v2/kiosk/index.html
+          test -d dist/prod/v2/assets
+          find dist/prod/v2/assets -maxdepth 1 -type f | grep -q .
+          grep -Fq '/v2/assets/' dist/prod/v2/kiosk/index.html
+
+      - name: Verify identical kiosk entry on TEST before production
+        env:
+          TEST_BASE: https://test.blindleiadarts.ingenting.org
+        run: |
+          set -Eeuo pipefail
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 20 -H 'Cache-Control: no-cache' "$TEST_BASE/v2/kiosk/index.html?cb=$RANDOM" -o /tmp/test-v2-kiosk.html; then
+              if cmp -s /tmp/test-v2-kiosk.html dist/prod/v2/kiosk/index.html; then
+                echo "KIOSK_TEST_ASSETS_VERIFIED=yes"
+                exit 0
+              fi
+            fi
+            sleep 3
+          done
+          echo "::error::Exact v2 kiosk entry not verified on TEST."
+          exit 1
+
+      - name: Verify PROD backend and no database mutation needed
+        run: |
+          set -Eeuo pipefail
+          health="$(curl -fsS --max-time 20 https://blindleia-backend-v2-readonly.onrender.com/health)"
+          jq -e '.ok == true and .environment == "prod" and .writes_armed == true and .runtime_prefix == "bd_prod_"' <<< "$health" >/dev/null
+          echo "KIOSK_ONLY_STATIC_RELEASE=yes"
+
+      - name: Install SFTP utility
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Save current production kiosk entry for rollback
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SFTP_PASSWORD: ${{ secrets.SFTP_PASSWORD }}
+          REMOTE_ROOT: /www/blindleiadarts/prod
+        run: |
+          set -Eeuo pipefail
+          for var in SFTP_HOST SFTP_USERNAME SFTP_PASSWORD REMOTE_ROOT; do test -n "${!var:-}"; done
+          printf -- '-get %s/v2/kiosk/index.html /tmp/prod-kiosk-v2-before.html\nquit\n' "$REMOTE_ROOT" >/tmp/kiosk-v2-snapshot.sftp
+          SSHPASS="$SFTP_PASSWORD" sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b /tmp/kiosk-v2-snapshot.sftp "$SFTP_USERNAME@$SFTP_HOST"
+          test -s /tmp/prod-kiosk-v2-before.html
+
+      - name: Retain original kiosk entry as rollback artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: prod-kiosk-v2-before-${{ steps.request.outputs.sha }}
+          path: /tmp/prod-kiosk-v2-before.html
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload hashed v2 assets, then kiosk entry only
+        id: upload
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SFTP_PASSWORD: ${{ secrets.SFTP_PASSWORD }}
+          REMOTE_ROOT: /www/blindleiadarts/prod
+        run: |
+          set -Eeuo pipefail
+          {
+            printf -- '-mkdir %s/v2\n' "$REMOTE_ROOT"
+            printf -- '-mkdir %s/v2/assets\n' "$REMOTE_ROOT"
+            printf -- '-mkdir %s/v2/kiosk\n' "$REMOTE_ROOT"
+            while IFS= read -r file; do
+              name="$(basename "$file")"
+              printf 'put %s %s/v2/assets/%s\n' "$file" "$REMOTE_ROOT" "$name"
+            done < <(find dist/prod/v2/assets -maxdepth 1 -type f | sort)
+            printf 'put dist/prod/v2/kiosk/index.html %s/v2/kiosk/index.html\n' "$REMOTE_ROOT"
+            echo quit
+          } >/tmp/kiosk-v2-put.sftp
+          SSHPASS="$SFTP_PASSWORD" sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b /tmp/kiosk-v2-put.sftp "$SFTP_USERNAME@$SFTP_HOST"
+
+      - name: Verify exact production entry and referenced assets
+        env:
+          PROD_BASE: https://blindleiadart.ingenting.org
+        run: |
+          set -Eeuo pipefail
+          success=no
+          for attempt in $(seq 1 15); do
+            if curl -fsS --max-time 20 -H 'Cache-Control: no-cache' "$PROD_BASE/v2/kiosk/index.html?cb=$RANDOM" -o /tmp/live-v2-kiosk.html; then
+              if cmp -s /tmp/live-v2-kiosk.html dist/prod/v2/kiosk/index.html; then success=yes; break; fi
+            fi
+            sleep 3
+          done
+          [[ "$success" == "yes" ]]
+          while IFS= read -r asset; do
+            curl -fsS --max-time 20 "$PROD_BASE$asset?cb=$RANDOM" -o /dev/null
+          done < <(grep -oE '/v2/assets/[^" ]+\.(js|css)' dist/prod/v2/kiosk/index.html | sort -u)
+          echo "PROD_KIOSK_V2_STATIC_EXACT=yes"
+
+      - name: Restore original kiosk entry if deployment verification failed
+        if: failure() && steps.upload.outcome == 'success'
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SFTP_PASSWORD: ${{ secrets.SFTP_PASSWORD }}
+          REMOTE_ROOT: /www/blindleiadarts/prod
+        run: |
+          if [[ -s /tmp/prod-kiosk-v2-before.html ]]; then
+            printf 'put /tmp/prod-kiosk-v2-before.html %s/v2/kiosk/index.html\nquit\n' "$REMOTE_ROOT" >/tmp/kiosk-v2-restore.sftp
+            SSHPASS="$SFTP_PASSWORD" sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b /tmp/kiosk-v2-restore.sftp "$SFTP_USERNAME@$SFTP_HOST"
+          fi
