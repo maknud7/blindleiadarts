@@ -6,6 +6,7 @@ import { useScoliaRuntime, type ScoliaDart, type ScoliaLastVisit, type ScoliaRun
 import { useScoliaRealtimeInput, type ScoliaRealtimeMessage } from "./useScoliaRealtimeInput";
 import { useKioskViewportSafety } from "./useKioskViewportSafety";
 import { scoliaCheckoutSuggestion } from "./scoliaCheckout";
+import { gameShotCanRevealResult, remainingGameShotHoldMs } from "./scoliaGameShot";
 
 type PairingCreateResponse = { request: { request_code: string; expires_at?: string | null } };
 type PairingStatusResponse = { status: string; kiosk?: { code?: string; name?: string }; snapshot?: KioskSnapshot | null };
@@ -615,7 +616,7 @@ export function KioskWorkspace() {
   // advances the leg, then the GET /state confirmation allows this view to leave.
   useEffect(() => {
     if (!gameShot || gameShot.holdElapsed) return;
-    const remainingMs = Math.max(0, gameShot.startedAt + 3000 - Date.now());
+    const remainingMs = remainingGameShotHoldMs(gameShot.startedAt, Date.now());
     const timer = window.setTimeout(() => setGameShot(current =>
       current?.matchId === gameShot.matchId
       && current.legNumber === gameShot.legNumber
@@ -1500,7 +1501,7 @@ export function KioskWorkspace() {
 
     {settingsOpen && <SettingsDialog onChangeScoliaMode={scoliaConfigured && !scolia.leasePending ? () => void changeScoliaMode() : undefined} fallbackActive={scolia.fallbackActive} scoliaAvailable={scolia.available} onResetScoliaPhase={view === "match" && scolia.automatic && scolia.available ? () => void scolia.resetPhase() : undefined} scoliaBusy={Boolean(scolia.busy)} scoliaStatus={scoliaConfigured ? (scolia.available ? (scolia.board?.physical_board_status || scolia.board?.board_status || "Online") : "Ikke tilkoblet") : undefined} isTest={effectiveTestMode} hasKiosk={Boolean(kioskCode)} busy={busy} safeLayout={safeLayout} onToggleSafeLayout={() => { const next = !safeLayout; setSafeLayout(next); write("kioskSafeLayout", next ? "1" : null); }} manualQueueDepth={manualQueueDepth} manualQueueError={manualQueueError} onRefreshStatus={() => void refreshManualStatus()} onClose={() => setSettingsOpen(false)} onReload={() => window.location.reload()} onReset={() => void resetTerminal()} onExitTest={() => void leaveTestMode()} />}
 
-    {gameShot && !(gameShot.takeoutSeen && gameShot.canonicalConfirmed && gameShot.holdElapsed)
+    {gameShot && !gameShotCanRevealResult(gameShot)
       && !dartEdit && (view === "match" || view === "completed") && !scolia.fallbackActive && <GameShotOverlay
       shot={gameShot}
       busy={gameShotUndoBusy || busy}
