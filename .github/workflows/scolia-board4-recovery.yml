@@ -1,7 +1,7 @@
 name: Recover PROD Scolia board 4 after verified hotfix
 on:
   push:
-    branches: [ops/scolia-board4-recovery-20261229]
+    branches: [ops/scolia-board4-recovery-v2-20261229]
     paths: ['.github/workflows/scolia-board4-recovery.yml','scripts/scolia-board4-recovery.php']
 permissions:
   contents: read

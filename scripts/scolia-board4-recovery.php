@@ -13,7 +13,7 @@ function snapshot(mysqli $db,bool $lock=false):array {
   need(count($r)===1,"Board identity guard failed");
   $b=$r[0];
   need($b['is_active']==1 && $b['scoring_mode']==='scolia' && $b['mode']==='live',"Board 4 is not in Scolia live mode");
-  need(count(rows($db,"SELECT id FROM bd_prod_scolia_test_leases WHERE physical_kiosk_id=4 AND expires_at>NOW(3)"))===0,"Active TEST lease; refusing PROD recovery");
+  need(count(rows($db,"SELECT physical_kiosk_id FROM bd_prod_scolia_test_leases WHERE physical_kiosk_id=4 AND expires_at>NOW(3)"))===0,"Active TEST lease; refusing PROD recovery");
   $m=rows($db,"SELECT id,tournament_id,status FROM bd_prod_matches WHERE kiosk_id=4 AND status IN ('in_progress','assigned') ORDER BY id");
   need(count($m)===1 && (int)$m[0]['id']===964 && (int)$m[0]['tournament_id']===32 && $m[0]['status']==='in_progress',"Match changed; refusing automatic resume");
   return $b;
