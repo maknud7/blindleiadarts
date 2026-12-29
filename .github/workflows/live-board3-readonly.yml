@@ -6,89 +6,15 @@ on:
 permissions:
   contents: read
 jobs:
-  http:
+  health:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 2
     steps:
-      - name: Time canonical and direct read endpoints
+      - name: Sample backend DB admission and readiness (read-only)
         run: |
-          set -uo pipefail
-          prod=https://blindleiadart.ingenting.org
-          node=https://blindleia-backend-v2-readonly.onrender.com
-          tmp=$(mktemp -d)
-          trap 'rm -rf "$tmp"' EXIT
-          probe() {
-            local name="$1" url="$2"
-            echo "PROBE $name"
-            curl -sS --connect-timeout 6 --max-time 30 -H 'Cache-Control: no-cache' -D "$tmp/headers" -o "$tmp/body" -w 'http=%{http_code} ttfb=%{time_starttransfer}s total=%{time_total}s bytes=%{size_download}\n' "$url" || true
-            grep -Ei '^(x-bd-backend-v2|cache-control|age):' "$tmp/headers" || true
-            jq -c '{ok, error_code: .error.code, tournament: (.data.tournament | if type=="object" then {id,status} else null end), active: .data.active, boards: [.data.boards[]? | {board_number,live_match: (.live_match|if type=="object" then {id,status,leg_id,last_visit_id} else null end)}], enabled: .data.enabled}' "$tmp/body" 2>/dev/null || true
-          }
-          probe release "$prod/release.json?cb=$RANDOM"
-          for n in 1 2 3; do
-            probe "canonical_live_$n" "$prod/api/v1/public/clubs/blindleia-dartklubb/live?cb=$RANDOM"
-            probe "canonical_checkin_$n" "$prod/api/v1/public/check-in-display?club_slug=blindleia-dartklubb&cb=$RANDOM"
+          set -euo pipefail
+          for i in 1 2 3 4; do
+            date -u +%FT%TZ
+            curl -fsS --max-time 15 https://blindleia-backend-v2-readonly.onrender.com/health | jq '{ok,release_sha,max_connections,connection_mode,projection_worker_ready,realtime_publish_enabled,db_queue}'
+            sleep 3
           done
-          probe direct_live "$node/v1/public/clubs/blindleia-dartklubb/live?cb=$RANDOM"
-          probe direct_checkin "$node/v1/public/check-in-display?club_slug=blindleia-dartklubb&cb=$RANDOM"
-          probe canonical_realtime "$prod/api/v1/realtime/config?cb=$RANDOM"
-          probe board_health "$prod/api/scolia-health.php?cb=$RANDOM"
-  database:
-    runs-on: ubuntu-latest
-    timeout-minutes: 4
-    steps:
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: mysqli
-          coverage: none
-      - name: Inspect board 3 (SELECT only, no credentials or player info in output)
-        env:
-          DB_HOST: ${{ secrets.DB_HOST }}
-          DB_PORT: ${{ secrets.DB_PORT }}
-          DB_NAME: ${{ secrets.DB_NAME }}
-          DB_USERNAME: ${{ secrets.DB_USERNAME }}
-          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-        run: |
-          php <<'PHP'
-          <?php
-          mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
-          try {
-            $db = new mysqli(getenv('DB_HOST'), getenv('DB_USERNAME'), getenv('DB_PASSWORD'), getenv('DB_NAME'), (int)(getenv('DB_PORT') ?: 3306));
-            $db->set_charset('utf8mb4');
-            function query($db,$label,$sql) {
-              $start=microtime(true);
-              try {
-                $rows=$db->query($sql)->fetch_all(MYSQLI_ASSOC);
-                echo json_encode(['query'=>$label,'ms'=>round((microtime(true)-$start)*1000),'rows'=>$rows],JSON_UNESCAPED_SLASHES)."\n";
-                return $rows;
-              } catch(Throwable $e) { echo json_encode(['query'=>$label,'error_code'=>$e->getCode()])."\n"; return []; }
-            }
-            function cols($db,$table,$wanted) {
-              $result=$db->query("SHOW COLUMNS FROM `$table`")->fetch_all(MYSQLI_ASSOC);
-              $names=array_column($result,'Field');
-              return implode(',',array_map(fn($c)=>"`$c`",array_intersect($wanted,$names)));
-            }
-            $boards=query($db,'board3',"SELECT k.id,k.board_number,k.scoring_mode,s.mode AS scolia_mode,r.connection_state,r.board_status,r.board_phase,r.fallback_active,r.needs_reconciliation,r.last_bridge_heartbeat_at,r.last_event_at FROM bd_prod_kiosks k LEFT JOIN bd_prod_scolia_board_settings s ON s.kiosk_id=k.id LEFT JOIN bd_prod_scolia_board_runtime r ON r.kiosk_id=k.id WHERE k.board_number=3 AND k.is_active=1");
-            foreach ($boards as $b) {
-              $id=(int)$b['id'];
-              $m='bd_prod_matches';
-              $matches=query($db,'recent_matches',"SELECT ".cols($db,$m,['id','status','tournament_id','kiosk_id','created_at','started_at','completed_at','finished_at','updated_at'])." FROM $m WHERE kiosk_id=$id ORDER BY id DESC LIMIT 8");
-              foreach (array_slice($matches,0,4) as $match) {
-                $mid=(int)$match['id'];
-                $legs=query($db,'recent_legs',"SELECT ".cols($db,'bd_prod_legs',['id','match_id','status','leg_number','created_at','started_at','completed_at','finished_at','updated_at'])." FROM bd_prod_legs WHERE match_id=$mid ORDER BY id DESC LIMIT 4");
-                foreach (array_slice($legs,0,1) as $leg) {
-                  $lid=(int)$leg['id'];
-                  query($db,'recent_visits',"SELECT ".cols($db,'bd_prod_visits',['id','leg_id','created_at','updated_at','is_checkout','is_bust','score','remaining_after'])." FROM bd_prod_visits WHERE leg_id=$lid ORDER BY id DESC LIMIT 3");
-                }
-                try {query($db,'match_projection_jobs',"SELECT ".cols($db,'bd_prod_match_projection_jobs',['id','match_id','status','attempt_count','created_at','updated_at','completed_at','processed_at','available_at'])." FROM bd_prod_match_projection_jobs WHERE match_id=$mid ORDER BY id DESC LIMIT 5");} catch(Throwable $e) {echo "projection table unavailable\n";}
-              }
-              query($db,'scolia_events',"SELECT processing_status,COUNT(*) AS count FROM bd_prod_scolia_events WHERE kiosk_id=$id AND processing_status IN ('queued','processing','failed','dead_letter') GROUP BY processing_status");
-              $events='bd_prod_scolia_events';
-              query($db,'recent_scolia_events',"SELECT ".cols($db,$events,['id','event_type','processing_status','created_at','received_at','processed_at','updated_at','attempt_count','match_id','leg_id'])." FROM $events WHERE kiosk_id=$id ORDER BY id DESC LIMIT 20");
-              $cmd='bd_prod_scolia_commands';
-              query($db,'recent_scolia_commands',"SELECT ".cols($db,$cmd,['id','command_type','status','attempt_count','created_at','updated_at','delivered_at','completed_at'])." FROM $cmd WHERE kiosk_id=$id ORDER BY id DESC LIMIT 15");
-            }
-            $db->close();
-          } catch(Throwable $e) { echo 'Diagnostic failed (code '.$e->getCode().')'.PHP_EOL; exit(2); }
-          PHP
