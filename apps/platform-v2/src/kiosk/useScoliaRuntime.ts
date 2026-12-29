@@ -333,6 +333,15 @@ export function useScoliaRuntime({ environment, kioskCode, kioskToken, testMode,
     leaseFallback,
     retryLease,
     fallback: requestManualFallback,
+    forceFallback: async () => {
+      if (!enabled || !kioskCode || !kioskToken || runtimeBusy.current) throw Error("Scolia-handlingen pågår allerede.");
+      runtimeBusy.current=true;setBusy("fallback");
+      try {
+        const data=await api<RuntimeResponse>(`/kiosks/${encodeURIComponent(kioskCode)}/scolia/fallback`,{method:"POST",kioskToken});
+        if(!yes(data.board?.fallback_active)&&!yes(data.board?.needs_reconciliation))throw Error("Manuell scoring er ikke bekreftet.");
+        setBoard(data.board!);
+      } finally {runtimeBusy.current=false;setBusy("");}
+    },
     resume: () => runtimeAction("resume", { reconciled: true }),
     resetPhase: () => runtimeAction("reset-phase"),
     undo: undoScolia,

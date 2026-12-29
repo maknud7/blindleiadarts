@@ -188,7 +188,7 @@
   render = function renderUxV2() {
     const before = matchBaseline;
     const next = matchSnapshot();
-    const rawSnapshotSignature = currentMatch() ? JSON.stringify(state.snapshot) : "";
+    const rawSnapshotSignature = currentMatch() ? JSON.stringify([state.snapshot, state.scoliaInput?.turn?.darts || [], isManual()]) : "";
     const canSkipStableMatch = Boolean(currentMatch() && state.renderedView === "match" && rawSnapshotSignature && rawSnapshotSignature === snapshotSignature);
 
     if (!canSkipStableMatch) baseRender();
@@ -316,12 +316,13 @@
   }
 
   function openVisitEditor(index) {
-    if (!isManual() || state.mutating || hasPendingVisits()) return;
+    if (state.mutating || hasPendingVisits()) return;
+    if (state.scoliaInput.turn || state.scoliaInput.pending.length) { showToast("Avslutt og bekreft pågående kastserie først."); return; }
     const visits = (currentMatch()?.recent_visits || []).slice(0, 4);
     const visit = visits[index];
-    if (!visit) return;
+    if (!visit?.id || !visits[0]?.id) return;
 
-    editSelection = { index, visitId: Number(visit.id || 0) };
+    editSelection = { index, matchId: String(currentMatch().id), visitId: String(visit.id), latestId: String(visits[0].id), score: Number(visit.score || 0) };
     editValue = String(Number(visit.score || 0));
     const dialog = document.getElementById("visitEditDialog");
     if (!dialog) return;
@@ -333,6 +334,7 @@
 
   async function saveEditedVisit() {
     if (editBusy || !editSelection || hasPendingVisits()) return;
+    if (state.scoliaInput.turn || state.scoliaInput.pending.length) { showToast("Avslutt og bekreft pågående kastserie først."); return; }
     const score = Number(editValue || 0);
     const error = document.getElementById("visitEditError");
     if (!POSSIBLE.has(score)) {
@@ -343,13 +345,11 @@
     const match = currentMatch();
     const visits = (match?.recent_visits || []).slice(0, 4);
     const target = visits[editSelection.index];
-    if (!match || !target || Number(target.id || 0) !== editSelection.visitId) {
+    if (!match || !target || String(match.id) !== editSelection.matchId || String(target.id) !== editSelection.visitId || String(visits[0]?.id) !== editSelection.latestId || Number(target.score || 0) !== editSelection.score) {
       if (error) error.textContent = "Kampen har endret seg. Lukk og åpne kastet på nytt.";
       return;
     }
 
-    const affected = visits.slice(0, editSelection.index + 1);
-    const newerChronological = affected.slice(0, editSelection.index).reverse();
     const code = encodeURIComponent(currentKiosk()?.code || state.kioskCode || "");
     if (!code) return;
 
@@ -359,22 +359,11 @@
     if (error) error.textContent = "Oppdaterer kast …";
 
     try {
-      for (let index = 0; index <= editSelection.index; index += 1) {
-        state.snapshot = await api(`/kiosks/${code}/undo`, { method: "POST" });
-      }
-
-      state.snapshot = await api(`/kiosks/${code}/visit`, {
+      state.visitEpoch++;
+      state.snapshot = await api(`/kiosks/${code}/correct-visit`, {
         method: "POST",
-        body: { input_mode: "sum", score, darts_used: Number(target.darts_used || 3) },
+        body: { match_id: editSelection.matchId, visit_id: editSelection.visitId, expected_latest_visit_id: editSelection.latestId, expected_score: editSelection.score, score },
       });
-
-      for (const visit of newerChronological) {
-        state.snapshot = await api(`/kiosks/${code}/visit`, {
-          method: "POST",
-          body: { input_mode: "sum", score: Number(visit.score || 0), darts_used: Number(visit.darts_used || 3) },
-        });
-      }
-
       editSelection = null;
       document.getElementById("visitEditDialog")?.close();
       resetInput();
@@ -385,6 +374,7 @@
     } catch (cause) {
       console.error("Klarte ikke redigere kast", cause);
       if (error) error.textContent = `${cause?.message || "Kunne ikke oppdatere kastet."} Kontroller siste kast før dere fortsetter.`;
+      state.mutating = false;
       try { await loadState(); } catch (_) { /* keep visible error */ }
     } finally {
       editBusy = false;
@@ -396,7 +386,7 @@
   ensureUi();
   updateMatchUi();
   matchBaseline = matchSnapshot();
-  if (currentMatch()) snapshotSignature = JSON.stringify(state.snapshot);
+  if (currentMatch()) snapshotSignature = JSON.stringify([state.snapshot, state.scoliaInput?.turn?.darts || [], isManual()]);
 
   el?.recentVisits?.addEventListener("click", (event) => {
     const row = event.target.closest("[data-visit-index]");

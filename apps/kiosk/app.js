@@ -255,8 +255,8 @@ function renderVisits() {
 function renderMatch() {
   const kiosk = currentKiosk(), match = currentMatch(), player = currentPlayer(); showState("match", el.matchState); applyBranding(); setConnection(`Board ${kiosk.board_number} · live`, "good");
   el.playerAName.textContent = match.player_a.display_name; el.playerBName.textContent = match.player_b.display_name; el.playerARemaining.textContent = scoliaPreviewRemaining(match.player_a); el.playerBRemaining.textContent = scoliaPreviewRemaining(match.player_b); el.playerALegs.textContent = `${match.player_a.legs_won} legs`; el.playerBLegs.textContent = `${match.player_b.legs_won} legs`;
-  const aTurn = String(match.current_player_id) === String(match.player_a.id); el.playerABox.classList.toggle("active", aTurn); el.playerBBox.classList.toggle("active", !aTurn); el.playerATurn.classList.toggle("hidden", !aTurn); el.playerBTurn.classList.toggle("hidden", aTurn);
-  el.matchBoard.textContent = `Board ${kiosk.board_number}`; el.currentLeg.textContent = `Leg ${match.current_leg?.leg_number || 1}`; el.matchRound.textContent = roundLabel(match); el.throwingPlayer.textContent = player?.display_name || "—"; el.undoButton.disabled = state.mutating || hasPendingVisits();
+  const bust = !isManual() && Boolean(scoliaPreviewVisit()?.is_bust); const aTurn = String(match.current_player_id) === String(match.player_a.id); el.playerABox.classList.toggle("scolia-bust", aTurn && bust); el.playerBBox.classList.toggle("scolia-bust", !aTurn && bust); el.playerABox.classList.toggle("active", aTurn); el.playerBBox.classList.toggle("active", !aTurn); el.playerATurn.classList.toggle("hidden", !aTurn); el.playerBTurn.classList.toggle("hidden", aTurn);
+  el.matchBoard.textContent = `Board ${kiosk.board_number}`; el.currentLeg.textContent = `Leg ${match.current_leg?.leg_number || 1}`; el.matchRound.textContent = roundLabel(match); el.throwingPlayer.textContent = player?.display_name || "—"; el.undoButton.disabled = state.mutating || hasPendingVisits() || Boolean(state.scoliaInput.turn || state.scoliaInput.pending.length);
   el.manualScoring.classList.toggle("hidden", !isManual()); el.scoliaScoring.classList.toggle("hidden", isManual()); renderInput(); renderVisits(); renderSettings(); renderVisitQueueStatus();
 }
 function render() {
@@ -769,6 +769,7 @@ function resetScoliaInput() {
   if (state.scoliaInput?.timer != null) clearTimeout(state.scoliaInput.timer);
   state.scoliaInput = { code: state.kioskCode || "", sequence: 0, seen: false, lastAt: 0, turn: null, pending: [], timer: null };
 }
+window.bdRenderScoliaPreview = () => render();
 function notifyScoliaInput() {
   window.dispatchEvent(new CustomEvent("bd:scolia-input"));
 }
@@ -791,11 +792,14 @@ function scoliaDart(payload) {
   const value = Number(match?.[2]);
   return match && value >= 1 && value <= 20 ? { multiplier: match[1].toUpperCase(), value } : null;
 }
+function scoliaPreviewVisit(darts = state.scoliaInput.turn?.darts) {
+  if (!darts?.length || !currentMatch()) return null;
+  return optimisticVisitSnapshot(state.snapshot, { input_mode: "per_dart", darts_used: darts.length, darts })?.snapshot.match.recent_visits[0] || null;
+}
 function scoliaPreviewRemaining(player) {
   const turn = state.scoliaInput.turn;
   if (!turn || String(turn.playerId) !== String(player.id)) return player.remaining;
-  const visit = optimisticVisitSnapshot(state.snapshot, { input_mode: "per_dart", darts_used: turn.darts.length, darts: turn.darts })?.snapshot.match.recent_visits[0];
-  return visit?.remaining_after ?? player.remaining;
+  return scoliaPreviewVisit()?.remaining_after ?? player.remaining;
 }
 function confirmScoliaSnapshot(actual, expected) {
   if (!visitSnapshotMatches(actual, expected)) return false;
@@ -865,7 +869,7 @@ function handleScoliaInput(input) {
     const dart = scoliaDart(payload);
     if (!dart) return;
     if (!projection.turn) {
-      projection.turn = { matchId: match.id, playerId: match.current_player_id, darts: [] };
+      projection.turn = { matchId: match.id, playerId: match.current_player_id, darts: [], sequences: [] };
       state.visitEpoch++;
     }
     const turn = projection.turn;
@@ -876,6 +880,7 @@ function handleScoliaInput(input) {
       if (previous?.is_bust || previous?.remaining_after === 0) return;
     }
     turn.darts.push(dart);
+    turn.sequences.push(seq);
     projection.seen = true;
     render();
     notifyScoliaInput();
@@ -989,6 +994,18 @@ function renderSettings() {
     value.id = "queueStatusDetails";
     value.textContent = state.visitQueueConflict || state.visitStorageFailed ? state.visitQueueError : `${state.visitQueue.length} kast i lokal kø · automatisk synkronisering`;
     row.append(label,value);
+    el.settingsMeta.append(row);
+  }
+  if (kiosk?.scoring_mode === "scolia" && window.bdScoliaModeControl) {
+    const row = document.createElement("div");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "ghost-button";
+    const mode = window.bdScoliaModeControl();
+    button.textContent = mode.fallback ? "Bruk Scolia igjen" : "Tving manuell scoring";
+    button.disabled = state.mutating || hasPendingVisits() || mode.busy || (mode.fallback && !mode.available);
+    button.addEventListener("click", () => mode.change());
+    row.append(button);
     el.settingsMeta.append(row);
   }
   el.unpairButton.classList.toggle("hidden", !state.kioskCode);

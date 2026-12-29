@@ -372,3 +372,15 @@ body.scolia-live-active #undoButton {
     font-size: clamp(64px, 20vw, 96px);
   }
 }
+
+/* Physical turn stays highlighted in red until genuine takeout. */
+.player-card.active.scolia-bust{background:#b91c1c!important;border-color:#f87171!important;color:#fff!important;box-shadow:inset 0 0 0 4px #fca5a5!important}
+.player-card.active.scolia-bust :is(h2,strong,.remaining,.player-remaining,.muted){color:#fff!important}
+.player-card.active.scolia-bust .turn-indicator{background:#ef4444!important;color:#fff!important}
+.scolia-live-surface.is-bust .scolia-live-title>span{color:#dc2626;font-size:clamp(30px,5vw,56px);font-weight:900}
+.scolia-live-surface.is-bust .scolia-total{background:#fee2e2;border-color:#ef4444;color:#991b1b}
+button.scolia-dart-slot.has-dart{cursor:pointer;font:inherit;color:inherit;border:2px solid #94a3b8;min-height:80px}
+.scolia-dart-editor{width:min(90vw,420px);border:1px solid #cbd5e1;border-radius:18px;padding:24px;color:#0f172a;background:white}
+.scolia-dart-editor::backdrop{background:#0f172ab3}
+.scolia-dart-editor select{display:block;width:100%;font-size:26px;padding:12px;margin:8px 0;border:1px solid #94a3b8;border-radius:10px}
+.scolia-edit-actions{display:flex;gap:12px}.scolia-edit-actions button{flex:1;min-height:48px}

@@ -223,7 +223,8 @@ test("Platform v2 Scolia realtime path keeps takeout as the player-switch bounda
   assert.match(workspace, /type !== "TAKEOUT_FINISHED"/);
   assert.match(workspace, /setScoliaRealtimeDarts\(nextTurn\.darts\)/);
   assert.match(workspace, /optimisticManualSnapshot\(current, "per_dart", total, turn\.darts\)/);
-  assert.match(workspace, /scolia-seq-\$\{turn\.bridgeSequences\.join\("-"\)\}/);
+  assert.match(workspace, /scoliaPendingRef\.current\.push/);
+  assert.doesNotMatch(workspace, /enqueueScoliaRealtimeVisit/);
   assert.match(workspace, /manualQueueDepth > 0 \|\| scoliaTurnActive/);
   assert.match(bridge, /bridge_sequence: bridgeSequence/);
   assert.match(bridge, /kiosk_code: String\(route\.kiosk_code/);

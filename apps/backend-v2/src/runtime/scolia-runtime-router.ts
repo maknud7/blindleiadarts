@@ -222,7 +222,7 @@ export class ScoliaRuntimeRouter {
       });
     }
     if (action === "fallback") {
-      return ok({ board: await this.kioskRuntime.fallback(paired.club_id, paired.kiosk_id) });
+      return ok({ board: await this.processor.withBoardOperation(paired.kiosk_id, () => this.kioskRuntime.fallback(paired.club_id, paired.kiosk_id)) });
     }
     if (action === "reset-phase") {
       await this.kioskRuntime.resetPhase(paired.club_id, paired.kiosk_id);
@@ -233,8 +233,15 @@ export class ScoliaRuntimeRouter {
       if (body.reconciled !== true) {
         throw new DomainValidationError("scolia_reconciliation_required", "Bekreft avstemming før Scolia gjenopptas.", 409);
       }
-      await this.kioskRuntime.resume(paired.club_id, paired.kiosk_id);
-      return ok({ command: await this.commands.queueCommand(paired.club_id, paired.kiosk_id, "RESET_PHASE", {}, null) });
+      return await this.processor.withBoardOperation(paired.kiosk_id, async () => {
+        const fresh = await this.kioskUiState(paired.club_id, paired.kiosk_id);
+        const queue = objectValue(objectValue(fresh.board).queue);
+        if (["queued","processing","failed","dead_letter"].some(key => numberValue(queue[key]) > 0)) {
+          throw new DomainValidationError("scolia_queue_pending", "Vent til Scolia-køen er tømt før du gjenopptar automatisk scoring.", 409);
+        }
+        await this.kioskRuntime.resume(paired.club_id, paired.kiosk_id);
+        return ok({ command: await this.commands.queueCommand(paired.club_id, paired.kiosk_id, "RESET_PHASE", {}, null) });
+      });
     }
     if (action === "delete-throw") {
       const body = await readJsonObject(request);
@@ -242,7 +249,7 @@ export class ScoliaRuntimeRouter {
     }
     if (action === "correct-throw") {
       const body = await readJsonObject(request);
-      return ok(await this.processor.correctBufferedThrow(paired.club_id, paired.kiosk_id, body.throw_index, body.sector, null));
+      return ok(await this.processor.correctBufferedThrow(paired.club_id, paired.kiosk_id, body.throw_index, body.sector, null, body));
     }
     return null;
   }

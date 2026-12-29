@@ -145,7 +145,7 @@
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok || !payload?.ok) {
-        throw new Error(payload?.error?.message || `Scolia-feil (${response.status})`);
+        const error = new Error(payload?.error?.message || `Scolia-feil (${response.status})`); error.code = payload?.error?.code; error.status = response.status; throw error;
       }
       return payload.data;
     } finally {
@@ -243,7 +243,7 @@
     fallbackNotice.classList.remove("hidden");
 
     const available = isBoardAvailable(board);
-    const title = available ? "Scolia er online igjen" : "Scolia offline · manuell fallback";
+    const title = available ? "Manuell scoring aktiv" : "Scolia offline · manuell fallback";
     const text = available
       ? "Fortsett manuelt til scoren er kontrollert. Scolia overtar ikke igjen før du bekrefter avstemmingen."
       : "Kampen kan fortsette manuelt. Vi sjekker automatisk om Scolia kommer tilbake.";
@@ -380,15 +380,18 @@
     const showingBuffer = bufferDarts.length > 0;
     const darts = bufferDarts;
     const total = showingBuffer ? darts.reduce((sum, dart) => sum + dartScore(dart), 0) : null;
-    const title = showingBuffer ? "Kaster nå" : "Klar for kast";
+    const bust = showingBuffer && Boolean(scoliaPreviewVisit(darts)?.is_bust);
+    const title = bust ? "BUST" : showingBuffer ? "Kaster nå" : "Klar for kast";
+    surface.classList.toggle("is-bust", bust);
+    for (const card of document.querySelectorAll(".player-card")) card.classList.toggle("scolia-bust", bust && card.classList.contains("active"));
     const playerName = activePlayerName();
     const statusParts = [board?.board_status, board?.board_phase].filter(Boolean);
     const phaseText = statusParts.length ? statusParts.join(" · ") : "Klar";
     const warning = statusError || queueWarning(board);
-    const canUndo = showingBuffer || Boolean(lastVisit);
+    const canUndo = !showingBuffer && Boolean(lastVisit) && !state.scoliaInput.pending.length;
     const undoText = showingBuffer ? "↶ Angre siste pil" : "↶ Angre siste Scolia-kast";
-    const bust = false;
-    const metaText = showingBuffer
+
+    const metaText = bust ? "Ta ut pilene · trykk på en pil for å korrigere" : showingBuffer
       ? `${darts.length}/3 piler registrert${playerName ? ` · ${playerName}` : ""}`
       : "Kast når du er klar";
 
@@ -407,7 +410,7 @@
 
     const slots = [0, 1, 2].map((index) => {
       const dart = darts[index] || null;
-      return `<div class="scolia-dart-slot${dart ? " has-dart" : ""}"><span>Pil ${index + 1}</span><strong>${escapeHtml(dartLabel(dart))}</strong></div>`;
+      return dart ? `<button type="button" class="scolia-dart-slot has-dart" data-scolia-correct-index="${index}" ${mutating ? "disabled" : ""} aria-label="Korriger pil ${index + 1}"><span>Pil ${index + 1} · ✎</span><strong>${escapeHtml(dartLabel(dart))}</strong></button>` : `<div class="scolia-dart-slot"><span>Pil ${index + 1}</span><strong>—</strong></div>`;
     }).join("");
 
     surface.innerHTML = `
@@ -424,12 +427,92 @@
         </div>
       </div>
       <div class="scolia-live-footer">
-        <span class="scolia-live-hint">${warning ? `⚠ ${escapeHtml(warning)}` : (showingBuffer ? "Registreres automatisk fra skiva" : "Klar for neste kast")}</span>
+        <span class="scolia-live-hint">${warning ? `⚠ ${escapeHtml(warning)}` : (bust ? "BUST · Ta ut pilene" : showingBuffer ? "Trykk på registrert pil for å korrigere" : "Klar for neste kast")}</span>
         ${canUndo ? `<button type="button" class="ghost-button scolia-undo-button" data-scolia-live-undo ${mutating ? "disabled" : ""}>${undoText}</button>` : ""}
       </div>`;
 
+    surface.querySelectorAll("[data-scolia-correct-index]").forEach(button => button.addEventListener("click", () => openDartEditor(Number(button.dataset.scoliaCorrectIndex), darts)));
     const undo = surface.querySelector("[data-scolia-live-undo]");
     if (undo) undo.addEventListener("click", () => undoLast().catch((error) => showError(error.message)));
+  }
+
+  function openDartEditor(index, darts) {
+    if (mutating || state.mutating || !darts[index]) return;
+    const turn = state.scoliaInput.turn;
+    const match = currentMatch();
+    if (!match) return;
+    const expected = { expected_match_id: String(match.id), expected_player_id: String(match.current_player_id) };
+    if (turn?.sequences?.[index] != null) expected.expected_bridge_sequence = turn.sequences[index];
+    // A stale status-only buffer is not enough to identify a physical dart.
+    if (expected.expected_bridge_sequence == null) { showToast("Vent på live-kastet, eller korriger kastsummen etter at pilene er tatt ut."); return; }
+    const dialog = document.createElement("dialog");
+    dialog.className = "scolia-dart-editor";
+    const choices = ["None", "25", "Bull", ...["S", "D", "T"].flatMap(m => Array.from({length:20}, (_,i) => m+(i+1)))];
+    const dart = darts[index];
+    const selected = String(dart.value).toUpperCase() === "BULL" ? (dart.multiplier === "D" ? "Bull" : "25") : Number(dart.value) === 0 ? "None" : dart.multiplier + dart.value;
+    dialog.innerHTML = `<h2>Korriger pil ${index+1}</h2><p>Ikke ta ut pilene før korrigeringen er lagret.</p><label>Riktig felt <select>${choices.map(value => `<option value="${value}" ${value===selected ? "selected" : ""}>${value==="None" ? "Bom (0)" : value==="Bull" ? "Bull (50)" : value}</option>`).join("")}</select></label><p class="scolia-edit-status" aria-live="polite"></p><div class="scolia-edit-actions"><button type="button" class="ghost-button">Avbryt</button><button type="button" class="confirm-button">Lagre</button></div>`;
+    document.body.append(dialog);
+    const [cancel, save] = dialog.querySelectorAll("button");
+    const select = dialog.querySelector("select"), status = dialog.querySelector(".scolia-edit-status");
+    dialog.addEventListener("close", () => dialog.remove());
+    dialog.addEventListener("cancel", event => { if (save.disabled) event.preventDefault(); });
+    cancel.onclick = () => dialog.close();
+    save.onclick = async () => {
+      if (state.scoliaInput.turn !== turn || String(currentMatch()?.id) !== expected.expected_match_id) { status.textContent = "Kastserien er avsluttet. Korriger siste kast i historikken."; return; }
+      save.disabled = cancel.disabled = select.disabled = true;
+      status.textContent = "Lagrer korrigering …";
+      mutating = true;
+      try {
+        let result;
+        for (let attempt = 0; attempt < 6; attempt++) {
+          if (state.scoliaInput.turn !== turn) throw Error("Kastserien er avsluttet. Kontroller siste kast.");
+          try { result = await runtimeAction("correct-throw", { throw_index:index, sector:select.value, ...expected }); break; }
+          catch (error) { if (attempt === 5 || !["scolia_no_buffered_throw","scolia_buffer_not_ready"].includes(error.code)) throw error; status.textContent = "Venter på registrering av pilen …"; await new Promise(resolve => setTimeout(resolve, 1000)); }
+        }
+        if (state.scoliaInput.turn !== turn) throw Error("Pilen ble korrigert, men kastserien er avsluttet. Kontroller siste kast.");
+        turn.darts[index] = result.dart;
+        lastFingerprint = "";
+        dialog.close();
+        window.dispatchEvent(new CustomEvent("bd:scolia-input"));
+        // Call the main kiosk renderer (the surface renderer is local).
+        window.bdRenderScoliaPreview?.();
+        showToast("Pilen er korrigert.");
+      } catch(error) { status.textContent = error.message; }
+      finally { mutating = false; save.disabled = cancel.disabled = select.disabled = false; lastFingerprint = ""; if(current) render(current); }
+    };
+    dialog.showModal();
+  }
+
+  let modeChangeEpoch = 0;
+  async function reconcileManualBoundary(data) {
+    if (!fallbackActive(data?.board)) return;
+    // Never carry an unconfirmed live buffer into manual scoring.
+    const projection = state.scoliaInput;
+    if (!projection.turn && !projection.pending.length) return;
+    const snapshot = await api(`/kiosks/${encodeURIComponent(state.kioskCode)}/state`);
+    state.visitEpoch++;
+    state.snapshot = snapshot;
+    state.visitFinalPending = false;
+    resetScoliaInput();
+    resetInput();
+  }
+
+  async function forceManual() {
+    if (mutating || state.mutating || hasPendingVisits() || testLeasePending()) return;
+    if (!window.confirm("Bytte til manuell scoring? Bekreftede kast beholdes. En uferdig kastserie må kontrolleres og registreres manuelt. Ta ut pilene.")) return;
+    mutating = true; state.mutating = true; modeChangeEpoch++;
+    try {
+      const data = await runtimeAction("fallback");
+      if (!fallbackActive(data?.board)) throw Error("Manuell scoring er ikke bekreftet.");
+      const next = { ...current, board: data.board };
+      await reconcileManualBoundary(next);
+      current = next;
+      render(current);
+      window.bdRenderScoliaPreview?.();
+      closeSettings();
+      showToast("Manuell scoring er aktiv.");
+    } catch(error) { showToast(error.message); }
+    finally { mutating = false; state.mutating = false; lastFingerprint = ""; if (current) render(current); renderSettings(); }
   }
 
   function showError(message) {
@@ -445,7 +528,7 @@
   }
 
   async function resumeScolia() {
-    if (mutating || !current?.board || !fallbackActive(current.board)) return;
+    if (mutating || state.mutating || hasPendingVisits() || !current?.board || !fallbackActive(current.board)) return;
     if (!isBoardAvailable(current.board)) {
       fallbackError = "Scolia er fortsatt offline.";
       lastFingerprint = "";
@@ -454,16 +537,23 @@
     }
     if (!window.confirm("Har du kontrollert at scoren på skjermen er riktig? Scolia vil overta automatisk scoring igjen.")) return;
 
-    mutating = true;
+    mutating = true; state.mutating = true; modeChangeEpoch++;
     fallbackError = "";
     lastFingerprint = "";
     render(current);
     try {
-      const data = await runtimeAction("resume", { reconciled: true });
-      if (data?.board) current = { ...current, board: data.board };
-      await poll({ force: true });
+      if (Number(current.board?.queue?.queued || 0) + Number(current.board?.queue?.processing || 0) > 0) throw Error("Vent til Scolia-køen er tømt.");
+      await runtimeAction("resume", { reconciled: true });
+      const fresh = await request("status");
+      if (fallbackActive(fresh.board)) throw Error("Scolia er ikke bekreftet aktiv.");
+      state.snapshot = await api(`/kiosks/${encodeURIComponent(state.kioskCode)}/state`);
+      resetScoliaInput(); resetInput();
+      current = fresh;
+      render(current);
+      window.bdRenderScoliaPreview?.();
+      closeSettings();
     } finally {
-      mutating = false;
+      mutating = false; state.mutating = false;
       lastFingerprint = "";
       if (current) render(current);
     }
@@ -491,14 +581,19 @@
   }
 
   async function poll({ force = false } = {}) {
-    if (polling) return;
+    if (polling || (!force && mutating)) return;
     polling = true;
+    const epoch = modeChangeEpoch;
     try {
       const data = await request("status");
+      if (epoch !== modeChangeEpoch) return;
       consecutiveErrors = 0;
       statusError = "";
       data.board = await maybeAutoFallback(data.board);
+      if (epoch !== modeChangeEpoch) return;
+      if (fallbackActive(data.board)) await reconcileManualBoundary(data);
       render(data);
+      if (fallbackActive(data.board)) window.bdRenderScoliaPreview?.();
     } catch (error) {
       consecutiveErrors += 1;
       // Never hide the last known Scolia/fallback view on temporary GET
@@ -518,6 +613,7 @@
 
   // Read-only bridge input: render synchronously, independently of the slow
   // status poll. Explicit lease/fallback gates still take precedence.
+  window.bdScoliaModeControl = () => ({ fallback: fallbackActive(current?.board), available: isBoardAvailable(current?.board), busy: mutating || autoFallbackBusy, change: () => (fallbackActive(current?.board) ? resumeScolia() : forceManual()).catch(error => showToast(error.message)) });
   window.bdScoliaLiveInputAllowed = () => shouldPollScolia() && !testLeasePending() && !fallbackActive(current?.board);
   window.addEventListener("bd:scolia-input", () => {
     if (!current?.board && typeof currentKiosk === "function" && currentKiosk()?.scoring_mode === "scolia") {

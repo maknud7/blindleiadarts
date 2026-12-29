@@ -91,3 +91,38 @@ test("takeout cannot finalize a buffered visit during manual fallback",async()=>
  assert.equal(result.status,"ignored");
  assert.deepEqual(calls,["status"]);
 });
+
+test("third dart and bust remain correctable until genuine takeout; one canonical writer",async()=>{
+ const board={mode:"live",fallback_active:0,needs_reconciliation:0,turn_locked_until_takeout:0};
+ const context={match_id:"964",player_id:"11",remaining:40};
+ let buffer=null;const writes=[],commands=[];
+ const bridge={
+   async readThrowState(){return {board,context,buffer:structuredClone(buffer)};},
+   async boardContext(){return board;},
+   async getVisitBuffer(){return structuredClone(buffer);},
+   async saveVisitBuffer(value){buffer=structuredClone(value);},
+   async clearVisitBuffer(){buffer=null;},
+   async scoringContext(){return context;},
+   async updateRuntimeStatus(){},
+   async setTurnLocked(){},
+   async findVisitByRequestKey(){return "71";},
+   async queueCommand(...args){commands.push(args);return {};},
+ };
+ const processor=new ScoliaEventProcessor(bridge,{async recordVisit(value){writes.push(value);return {kind:"duplicate"};}});
+ let sequence=100;const input=(type,payload)=>processor.processEvent({id:String(++sequence),kiosk_id:"4",club_id:"1",match_id:"964",event_type:type,provider_event_id:String(sequence),payload:{bridgeSequence:sequence,payload}});
+ const bust=await input("THROW_DETECTED",{sector:"T20"});
+ assert.equal(bust.meta.is_bust,true);assert.equal(writes.length,0);
+ assert.equal((await input("THROW_DETECTED",{sector:"S20"})).status,"ignored");
+ await assert.rejects(()=>processor.correctBufferedThrow("1","4",0,"S5",null,{expected_match_id:"965"}),/Kastserien er endret/);
+ const corrected=await processor.correctBufferedThrow("1","4",0,"S5",null,{expected_match_id:"964",expected_player_id:"11",expected_bridge_sequence:101});
+ assert.equal(corrected.dart.score,5);assert.equal(commands.length,1);
+ await input("THROW_DETECTED",{sector:"S5"});
+ await input("THROW_DETECTED",{sector:"D15"});
+ assert.equal(writes.length,0);assert.equal(buffer.darts.length,3);
+ await processor.correctBufferedThrow("1","4",2,"S10",null,{expected_bridge_sequence:104});
+ await input("TAKEOUT_FINISHED",{falseTakeout:true});assert.equal(writes.length,0);
+ await processor.recordScoliaVisit("4",{request_id:"scolia-seq-101-103-104"});assert.equal(writes.length,0);
+ await input("TAKEOUT_FINISHED",{falseTakeout:false});assert.equal(writes.length,1);assert.equal(buffer,null);
+ assert.deepEqual(writes[0].payload.darts,[{multiplier:"S",value:5},{multiplier:"S",value:5},{multiplier:"S",value:10}]);
+ await input("TAKEOUT_FINISHED",{});assert.equal(writes.length,1);
+});

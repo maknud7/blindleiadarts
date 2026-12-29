@@ -76,3 +76,16 @@ test("manual and fallback modes reject raw physical input",()=>{
  event("THROW_DETECTED",{sector:"T20"});
  assert.equal(ctx.scoliaLiveDarts(),null);
 });
+test("a corrected bust immediately clears the optimistic bust before takeout",()=>{
+ const {ctx,state,event}=setup(40,501);
+ event("THROW_DETECTED",{sector:"T20"});
+ assert.equal(ctx.scoliaPreviewVisit().is_bust,1);
+ state.scoliaInput.turn.darts[0]={multiplier:"S",value:5};
+ assert.equal(ctx.scoliaPreviewVisit().is_bust,0);
+ assert.equal(ctx.scoliaPreviewRemaining(state.snapshot.match.player_a),35);
+ event("THROW_DETECTED",{sector:"S5"});
+ assert.equal(ctx.scoliaLiveDarts().length,2);
+ event("TAKEOUT_FINISHED");
+ assert.equal(state.snapshot.match.player_a.remaining,30);
+ assert.equal(state.snapshot.match.current_player_id,2);
+});

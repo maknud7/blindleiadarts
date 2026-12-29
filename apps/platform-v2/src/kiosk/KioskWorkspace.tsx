@@ -220,6 +220,16 @@ function optimisticManualSnapshot(
   };
 }
 
+function scoliaSnapshotMatches(actual:KioskSnapshot, expected:KioskSnapshot):boolean {
+  const a=actual.match,b=expected.match;
+  if(!b)return false;
+  if(b.status==="completed")return !a || String(a.id)!==String(b.id) || a.status==="completed";
+  if(!a||String(a.id)!==String(b.id)||String(a.current_player_id)!==String(b.current_player_id)||Number(a.current_leg)!==Number(b.current_leg))return false;
+  if(!(["player_a","player_b"] as const).every(key=>Number(a[key].remaining)===Number(b[key].remaining)&&Number(a[key].legs_won)===Number(b[key].legs_won)))return false;
+  const av=a.recent_visits?.[0],bv=b.recent_visits?.[0];
+  return Boolean(av&&bv&&av.player_name===bv.player_name&&Number(av.score)===Number(bv.score)&&Number(av.is_bust)===Number(bv.is_bust)&&Number(av.remaining_after)===Number(bv.remaining_after));
+}
+
 function readPlayerInputModes(): InputModeMap {
   const raw = read("kioskPlayerInputModes");
   if (!raw) return {};
@@ -302,6 +312,12 @@ export function KioskWorkspace() {
   const mounted = useRef(true);
   const snapshotRef = useRef<KioskSnapshot | null>(null);
   const scoliaTurnRef = useRef<ScoliaRealtimeTurn | null>(null);
+  const scoliaPendingRef = useRef<Array<{snapshot:KioskSnapshot; at:number}>>([]);
+  const [scoliaPendingCount,setScoliaPendingCount] = useState(0);
+  const [dartEdit,setDartEdit] = useState<{turn:ScoliaRealtimeTurn; index:number; sector:string}|null>(null);
+  const [dartEditError,setDartEditError] = useState("");
+  const [dartEditBusy,setDartEditBusy] = useState(false);
+  const scoliaControlBusy = useRef(false);
   const scoliaLastSequenceRef = useRef(0);
   const manualQueueRef = useRef<PendingManualVisit[]>([]);
   const manualQueueRunning = useRef(false);
@@ -333,7 +349,7 @@ export function KioskWorkspace() {
   const effectiveScoringMode = !scoliaConfigured ? "manual" : scolia.leasePending ? "scolia-pending" : scolia.leaseFallback ? "manual" : (scolia.effectiveScoringMode || "scolia");
 
   const handleScoliaRealtimeInput = useCallback((input: ScoliaRealtimeMessage) => {
-    if (!scoliaConfigured) return;
+    if (!scoliaConfigured || scoliaControlBusy.current) return;
     const message = input.message;
     if (!message || typeof message !== "object") return;
     const type = String(message.type || "").toUpperCase();
@@ -424,7 +440,8 @@ export function KioskWorkspace() {
       });
     }
 
-    enqueueScoliaRealtimeVisit(turn);
+    scoliaPendingRef.current.push({snapshot:optimistic,at:Date.now()});
+    setScoliaPendingCount(scoliaPendingRef.current.length);
   }, [scoliaConfigured]);
 
   const { connected: scoliaRealtimeConnected } = useScoliaRealtimeInput({
@@ -455,10 +472,21 @@ export function KioskWorkspace() {
       manualQueueRef.current.length === 0 &&
       !manualQueueRunning.current &&
       !manualQueuePaused.current &&
-      !scoliaTurnRef.current;
+      !scoliaTurnRef.current && !scoliaControlBusy.current;
     try {
       const data = await api<KioskSnapshot>(`/kiosks/${encodeURIComponent(code)}/state`, { kioskToken: token });
       if (isCurrentRead()) {
+        const pending = scoliaPendingRef.current;
+        if (pending.length) {
+          let confirmed = -1;
+          for (let i = pending.length - 1; i >= 0; i--) {
+            if (scoliaSnapshotMatches(data, pending[i]!.snapshot)) { confirmed = i; break; }
+          }
+          if (confirmed >= 0) pending.splice(0,confirmed+1);
+          if (pending.length && Date.now()-pending[0]!.at < 30000) { setScoliaPendingCount(pending.length); return; }
+          if (pending.length) { pending.length=0; setScoliaRealtimeSeen(false); if(data.match?.status==="in_progress") setCompletion(null); }
+          setScoliaPendingCount(0);
+        }
         const previous = lastActiveMatchRef.current;
         if (!data.match && previous?.id && String(previous.status || "") === "in_progress" && !completion && Number(previous.id) !== dismissedCompletedMatchRef.current) {
           setCompletion({
@@ -503,6 +531,21 @@ export function KioskWorkspace() {
     setScoliaRealtimeDarts([]);
     setScoliaRealtimeSeen(false);
   }, [kioskCode, match?.id, effectiveScoringMode]);
+  useEffect(() => {
+    if (!scolia.fallbackActive || !kioskCode) return;
+    let cancelled = false;
+    scoliaControlBusy.current = true;
+    setBusy(true);
+    stateMutationEpochRef.current++;
+    void api<KioskSnapshot>(`/kiosks/${encodeURIComponent(kioskCode)}/state`,{kioskToken}).then(data => {
+      if(cancelled) return;
+      scoliaTurnRef.current=null; scoliaPendingRef.current=[]; setScoliaPendingCount(0);
+      snapshotRef.current=data; setSnapshot(data); setScoliaRealtimeDarts([]); setScoliaTurnActive(false); setScoliaRealtimeSeen(false);
+      if(data.match?.status==="in_progress") setCompletion(null);
+      resetInput();
+    }).catch(cause=>{if(!cancelled) setManualQueueError("Kontroller score før manuell scoring: "+text(cause));}).finally(()=>{if(!cancelled){scoliaControlBusy.current=false;setBusy(false);}});
+    return ()=>{cancelled=true;scoliaControlBusy.current=false;};
+  }, [scolia.fallbackActive,kioskCode,kioskToken]);
 
   useEffect(() => {
     if (scoliaRealtimeConnected) return;
@@ -593,7 +636,7 @@ export function KioskWorkspace() {
     const handle = window.setInterval(() => {
       if (busy || manualQueueDepth > 0 || scoliaTurnActive || score !== "" || darts.length > 0 || checkoutScore !== null) return;
       if (kioskCode) {
-        if (completion || statePollInFlight.current) return;
+        if ((completion && !scoliaPendingRef.current.length) || statePollInFlight.current) return;
         statePollInFlight.current=true;
         void loadState().finally(()=>{statePollInFlight.current=false;});
       }
@@ -619,20 +662,20 @@ export function KioskWorkspace() {
   }, [match?.id, match?.status, match?.current_leg, match?.current_player_id, match?.player_a?.legs_won, match?.player_b?.legs_won]);
 
   useEffect(() => {
-    if (!completion || manualQueueDepth > 0 || manualQueueError) return;
+    if (!completion || manualQueueDepth > 0 || scoliaPendingRef.current.length || manualQueueError) return;
     void refreshPostMatchState();
-  }, [completion?.matchId, manualQueueDepth, manualQueueError, kioskCode]);
+  }, [completion?.matchId, manualQueueDepth, scoliaPendingCount, manualQueueError, kioskCode]);
 
   // Result verification is a server decision. Never count down or claim
   // another match while the last visit/result remains unconfirmed.
   useEffect(() => {
-    if (!completion || completion.confirmed || manualQueueDepth > 0 || manualQueueError) return;
+    if (!completion || completion.confirmed || manualQueueDepth > 0 || scoliaPendingRef.current.length || manualQueueError) return;
     const handle = window.setInterval(() => void refreshPostMatchState(), 2000);
     return () => window.clearInterval(handle);
-  }, [completion?.matchId, completion?.confirmed, manualQueueDepth, manualQueueError, kioskCode]);
+  }, [completion?.matchId, completion?.confirmed, manualQueueDepth, scoliaPendingCount, manualQueueError, kioskCode]);
 
   useEffect(() => {
-    if (!completion?.confirmed || manualQueueDepth > 0 || manualQueueError) return;
+    if (!completion?.confirmed || manualQueueDepth > 0 || scoliaPendingRef.current.length || manualQueueError) return;
     if (completion.remainingSeconds <= 0) {
       void finishCompletion(false);
       return;
@@ -644,7 +687,7 @@ export function KioskWorkspace() {
       });
     }, 1000);
     return () => window.clearTimeout(handle);
-  }, [completion?.matchId, completion?.confirmed, completion?.remainingSeconds, manualQueueDepth, manualQueueError]);
+  }, [completion?.matchId, completion?.confirmed, completion?.remainingSeconds, manualQueueDepth, scoliaPendingCount, manualQueueError]);
 
   useEffect(() => {
     // Do not issue a canonical next-match mutation before the initial
@@ -655,7 +698,7 @@ export function KioskWorkspace() {
     attempt();
     const handle = window.setInterval(attempt, 2500);
     return () => window.clearInterval(handle);
-  }, [kioskCode, Boolean(snapshot?.kiosk), completion?.matchId, match?.id, busy, manualQueueDepth, manualQueueError]);
+  }, [kioskCode, Boolean(snapshot?.kiosk), completion?.matchId, match?.id, busy, manualQueueDepth, scoliaPendingCount, manualQueueError]);
 
   async function selectTestBoard(board: TestBoard) {
     setBusy(true);
@@ -947,42 +990,6 @@ export function KioskWorkspace() {
     }
   }
 
-  function enqueueScoliaRealtimeVisit(turn: ScoliaRealtimeTurn) {
-    if (!kioskCode || turn.darts.length === 0) return;
-    if (turn.bridgeSequences.length !== turn.darts.length) {
-      setManualQueueError("Scolia-kastet mangler sikker eventrekkefølge. Oppdater status før dere fortsetter.");
-      return;
-    }
-
-    const firstSequence = turn.bridgeSequences[0] || Date.now();
-    const lastSequence = turn.bridgeSequences[turn.bridgeSequences.length - 1] || firstSequence;
-    const requestId = `scolia-seq-${turn.bridgeSequences.join("-")}`;
-    const pending: PendingManualVisit = {
-      requestId,
-      clientTimestampMs: firstSequence,
-      sequence: lastSequence,
-      endpoint: "scolia",
-      body: {
-        request_id: requestId,
-        input_mode: "per_dart",
-        darts_used: turn.darts.length,
-        darts: turn.darts,
-        client_timestamp_ms: firstSequence,
-        client_sequence: lastSequence,
-      },
-      optimisticMode: "per_dart",
-      optimisticScore: turn.darts.reduce((sum, dart) => sum + manualDartScore(dart), 0),
-      optimisticDarts: [...turn.darts],
-    };
-
-    manualQueueRef.current = [...manualQueueRef.current, pending].sort((a, b) =>
-      a.clientTimestampMs === b.clientTimestampMs
-        ? a.sequence - b.sequence
-        : a.clientTimestampMs - b.clientTimestampMs
-    );
-    setManualQueueDepth(manualQueueRef.current.length);
-    if (!manualQueuePaused.current) void drainManualVisitQueue();
-  }
 
   function submitSumVisit(value: number, dartsUsed = 3) {
     if (Number(throwing?.remaining || 0) === value && dartsUsed < minimumCheckoutDarts(value)) {
@@ -1045,8 +1052,47 @@ export function KioskWorkspace() {
     setDarts((current) => [...current, { multiplier: nextMultiplier, value }]);
   }
 
+  function openDartEditor(index:number) {
+    const turn=scoliaTurnRef.current, dart=turn?.darts[index];
+    if(!turn || !dart || turn.bridgeSequences[index]==null) {setError("Vent på live-kastet, eller korriger kastsummen etter takeout.");return;}
+    const sector=dart.value==="BULL" ? (dart.multiplier==="D"?"Bull":"25") : dart.value===0?"None":dart.multiplier+String(dart.value);
+    setDartEdit({turn,index,sector});setDartEditError("");
+  }
+  async function saveDartEdit() {
+    if(!dartEdit || dartEditBusy) return;
+    const {turn,index,sector}=dartEdit, seq=turn.bridgeSequences[index];
+    const isCurrent=()=>{const live=scoliaTurnRef.current;return live?.matchId===turn.matchId && live.playerId===turn.playerId && live.bridgeSequences[index]===seq;};
+    if(!isCurrent()){setDartEditError("Kastserien er avsluttet. Rediger siste kast.");return;}
+    setDartEditBusy(true);setDartEditError("Lagrer korrigering …");
+    try{
+      let result:{dart:ManualDart}|undefined;
+      for(let attempt=0;attempt<6;attempt++){
+        if(!isCurrent())throw Error("Kastserien er avsluttet. Kontroller siste kast.");
+        try {result=await api<{dart:ManualDart}>(`/kiosks/${encodeURIComponent(kioskCode)}/scolia/correct-throw`,{method:"POST",kioskToken,body:{throw_index:index,sector,expected_match_id:turn.matchId,expected_player_id:turn.playerId,expected_bridge_sequence:seq}});break;}
+        catch(cause){if(attempt===5 || !(cause instanceof ApiError) || cause.status!==409 || !["scolia_no_buffered_throw","scolia_buffer_not_ready"].includes(cause.code))throw cause;setDartEditError("Venter på registrering av pilen …");await new Promise(resolve=>setTimeout(resolve,1000));}
+      }
+      const live=scoliaTurnRef.current;
+      if(!result || !live || !isCurrent())throw Error("Kontroller det sist registrerte kastet.");
+      const next={...live,darts:live.darts.map((dart,i)=>i===index?result!.dart:dart)};
+      scoliaTurnRef.current=next;setScoliaRealtimeDarts(next.darts);setDartEdit(null);
+    }catch(cause){setDartEditError(text(cause));}finally{setDartEditBusy(false);}
+  }
+  async function changeScoliaMode() {
+    if (busy || manualQueueDepth || scoliaControlBusy.current) return;
+    const resume=scolia.fallbackActive;
+    if (!window.confirm(resume ? "Er score kontrollert og skiva tom? Scolia overtar automatisk." : "Bytte til manuell scoring? Bekreftede kast beholdes. Kontroller og registrer eventuell uferdig kastserie manuelt. Ta ut pilene.")) return;
+    setBusy(true);scoliaControlBusy.current=true;stateMutationEpochRef.current++;
+    try {
+      if(resume) await scolia.resume(); else await scolia.forceFallback();
+      const data=await api<KioskSnapshot>(`/kiosks/${encodeURIComponent(kioskCode)}/state`,{kioskToken});
+      scoliaTurnRef.current=null;scoliaPendingRef.current=[];setScoliaPendingCount(0);
+      snapshotRef.current=data;setSnapshot(data);setScoliaRealtimeDarts([]);setScoliaRealtimeSeen(false);setScoliaTurnActive(false);
+      resetInput();setSettingsOpen(false);
+    }catch(cause){setError(text(cause));}finally{scoliaControlBusy.current=false;setBusy(false);}
+  }
+
   function openVisitEditor(index: number) {
-    if (busy || manualQueueDepth > 0 || String(kiosk?.scoring_mode || "manual") === "scolia") return;
+    if (busy || manualQueueDepth > 0 || scoliaTurnRef.current || scoliaPendingRef.current.length) return;
     const visit = recentEditableVisits()[index];
     if (!visit?.id) return;
     setVisitEditIndex(index);
@@ -1075,7 +1121,7 @@ export function KioskWorkspace() {
   }
 
   async function saveVisitEdit() {
-    if (busy || manualQueueDepth > 0 || visitEditIndex === null || visitEditId === null || !kioskCode) return;
+    if (busy || manualQueueDepth > 0 || scoliaTurnRef.current || scoliaPendingRef.current.length || visitEditIndex === null || visitEditId === null || !kioskCode) return;
     const correctedScore = Number(visitEditValue || 0);
     if (!POSSIBLE_VISIT_SCORES.has(correctedScore)) {
       setVisitEditError("Denne summen kan ikke oppnås med tre piler.");
@@ -1237,13 +1283,14 @@ export function KioskWorkspace() {
       {view === "idle" && kiosk && <div className="kiosk-hero"><span className="pill good"><span className="dot" />Klar</span><p>{kiosk.club?.name || "Blindleia Dartklubb"}</p><h1>Skive {kiosk.board_number}</h1>{snapshot?.active_tournament?.name ? <><span className="pill">{snapshot.active_tournament.name}</span><p>Venter på kamp i aktiv turnering</p></> : <><span className="pill">Ingen aktiv turnering</span><p>Skiva er klar, men er ikke med i en aktiv turnering akkurat nå.</p></>}</div>}
       {view === "completed" && completion && kiosk && <CompletionView completion={completion} board={kiosk.board_number} busy={busy || nextMatchBusy.current} onNext={() => void finishCompletion(true)} />}
       {view === "assigned" && match && kiosk && <AssignedView key={String(match.id)} match={match} board={kiosk.board_number} busy={busy} onStart={startMatch} />}
-      {view === "match" && match && kiosk && <MatchView match={match} board={kiosk.board_number} scoringMode={effectiveScoringMode} scoliaConnected={Boolean(scolia.automatic && scolia.available)} scoliaBoard={scoliaRealtimeSeen ? { ...(scolia.board || {}), buffer: { match_id: Number(match.id), player_id: Number(match.current_player_id), darts: scoliaRealtimeDarts } } as ScoliaRuntimeBoard : scolia.board} lastScoliaVisit={null} inputMode={inputMode} multiplier={multiplier} darts={darts} score={score} busy={busy || Boolean(scolia.busy) || Boolean(manualQueueError)} manualQueueDepth={manualQueueDepth} onMode={setManualMode} onMultiplier={setMultiplier} onDart={addDart} onDartBack={() => setDarts((current) => current.slice(0, -1))} onDartSubmit={() => void submitDartVisit()} onScore={setScore} onSubmit={submitScore} onUndo={() => void undo()} onEditVisit={openVisitEditor} visitEditingAllowed={String(kiosk?.scoring_mode || "manual") !== "scolia"} />}
+      {view === "match" && match && kiosk && <MatchView match={match} board={kiosk.board_number} scoringMode={effectiveScoringMode} scoliaConnected={Boolean(scolia.automatic && scolia.available)} scoliaBoard={scoliaRealtimeSeen ? { ...(scolia.board || {}), buffer: { match_id: Number(match.id), player_id: Number(match.current_player_id), darts: scoliaRealtimeDarts } } as ScoliaRuntimeBoard : scolia.board} lastScoliaVisit={null} inputMode={inputMode} multiplier={multiplier} darts={darts} score={score} busy={busy || Boolean(scolia.busy) || Boolean(manualQueueError)} manualQueueDepth={manualQueueDepth+scoliaPendingCount} onMode={setManualMode} onMultiplier={setMultiplier} onDart={addDart} onDartBack={() => setDarts((current) => current.slice(0, -1))} onDartSubmit={() => void submitDartVisit()} onScore={setScore} onSubmit={submitScore} onUndo={() => void undo()} onEditVisit={openVisitEditor} visitEditingAllowed={!scoliaTurnActive && !scoliaPendingCount} onCorrectDart={openDartEditor} />}
     </section></main>
 
-    {settingsOpen && <SettingsDialog onResetScoliaPhase={view === "match" && scolia.automatic && scolia.available ? () => void scolia.resetPhase() : undefined} scoliaBusy={Boolean(scolia.busy)} scoliaStatus={scoliaConfigured ? (scolia.available ? (scolia.board?.physical_board_status || scolia.board?.board_status || "Online") : "Ikke tilkoblet") : undefined} isTest={effectiveTestMode} hasKiosk={Boolean(kioskCode)} busy={busy} safeLayout={safeLayout} onToggleSafeLayout={() => { const next = !safeLayout; setSafeLayout(next); write("kioskSafeLayout", next ? "1" : null); }} manualQueueDepth={manualQueueDepth} manualQueueError={manualQueueError} onRefreshStatus={() => void refreshManualStatus()} onClose={() => setSettingsOpen(false)} onReload={() => window.location.reload()} onReset={() => void resetTerminal()} onExitTest={() => void leaveTestMode()} />}
+    {settingsOpen && <SettingsDialog onChangeScoliaMode={scoliaConfigured && !scolia.leasePending ? () => void changeScoliaMode() : undefined} fallbackActive={scolia.fallbackActive} scoliaAvailable={scolia.available} onResetScoliaPhase={view === "match" && scolia.automatic && scolia.available ? () => void scolia.resetPhase() : undefined} scoliaBusy={Boolean(scolia.busy)} scoliaStatus={scoliaConfigured ? (scolia.available ? (scolia.board?.physical_board_status || scolia.board?.board_status || "Online") : "Ikke tilkoblet") : undefined} isTest={effectiveTestMode} hasKiosk={Boolean(kioskCode)} busy={busy} safeLayout={safeLayout} onToggleSafeLayout={() => { const next = !safeLayout; setSafeLayout(next); write("kioskSafeLayout", next ? "1" : null); }} manualQueueDepth={manualQueueDepth} manualQueueError={manualQueueError} onRefreshStatus={() => void refreshManualStatus()} onClose={() => setSettingsOpen(false)} onReload={() => window.location.reload()} onReset={() => void resetTerminal()} onExitTest={() => void leaveTestMode()} />}
 
     {checkoutScore !== null && <div className="login-shell kiosk-dialog-overlay"><div className="login-card kiosk-dialog-card" role="dialog" aria-modal="true" aria-label="Antall checkout-piler"><span className="pill good">Checkout · {checkoutScore}</span><h1>Hvor mange piler?</h1><p>Velg antall piler som faktisk ble kastet. Denne summen krever minst {minimumCheckoutDarts(checkoutScore)} {minimumCheckoutDarts(checkoutScore) === 1 ? "pil" : "piler"}. Ved «Per pil» registreres antallet automatisk.</p><div className="grid three">{[1, 2, 3].map((used) => <button key={used} className="button" disabled={busy || used < minimumCheckoutDarts(checkoutScore)} title={used < minimumCheckoutDarts(checkoutScore) ? "Umulig checkout med så få piler" : undefined} onClick={() => submitSumVisit(checkoutScore, used)}>{used} pil{used > 1 ? "er" : ""}</button>)}</div><button className="button secondary" onClick={() => setCheckoutScore(null)}>Avbryt</button></div></div>}
 
+    {dartEdit && <div className="visit-edit-overlay-v2"><section className="visit-edit-dialog-v2" role="dialog" aria-modal="true" aria-label="Korriger pil"><h2>Korriger pil {dartEdit.index+1}</h2><p>Ikke ta ut pilene før korrigeringen er lagret.</p><label>Riktig felt <select className="scolia-sector-select" disabled={dartEditBusy} value={dartEdit.sector} onChange={event=>setDartEdit({...dartEdit,sector:event.target.value})}>{["None","25","Bull",...["S","D","T"].flatMap(m=>Array.from({length:20},(_,i)=>m+(i+1)))].map(value=><option key={value} value={value}>{value==="None"?"Bom (0)":value==="Bull"?"Bull (50)":value}</option>)}</select></label><p aria-live="polite">{dartEditError}</p><div className="row-actions"><button className="button secondary" disabled={dartEditBusy} onClick={()=>setDartEdit(null)}>Avbryt</button><button className="button" disabled={dartEditBusy} onClick={()=>void saveDartEdit()}>Lagre</button></div></section></div>}
     {visitEditIndex !== null && (() => {
       const selected = recentEditableVisits().find((visit) => String(visit.id || 0) === visitEditId);
       if (!selected) return null;
@@ -1252,7 +1299,10 @@ export function KioskWorkspace() {
   </div>;
 }
 
-function SettingsDialog({ onResetScoliaPhase, scoliaBusy, scoliaStatus, isTest, hasKiosk, busy, safeLayout, onToggleSafeLayout, manualQueueDepth, manualQueueError, onRefreshStatus, onClose, onReload, onReset, onExitTest }: {
+function SettingsDialog({ onChangeScoliaMode, fallbackActive, scoliaAvailable, onResetScoliaPhase, scoliaBusy, scoliaStatus, isTest, hasKiosk, busy, safeLayout, onToggleSafeLayout, manualQueueDepth, manualQueueError, onRefreshStatus, onClose, onReload, onReset, onExitTest }: {
+  onChangeScoliaMode?:()=>void;
+  fallbackActive:boolean;
+  scoliaAvailable:boolean;
   onResetScoliaPhase?: () => void;
   scoliaBusy: boolean;
   scoliaStatus?: string;
@@ -1274,7 +1324,7 @@ function SettingsDialog({ onResetScoliaPhase, scoliaBusy, scoliaStatus, isTest, 
       <div className="kiosk-settings-head"><div><span>Skiveterminal</span><h2>Innstillinger</h2></div><button className="kiosk-settings-button" type="button" aria-label="Lukk" onClick={onClose}>×</button></div>
       <div className="kiosk-settings-actions">
         <div className="notice"><strong>Lagringsstatus</strong><span>{manualQueueError ? "Krever avstemming" : manualQueueDepth > 0 ? `${manualQueueDepth} kast venter på bekreftelse` : "Alle kast er bekreftet"}</span>{(manualQueueDepth > 0 || manualQueueError) && <button className="button secondary small" disabled={busy} onClick={onRefreshStatus}>Oppdater status</button>}</div>
-        {scoliaStatus && <div className="notice"><strong>Scolia</strong><span>{scoliaStatus}</span>{onResetScoliaPhase && <button className="button secondary small" disabled={busy || scoliaBusy} onClick={onResetScoliaPhase}>Reset fase</button>}</div>}
+        {scoliaStatus && <div className="notice"><strong>Scolia</strong><span>{scoliaStatus}</span>{onChangeScoliaMode && <button className="button secondary" disabled={busy || scoliaBusy || manualQueueDepth>0 || (fallbackActive && !scoliaAvailable)} onClick={onChangeScoliaMode}>{fallbackActive?"Bruk Scolia igjen":"Tving manuell scoring"}</button>}{onResetScoliaPhase && <button className="button secondary small" disabled={busy || scoliaBusy} onClick={onResetScoliaPhase}>Reset fase</button>}</div>}
         <button className="button secondary" type="button" onClick={onToggleSafeLayout}>{safeLayout ? "Bruk automatisk visning" : "Vis alle knapper (sikker visning)"}</button>
         <button className="button secondary" disabled={busy} onClick={onReload}>Last inn terminalen på nytt</button>
         {hasKiosk && <button className="button secondary" disabled={busy} onClick={onReset}>{isTest ? "Bytt testskive" : "Fjern pairing"}</button>}
@@ -1447,7 +1497,7 @@ function AssignedView({ match, board, busy, onStart }: {
   </div>;
 }
 
-function MatchView({ match, board, scoringMode, scoliaConnected, scoliaBoard, lastScoliaVisit, inputMode, multiplier, darts, score, busy, manualQueueDepth, onMode, onMultiplier, onDart, onDartBack, onDartSubmit, onScore, onSubmit, onUndo, onEditVisit, visitEditingAllowed }: {
+function MatchView({ match, board, scoringMode, scoliaConnected, scoliaBoard, lastScoliaVisit, inputMode, multiplier, darts, score, busy, manualQueueDepth, onMode, onMultiplier, onDart, onDartBack, onDartSubmit, onScore, onSubmit, onUndo, onEditVisit, visitEditingAllowed, onCorrectDart }: {
   match: KioskMatch;
   board: number;
   scoringMode: string;
@@ -1470,6 +1520,7 @@ function MatchView({ match, board, scoringMode, scoliaConnected, scoliaBoard, la
   onUndo: () => void;
   onEditVisit: (index: number) => void;
   visitEditingAllowed: boolean;
+  onCorrectDart:(index:number)=>void;
 }) {
   const throwing = currentPlayer(match);
   const automatic = scoringMode === "scolia" || scoringMode === "scolia-pending";
@@ -1482,7 +1533,7 @@ function MatchView({ match, board, scoringMode, scoliaConnected, scoliaBoard, la
   const recentVisits = ((match.recent_visits || []) as EditableVisit[]).slice(0, 4);
   const bestOf = Math.max(1, Number(match.best_of_legs || 1));
   const showLegScores = bestOf > 1;
-  return <div className="match-view" aria-busy={manualQueueDepth > 0 ? "true" : undefined}><div className="match-tools"><span className="pill good" title={`Skive ${board} · live`}>{automatic && scoliaConnected ? "Scolia live" : "Live"}</span><span className="pill">{match.round_label || match.bracket_label || "Kamp"}</span><button className="button secondary small" disabled={busy || manualQueueDepth > 0} onClick={onUndo}>Angre siste kast</button></div><div className="versus"><PlayerTile player={playerAActive && livePreview ? { ...match.player_a, remaining: livePreview.remaining } : match.player_a} active={playerAActive} showLegScores={showLegScores} /><div className="vs-mark match-leg-context"><strong className="match-best-of">Best av {bestOf}</strong>{showLegScores && <><span className="match-current-leg">Leg {match.current_leg || 1}</span><span className="match-leg-score">{Number(match.player_a.legs_won || 0)} – {Number(match.player_b.legs_won || 0)}</span></>}</div><PlayerTile player={playerBActive && livePreview ? { ...match.player_b, remaining: livePreview.remaining } : match.player_b} active={playerBActive} showLegScores={showLegScores} /></div>{automatic ? <ScoliaScoreSurface pending={scoringMode === "scolia-pending"} connected={scoliaConnected} matchId={match.id} board={scoliaBoard} lastVisit={lastScoliaVisit} throwing={throwing} /> : <ManualScoreSurface inputMode={inputMode} multiplier={multiplier} darts={darts} score={score} preview={preview} busy={busy} onMode={onMode} onMultiplier={onMultiplier} onDart={onDart} onDartBack={onDartBack} onDartSubmit={onDartSubmit} onScore={onScore} onSubmit={onSubmit} />}<div className="visits"><div className="editable-visits-v2" aria-label="Siste fire kast">{recentVisits.length ? recentVisits.map((visit, index) => { const bust = Number(visit.is_bust) === 1; const editable = visitEditingAllowed && Boolean(visit.id); return <button type="button" className="visit visit-editable-v2" key={`${visit.id || visit.visit_number || index}-${index}`} disabled={!editable || busy || manualQueueDepth > 0} onClick={() => onEditVisit(index)} aria-label={editable ? `Rediger kast ${Number(visit.score || 0)} av ${visit.player_name || "spiller"}` : undefined}><span><strong>{visit.player_name || "Spiller"}</strong><small>#{Number(visit.visit_number || 0)}</small></span><span><strong>{Number(visit.score || 0)}</strong><small>{bust ? "Bust" : `→ ${Number(visit.remaining_after ?? 0)}`}</small></span>{editable && <span className="visit-edit-icon-v2" aria-hidden="true">✎</span>}</button>; }) : <div className="empty">Ingen kast registrert ennå.</div>}</div></div></div>;
+  return <div className="match-view" aria-busy={manualQueueDepth > 0 ? "true" : undefined}><div className="match-tools"><span className="pill good" title={`Skive ${board} · live`}>{automatic && scoliaConnected ? "Scolia live" : "Live"}</span><span className="pill">{match.round_label || match.bracket_label || "Kamp"}</span><button className="button secondary small" disabled={busy || manualQueueDepth > 0 || Boolean(buffered?.darts?.length)} onClick={onUndo}>Angre siste kast</button></div><div className="versus"><PlayerTile player={playerAActive && livePreview ? { ...match.player_a, remaining: livePreview.remaining } : match.player_a} active={playerAActive} bust={playerAActive && livePreview?.state==="bust"} showLegScores={showLegScores} /><div className="vs-mark match-leg-context"><strong className="match-best-of">Best av {bestOf}</strong>{showLegScores && <><span className="match-current-leg">Leg {match.current_leg || 1}</span><span className="match-leg-score">{Number(match.player_a.legs_won || 0)} – {Number(match.player_b.legs_won || 0)}</span></>}</div><PlayerTile player={playerBActive && livePreview ? { ...match.player_b, remaining: livePreview.remaining } : match.player_b} active={playerBActive} bust={playerBActive && livePreview?.state==="bust"} showLegScores={showLegScores} /></div>{automatic ? <ScoliaScoreSurface pending={scoringMode === "scolia-pending"} connected={scoliaConnected} matchId={match.id} board={scoliaBoard} lastVisit={lastScoliaVisit} throwing={throwing} bust={livePreview?.state==="bust"} onCorrectDart={onCorrectDart} /> : <ManualScoreSurface inputMode={inputMode} multiplier={multiplier} darts={darts} score={score} preview={preview} busy={busy} onMode={onMode} onMultiplier={onMultiplier} onDart={onDart} onDartBack={onDartBack} onDartSubmit={onDartSubmit} onScore={onScore} onSubmit={onSubmit} />}<div className="visits"><div className="editable-visits-v2" aria-label="Siste fire kast">{recentVisits.length ? recentVisits.map((visit, index) => { const bust = Number(visit.is_bust) === 1; const editable = visitEditingAllowed && Boolean(visit.id); return <button type="button" className="visit visit-editable-v2" key={`${visit.id || visit.visit_number || index}-${index}`} disabled={!editable || busy || manualQueueDepth > 0} onClick={() => onEditVisit(index)} aria-label={editable ? `Rediger kast ${Number(visit.score || 0)} av ${visit.player_name || "spiller"}` : undefined}><span><strong>{visit.player_name || "Spiller"}</strong><small>#{Number(visit.visit_number || 0)}</small></span><span><strong>{Number(visit.score || 0)}</strong><small>{bust ? "Bust" : `→ ${Number(visit.remaining_after ?? 0)}`}</small></span>{editable && <span className="visit-edit-icon-v2" aria-hidden="true">✎</span>}</button>; }) : <div className="empty">Ingen kast registrert ennå.</div>}</div></div></div>;
 }
 
 function ManualScoreSurface({ inputMode, multiplier, darts, score, preview, busy, onMode, onMultiplier, onDart, onDartBack, onDartSubmit, onScore, onSubmit }: {
@@ -1546,7 +1597,7 @@ function dartScore(dart?: ScoliaDart | null): number {
   if (!Number.isFinite(value) || value <= 0) return 0;
   return multiplier === "T" ? value * 3 : multiplier === "D" ? value * 2 : value;
 }
-function ScoliaScoreSurface({ pending, connected, matchId, board, lastVisit, throwing }: { pending: boolean; connected: boolean; matchId?: number; board: ScoliaRuntimeBoard | null; lastVisit: ScoliaLastVisit | null; throwing: PlayerScore | null }) {
+function ScoliaScoreSurface({ pending, connected, matchId, board, lastVisit, throwing, bust, onCorrectDart }: { bust:boolean; onCorrectDart:(index:number)=>void; pending: boolean; connected: boolean; matchId?: number; board: ScoliaRuntimeBoard | null; lastVisit: ScoliaLastVisit | null; throwing: PlayerScore | null }) {
   if (pending) return <div className="kiosk-hero scolia-wait"><span className="pill warn">Scolia</span><h2>Kobler til skiva …</h2><p>TEST-leasen etableres før automatisk scoring starter.</p></div>;
   const buffered = board?.buffer;
   // Ignore a stale runtime buffer from the previous match/player. Realtime
@@ -1559,16 +1610,16 @@ function ScoliaScoreSurface({ pending, connected, matchId, board, lastVisit, thr
   const showingBuffer = buffer.length > 0;
   // Do not infer an in-progress checkout from an unidentifiable buffer.
   const identified = !showingBuffer || (Number(buffered?.match_id) === Number(matchId) && Number(buffered?.player_id) === Number(throwing?.id));
-  const checkout = connected && throwing && identified ? scoliaCheckoutSuggestion(Number(throwing.remaining), buffer.map(dartScore)) : null;
+  const checkout = !bust && connected && throwing && identified ? scoliaCheckoutSuggestion(Number(throwing.remaining), buffer.map(dartScore)) : null;
   const darts = buffer;
   const total = showingBuffer ? darts.reduce((sum, dart) => sum + dartScore(dart), 0) : null;
-  const title = showingBuffer ? "Kaster" : "Klar for kast";
+  const title = bust ? "BUST" : showingBuffer ? "Kaster" : "Klar for kast";
   const player = throwing?.display_name;
-  return <div className={`scolia-score-v2${checkout ? " has-checkout" : ""}`}>{checkout && <div className="scolia-checkout-v2" aria-label={`Utgang ${checkout.remaining}: ${checkout.route.join(", ")}`}><div><span>UTGANG</span><strong>{checkout.remaining}</strong></div><div className="scolia-checkout-route">{checkout.route.map((target, index) => <strong key={index}>{target}</strong>)}</div></div>}<div className="scolia-score-head"><div><h3>{title}</h3><p>{showingBuffer ? `${darts.length}/3 piler${player ? ` · ${player}` : ""}` : (player || "Kast når du er klar")}</p></div><div className={`scolia-score-total ${lastVisit?.is_bust && !showingBuffer ? "bust" : ""}`}><span>{lastVisit?.is_bust && !showingBuffer ? "Bust" : "Sum"}</span><strong>{total === null ? "—" : total}</strong></div></div><div className="scolia-darts-v2">{[0, 1, 2].map((index) => <div className={darts[index] ? "has-dart" : ""} key={index}><span>Pil {index + 1}</span><strong>{dartLabel(darts[index])}</strong></div>)}</div></div>;
+  return <div className={`scolia-score-v2${checkout ? " has-checkout" : ""}${bust?" is-bust":""}`}>{checkout && <div className="scolia-checkout-v2" aria-label={`Utgang ${checkout.remaining}: ${checkout.route.join(", ")}`}><div><span>UTGANG</span><strong>{checkout.remaining}</strong></div><div className="scolia-checkout-route">{checkout.route.map((target, index) => <strong key={index}>{target}</strong>)}</div></div>}<div className="scolia-score-head"><div><h3>{title}</h3><p>{bust ? "Ta ut pilene · trykk på en pil for å korrigere" : showingBuffer ? `${darts.length}/3 piler${player ? ` · ${player}` : ""}` : (player || "Kast når du er klar")}</p></div><div className={`scolia-score-total ${(bust || lastVisit?.is_bust && !showingBuffer) ? "bust" : ""}`}><span>{(bust || lastVisit?.is_bust && !showingBuffer) ? "Bust" : "Sum"}</span><strong>{total === null ? "—" : total}</strong></div></div><div className="scolia-darts-v2">{[0, 1, 2].map((index) => darts[index] ? <button type="button" className="has-dart" key={index} onClick={()=>onCorrectDart(index)} aria-label={`Korriger pil ${index+1}`}><span>Pil {index+1} · ✎</span><strong>{dartLabel(darts[index])}</strong></button> : <div key={index}><span>Pil {index+1}</span><strong>—</strong></div>)}</div></div>;
 }
 
-function PlayerTile({ player, active, showLegScores }: { player: PlayerScore; active: boolean; showLegScores: boolean }) {
-  return <article className={`player-tile ${active ? "active" : ""}`} aria-current={active ? "true" : undefined}>
+function PlayerTile({ player, active, showLegScores, bust=false }: { player: PlayerScore; active: boolean; showLegScores: boolean; bust?:boolean }) {
+  return <article className={`player-tile ${active ? "active" : ""}${bust?" scolia-bust":""}`} aria-current={active ? "true" : undefined}>
     <h2 title={player.display_name} aria-label={player.display_name}>{compactKioskPlayerName(player.display_name)}</h2>
     <div className="remaining">{player.remaining}</div>
     {showLegScores && <p className="player-leg-score">{Number(player.legs_won || 0)} {Number(player.legs_won || 0) === 1 ? "leg" : "legs"}</p>}

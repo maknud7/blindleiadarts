@@ -26,6 +26,15 @@ interface ScoliaCommandPort {
 }
 
 export class ScoliaEventProcessor {
+  private readonly boardTails = new Map<string, Promise<void>>();
+
+  async withBoardOperation<T>(kioskId: unknown, work: () => Promise<T>): Promise<T> {
+    const key = String(kioskId);
+    const next = (this.boardTails.get(key) ?? Promise.resolve()).then(work);
+    const tail = next.then(() => {}, () => {});
+    this.boardTails.set(key, tail);
+    try { return await next; } finally { if (this.boardTails.get(key) === tail) this.boardTails.delete(key); }
+  }
   constructor(
     private readonly bridge: MySqlScoliaBridgeRepository,
     private readonly scoring: CanonicalScoringPort,
@@ -81,6 +90,10 @@ export class ScoliaEventProcessor {
   }
 
   async processEvent(event: ScoliaEventRow): Promise<{ status: string; visit_id?: string; meta?: Record<string, unknown> }> {
+    return this.withBoardOperation(event.kiosk_id, () => this.processBoardEvent(event));
+  }
+
+  private async processBoardEvent(event: ScoliaEventRow): Promise<{ status: string; visit_id?: string; meta?: Record<string, unknown> }> {
     const type = event.event_type.toUpperCase();
     // Only real throws need the combined hot-path read; legacy queued events keep
     // their ordered behavior. New observational events are finalized at ingress.
@@ -165,9 +178,11 @@ export class ScoliaEventProcessor {
       event_ids: [],
       provider_event_ids: [],
     };
-    if (buffer.darts.length >= 3) {
-      await this.disconnects.markDisconnected(event.kiosk_id, "Mer enn tre Scolia-kast ble registrert før takeout. Manuell avstemming kreves.");
-      throw new DomainValidationError("scolia_too_many_darts", "Mer enn tre piler i samme Scolia-visit.", 409);
+    if (buffer.darts.length > 0) {
+      const previous = evaluateVisit(context.remaining, { input_mode: "per_dart", darts: buffer.darts, darts_used: buffer.darts.length });
+      if (buffer.darts.length >= 3 || previous.is_bust || previous.is_checkout) {
+        return { status: "ignored", meta: { reason: "turn_complete_waiting_for_takeout" } };
+      }
     }
 
     buffer.darts.push(mapped.dart);
@@ -184,18 +199,13 @@ export class ScoliaEventProcessor {
       darts_used: buffer.darts.length,
     });
 
-    if (buffer.darts.length === 3 || evaluation.is_bust || evaluation.is_checkout) {
-      const fresh = await this.bridge.getVisitBuffer(event.kiosk_id);
-      if (!fresh) throw new DomainValidationError("scolia_buffer_missing", "Scolia-bufferen forsvant under behandling.", 409);
-      const result = await this.finalizeBuffer(event.kiosk_id, fresh);
-      await this.bridge.setTurnLocked(event.kiosk_id, true);
-      return result;
-    }
-
     return {
       status: "processed",
       meta: {
         buffered: true,
+        is_bust: evaluation.is_bust,
+        is_checkout: evaluation.is_checkout,
+        awaiting_takeout: buffer.darts.length === 3 || evaluation.is_bust || evaluation.is_checkout,
         dart_index: buffer.darts.length - 1,
         dart: { ...mapped.dart, label: mapped.label, score: mapped.score },
         remaining_if_visit_ended_now: evaluation.remaining_after,
@@ -240,6 +250,11 @@ export class ScoliaEventProcessor {
     if (payloadInput === null || typeof payloadInput !== "object" || Array.isArray(payloadInput)) {
       throw new DomainValidationError("invalid_visit_payload", "Scoring payload must be a JSON object.", 422);
     }
+    // Cached kiosk builds may still submit the realtime preview. The bridge
+    // owns these visits and commits only on genuine takeout.
+    if (/^scolia-seq-\d+(?:-\d+){0,2}$/.test(String((payloadInput as Record<string, unknown>).request_id ?? ""))) {
+      return { kind: "queued", source: "scolia" };
+    }
     return await this.scoring.recordVisit({
       kiosk_id: asDbId(kioskId),
       source: "scolia",
@@ -255,6 +270,7 @@ export class ScoliaEventProcessor {
   async deleteBufferedThrow(clubIdInput: unknown, kioskIdInput: unknown, indexInput: unknown, userIdInput: unknown): Promise<Record<string, unknown>> {
     const clubId = requiredId(clubIdInput, "club_id");
     const kioskId = requiredId(kioskIdInput, "kiosk_id");
+    return this.withBoardOperation(kioskId, async () => {
     const userId = optionalId(userIdInput);
     const buffer = await this.bridge.getVisitBuffer(kioskId);
     if (!buffer || buffer.darts.length === 0) {
@@ -269,11 +285,13 @@ export class ScoliaEventProcessor {
     else await this.bridge.saveVisitBuffer(buffer);
     const command = await this.commands.queueCommand(clubId, kioskId, "DELETE_THROW", { throwIndex: index }, userId);
     return { buffer: await this.bridge.getVisitBuffer(kioskId), command };
+    });
   }
 
-  async correctBufferedThrow(clubIdInput: unknown, kioskIdInput: unknown, indexInput: unknown, sectorInput: unknown, userIdInput: unknown): Promise<Record<string, unknown>> {
+  async correctBufferedThrow(clubIdInput: unknown, kioskIdInput: unknown, indexInput: unknown, sectorInput: unknown, userIdInput: unknown, expected: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
     const clubId = requiredId(clubIdInput, "club_id");
     const kioskId = requiredId(kioskIdInput, "kiosk_id");
+    return this.withBoardOperation(kioskId, async () => {
     const userId = optionalId(userIdInput);
     const index = integerIndex(indexInput);
     const sector = stringValue(sectorInput);
@@ -281,12 +299,26 @@ export class ScoliaEventProcessor {
     if (!buffer || buffer.darts.length === 0) {
       throw new DomainValidationError("scolia_no_buffered_throw", "Det finnes ingen uferdig Scolia-pil å korrigere.", 409);
     }
+    if ((expected.expected_match_id != null && String(expected.expected_match_id) !== buffer.match_id) ||
+        (expected.expected_player_id != null && String(expected.expected_player_id) !== buffer.player_id)) {
+      throw new DomainValidationError("scolia_correction_stale", "Kastserien er endret. Kontroller siste registrerte kast.", 409);
+    }
+    if (expected.expected_bridge_sequence != null && buffer.provider_event_ids[index] !== `seq:${String(expected.expected_bridge_sequence)}`) {
+      throw new DomainValidationError("scolia_buffer_not_ready", "Venter på at pilen registreres.", 409);
+    }
     if (index < 0 || index >= buffer.darts.length) throw new DomainValidationError("invalid_throw_index", "Ugyldig Scolia throwIndex.");
     const mapped = mapScoliaSector(sector, false);
     buffer.darts[index] = mapped.dart;
+    if (expected.expected_match_id != null) {
+      const context = await this.bridge.scoringContext(kioskId);
+      if (!context || context.match_id !== buffer.match_id || context.player_id !== buffer.player_id) throw new DomainValidationError("scolia_correction_stale", "Kastserien er avsluttet.", 409);
+      // Validate before modifying storage; an impossible early checkout must not poison the queue.
+      evaluateVisit(context.remaining, {input_mode:"per_dart",darts:buffer.darts,darts_used:buffer.darts.length});
+    }
     await this.bridge.saveVisitBuffer(buffer);
     const command = await this.commands.queueCommand(clubId, kioskId, "CORRECT_THROW", { throwIndex: index, sector }, userId);
     return { buffer, command, dart: { ...mapped.dart, label: mapped.label, score: mapped.score } };
+    });
   }
 
   async undoCanonicalVisit(kioskIdInput: unknown): Promise<Record<string, unknown>> {

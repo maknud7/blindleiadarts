@@ -378,3 +378,11 @@
 .starter-wheel-frame-v2::after { position: absolute; content: ""; top: -2px; left: calc(50% - 9px); border-left: 9px solid transparent; border-right: 9px solid transparent; border-top: 18px solid #173b63; }
 .starter-wheel-v2 { width: 100%; aspect-ratio: 1; border-radius: 50%; border: 3px solid #173b63; display: flex; justify-content: space-around; align-items: center; background: conic-gradient(#2468c4 0 180deg,#08643e 180deg 360deg); color: #fff; font-size: clamp(25px, 5vw, 39px); font-weight: 900; transition: transform 2.4s cubic-bezier(.15,.65,.13,1); }
 @media (prefers-reduced-motion: reduce) { .starter-wheel-v2 { transition-duration: .1s; } }
+
+.player-tile.active.scolia-bust{background:#b91c1c!important;border-color:#f87171!important;box-shadow:inset 0 0 0 4px #fca5a5!important;color:#fff!important}
+.player-tile.active.scolia-bust :is(h2,.remaining,p){color:#fff!important}
+.scolia-score-v2.is-bust .scolia-score-head h3{color:#dc2626;font-size:clamp(30px,5vw,52px);font-weight:900}
+.scolia-score-v2.is-bust .scolia-score-total{background:#fee2e2;color:#991b1b;border-color:#ef4444}
+.scolia-darts-v2>button{display:grid;justify-items:center;align-content:center;gap:4px;min-height:80px;border:2px solid #94a3b8;border-radius:12px;background:var(--panel,#fff);color:inherit;font:inherit;cursor:pointer}
+.scolia-darts-v2>button strong{font-size:clamp(24px,4vw,48px);font-weight:900}
+.scolia-sector-select{display:block;width:100%;padding:12px;border:1px solid #94a3b8;border-radius:10px;font-size:26px}
