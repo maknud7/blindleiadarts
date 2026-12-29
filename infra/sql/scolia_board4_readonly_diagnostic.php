@@ -100,6 +100,21 @@ try {
         $q->execute();
         $board['nonterminal_commands'] = $q->get_result()->fetch_all(MYSQLI_ASSOC);
         $q->close();
+        $stage = 'physical_status_shape';
+        $q = $db->prepare("SELECT id,event_type,
+                JSON_KEYS(payload_json) AS root_keys,
+                JSON_KEYS(JSON_EXTRACT(payload_json,'$.payload')) AS payload_keys,
+                JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.payload.status')) AS status_value,
+                JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.payload.boardStatus')) AS board_status_value,
+                JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.payload.sbcStatus')) AS sbc_status_value,
+                JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.payload.sbcState')) AS sbc_state_value
+              FROM bd_prod_scolia_events
+              WHERE kiosk_id=? AND event_type IN ('SBC_STATUS','SBC_STATUS_CHANGED','SBC_BOARD_AVAILABILITY_CHANGED')
+              ORDER BY id DESC LIMIT 5");
+        $q->bind_param('i', $id);
+        $q->execute();
+        $board['physical_status_shape'] = $q->get_result()->fetch_all(MYSQLI_ASSOC);
+        $q->close();
         $stage = 'recent_events';
         $q = $db->prepare("SELECT id,event_type,processing_status FROM bd_prod_scolia_events WHERE kiosk_id=? ORDER BY id DESC LIMIT 8");
         $q->bind_param('i', $id);
