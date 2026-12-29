@@ -1114,9 +1114,9 @@ export function KioskWorkspace() {
     scoliaControlBusy.current = true;
     stateMutationEpochRef.current += 1;
     try {
-      const result = await api<{ignored:number}>(`/kiosks/${encodeURIComponent(kioskCode)}/scolia/override-queue`, {
+      const result = await api<{ignored:number}>(`/kiosks/${encodeURIComponent(kioskCode)}/scolia/fallback`, {
         method: "POST", kioskToken,
-        body: { expected_match_id: expectedMatchId, reconciled: true, acknowledge_skip_pending: true },
+        body: { expected_match_id: expectedMatchId, override_pending: true, reconciled: true, acknowledge_skip_pending: true },
       });
       scoliaTurnRef.current = null;
       scoliaPendingRef.current = [];
