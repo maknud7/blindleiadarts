@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// Post-merge refresh: read-only, non-PII diagnostic. Run via the scoped GitHub Actions job; do not print credentials.
+// Second post-merge refresh: read-only, non-PII diagnostic. Run via the scoped GitHub Actions job; do not print credentials.
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 foreach (['DB_HOST', 'DB_NAME', 'DB_USERNAME', 'DB_PASSWORD'] as $name) {
     if (!getenv($name)) {
