@@ -48,6 +48,109 @@ export class MySqlPublicLiveReadRepository {
     return tournamentId === null ? null : this.liveByTournamentId(tournamentId);
   }
 
+  async liveScoreByClubSlug(clubSlugInput: unknown): Promise<Record<string, unknown> | null> {
+    const clubSlug = String(clubSlugInput ?? "").trim();
+    if (clubSlug === "") return null;
+
+    return this.sessions.withConnection(async (db) => {
+      const rows = await db.query<QueryResultRow>(
+        `SELECT c.id AS club_id,c.name AS club_name,c.slug AS club_slug,
+                t.id AS tournament_id,t.name AS tournament_name,t.status AS tournament_status,
+                t.start_at AS tournament_start_at,t.updated_at AS tournament_updated_at,
+                k.id AS kiosk_id,k.board_number,k.is_active,
+                m.id AS match_id,m.status AS match_status,m.round_label,m.bracket_label,m.best_of_legs,
+                m.player_a_id,pa.display_name AS player_a_name,
+                m.player_b_id,pb.display_name AS player_b_name,
+                l.id AS leg_id,l.leg_number,l.starting_player_id,l.start_score,
+                (SELECT COUNT(*) FROM \`${this.prefix}legs\` la
+                  WHERE la.match_id=m.id AND la.status='completed' AND la.winner_player_id=m.player_a_id) AS legs_a,
+                (SELECT COUNT(*) FROM \`${this.prefix}legs\` lb
+                  WHERE lb.match_id=m.id AND lb.status='completed' AND lb.winner_player_id=m.player_b_id) AS legs_b,
+                (SELECT MAX(v.id) FROM \`${this.prefix}visits\` v WHERE v.leg_id=l.id) AS last_visit_id,
+                (SELECT COUNT(*) FROM \`${this.prefix}visits\` v WHERE v.leg_id=l.id) AS visit_count,
+                (SELECT COALESCE(SUM(CASE WHEN v.is_bust=0 AND v.player_id=m.player_a_id THEN v.score ELSE 0 END),0)
+                   FROM \`${this.prefix}visits\` v WHERE v.leg_id=l.id) AS scored_a,
+                (SELECT COALESCE(SUM(CASE WHEN v.is_bust=0 AND v.player_id=m.player_b_id THEN v.score ELSE 0 END),0)
+                   FROM \`${this.prefix}visits\` v WHERE v.leg_id=l.id) AS scored_b
+           FROM \`${this.prefix}tournaments\` t
+           INNER JOIN \`${this.prefix}clubs\` c ON c.id=t.club_id
+           LEFT JOIN \`${this.prefix}tournament_kiosks\` tk ON tk.tournament_id=t.id
+           LEFT JOIN \`${this.prefix}kiosks\` k ON k.id=tk.kiosk_id
+           LEFT JOIN \`${this.prefix}matches\` m ON m.id=(
+             SELECT m2.id FROM \`${this.prefix}matches\` m2
+              WHERE m2.kiosk_id=k.id AND m2.tournament_id=t.id
+                AND m2.status IN ('assigned','in_progress')
+              ORDER BY FIELD(m2.status,'in_progress','assigned'),m2.id ASC LIMIT 1
+           )
+           LEFT JOIN \`${this.prefix}players\` pa ON pa.id=m.player_a_id
+           LEFT JOIN \`${this.prefix}players\` pb ON pb.id=m.player_b_id
+           LEFT JOIN \`${this.prefix}legs\` l ON l.id=(
+             SELECT l2.id FROM \`${this.prefix}legs\` l2
+              WHERE l2.match_id=m.id AND l2.status IN ('pending','in_progress')
+              ORDER BY l2.leg_number DESC LIMIT 1
+           )
+          WHERE c.slug=? AND t.status IN ('in_progress','ready','completed')
+          ORDER BY FIELD(t.status,'in_progress','ready','completed'),
+                   CASE WHEN t.status='completed' THEN COALESCE(t.end_at,t.start_at) END DESC,
+                   CASE WHEN t.status<>'completed' THEN COALESCE(t.start_at,'2999-12-31 23:59:59') END ASC,
+                   t.id DESC,tk.sort_order,k.board_number,k.id`,
+        [clubSlug],
+      );
+      if (rows.length === 0) return null;
+
+      const first = rows[0]!;
+      const tournamentId = requiredId(first.tournament_id, "tournament_id");
+      const boards: Record<string, unknown>[] = rows
+        .filter((row) => row.kiosk_id !== null && row.kiosk_id !== undefined)
+        .map((row) => {
+          const kioskId = requiredId(row.kiosk_id, "kiosk_id");
+          const matchId = decimalId(row.match_id);
+          const a = decimalId(row.player_a_id);
+          const b = decimalId(row.player_b_id);
+          const legId = decimalId(row.leg_id);
+          const start = integer(row.start_score, 501);
+          const visitCount = integer(row.visit_count);
+          let liveMatch: Record<string, unknown> | null = null;
+          if (matchId !== null && a !== null && b !== null) {
+            const starter = decimalId(row.starting_player_id) ?? a;
+            liveMatch = {
+              id: matchId,
+              status: String(row.match_status ?? ""),
+              round_label: row.round_label ?? null,
+              bracket_label: row.bracket_label ?? null,
+              best_of_legs: integer(row.best_of_legs),
+              leg_number: nullableInteger(row.leg_number),
+              leg_id: legId,
+              last_visit_id: decimalId(row.last_visit_id),
+              current_player_id: legId === null ? null : (visitCount % 2 === 0 ? starter : (starter === a ? b : a)),
+              player_a: { id: a, display_name: String(row.player_a_name ?? ""), remaining: start - integer(row.scored_a), legs_won: integer(row.legs_a) },
+              player_b: { id: b, display_name: String(row.player_b_name ?? ""), remaining: start - integer(row.scored_b), legs_won: integer(row.legs_b) },
+            };
+          }
+          return {
+            id: kioskId,
+            board_number: numberValue(row.board_number),
+            is_active: numberValue(row.is_active),
+            active_match_id: matchId,
+            live_match: liveMatch,
+          };
+        });
+
+      return {
+        club: { id: requiredId(first.club_id, "club_id"), name: String(first.club_name ?? ""), slug: String(first.club_slug ?? "") },
+        tournament: {
+          id: tournamentId,
+          name: String(first.tournament_name ?? ""),
+          status: String(first.tournament_status ?? ""),
+          start_at: first.tournament_start_at ?? null,
+          updated_at: first.tournament_updated_at ?? null,
+        },
+        boards,
+        updated_at: new Date().toISOString(),
+      };
+    });
+  }
+
   async liveByTournamentId(tournamentIdInput: unknown): Promise<Record<string, unknown> | null> {
     const tournamentId = requiredId(tournamentIdInput, "tournament_id");
     const tournament = await this.operations.findTournament(tournamentId);

@@ -17,6 +17,14 @@ export class PublicLiveReadRouter {
   ): Promise<PublicLiveRouteResult | null> {
     if (method !== "GET") return null;
 
+    const clubLiveScore = /^\/v1\/public\/clubs\/([^/]+)\/live\/score$/.exec(publicPath);
+    if (clubLiveScore) {
+      const clubSlug = decodeURIComponent(clubLiveScore[1] ?? "");
+      const live = await this.reads.liveScoreByClubSlug(clubSlug);
+      return live === null
+        ? { statusCode: 404, payload: { ok: false, error: { code: "live_tournament_not_found", message: "No current tournament was found for this club." } } }
+        : { statusCode: 200, payload: { ok: true, ...live } };
+    }
     const clubLive = /^\/v1\/public\/clubs\/([^/]+)\/live$/.exec(publicPath);
     if (clubLive) {
       const clubSlug = decodeURIComponent(clubLive[1] ?? "");
