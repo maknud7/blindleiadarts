@@ -1,0 +1,62 @@
+<?php
+declare(strict_types=1);
+
+// Read-only, non-PII diagnostic. Run via the scoped GitHub Actions job; do not print credentials.
+mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+foreach (['DB_HOST', 'DB_NAME', 'DB_USERNAME', 'DB_PASSWORD'] as $name) {
+    if (!getenv($name)) {
+        fwrite(STDERR, "Missing database configuration.\n");
+        exit(2);
+    }
+}
+try {
+    $db = new mysqli(
+        (string) getenv('DB_HOST'),
+        (string) getenv('DB_USERNAME'),
+        (string) getenv('DB_PASSWORD'),
+        (string) getenv('DB_NAME'),
+        (int) (getenv('DB_PORT') ?: 3306)
+    );
+    $db->set_charset('utf8mb4');
+    $sql = "SELECT k.id AS kiosk_id,k.board_number,k.scoring_mode,s.mode AS scolia_mode,
+                   r.connection_state,r.board_status,r.board_phase,r.fallback_active,r.needs_reconciliation,
+                   r.last_bridge_heartbeat_at,r.last_event_at,r.last_disconnect_at,
+                   TIMESTAMPDIFF(SECOND,r.last_bridge_heartbeat_at,NOW(3)) AS heartbeat_age_seconds,
+                   TIMESTAMPDIFF(SECOND,r.last_event_at,NOW(3)) AS event_age_seconds
+              FROM bd_prod_kiosks k
+              JOIN bd_prod_scolia_board_settings s ON s.kiosk_id=k.id
+              LEFT JOIN bd_prod_scolia_board_runtime r ON r.kiosk_id=k.id
+             WHERE k.board_number=4 AND k.is_active=1";
+    $boards = $db->query($sql)->fetch_all(MYSQLI_ASSOC);
+    foreach ($boards as &$board) {
+        $id = (int) $board['kiosk_id'];
+        $q = $db->prepare("SELECT m.id AS match_id,m.status AS match_status,l.status AS leg_status
+                            FROM bd_prod_matches m
+                            LEFT JOIN bd_prod_legs l ON l.match_id=m.id AND l.status='in_progress'
+                           WHERE m.kiosk_id=? AND m.status='in_progress' ORDER BY m.id DESC LIMIT 5");
+        $q->bind_param('i', $id);
+        $q->execute();
+        $active = $q->get_result()->fetch_all(MYSQLI_ASSOC);
+        $q->close();
+        $board['active_matches'] = count($active);
+        $board['active_scoring_legs'] = count(array_filter($active, fn($row) => $row['leg_status'] === 'in_progress'));
+        $q = $db->prepare("SELECT processing_status,COUNT(*) AS count FROM bd_prod_scolia_events WHERE kiosk_id=? AND processing_status IN ('queued','processing','failed','dead_letter') GROUP BY processing_status");
+        $q->bind_param('i', $id);
+        $q->execute();
+        $board['pending_event_counts'] = $q->get_result()->fetch_all(MYSQLI_ASSOC);
+        $q->close();
+        $q = $db->prepare("SELECT event_type,processing_status,created_at FROM bd_prod_scolia_events WHERE kiosk_id=? ORDER BY id DESC LIMIT 8");
+        $q->bind_param('i', $id);
+        $q->execute();
+        $board['recent_event_types'] = $q->get_result()->fetch_all(MYSQLI_ASSOC);
+        $q->close();
+    }
+    unset($board);
+    $tournaments = $db->query("SELECT status,COUNT(*) AS count FROM bd_prod_tournaments WHERE status IN ('in_progress','ready','draft') GROUP BY status")->fetch_all(MYSQLI_ASSOC);
+    echo json_encode(['checked_at' => gmdate('c'), 'boards' => $boards, 'tournaments' => $tournaments], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
+    $db->close();
+} catch (Throwable $error) {
+    // Avoid echoing potentially sensitive server or SQL details in a public Actions log.
+    fwrite(STDERR, "Read-only Scolia diagnostic failed (".$error::class.").\n");
+    exit(2);
+}
