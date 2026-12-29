@@ -1091,6 +1091,54 @@ export function KioskWorkspace() {
     }catch(cause){setError(text(cause));}finally{scoliaControlBusy.current=false;setBusy(false);}
   }
 
+  async function overrideScoliaPendingQueue() {
+    if (!kioskCode || busy || scoliaControlBusy.current || !scolia.fallbackActive) return;
+    const expectedMatchId = String(snapshotRef.current?.match?.id || "");
+    if (!/^\\d+$/.test(expectedMatchId) || expectedMatchId === "0") {
+      setError("Oppdater kampen før du overstyrer Scolia-køen.");
+      return;
+    }
+    const queue = scolia.board?.queue;
+    const count = Number(queue?.queued || 0) + Number(queue?.processing || 0)
+      + Number(queue?.failed || 0) + Number(queue?.dead_letter || 0);
+    if (count <= 0) { await scolia.refresh(); return; }
+    if (!window.confirm(
+      `Overstyre ${count} ventende Scolia-hendelser på denne skiva?\\n\\n`
+      + "Dette kan inkludere kast som IKKE er registrert i kampen. De blir bevart i hendelsesloggen, "
+      + "men blir IKKE automatisk regnet med.\\n\\n"
+      + "Kontroller poengstillingen og ta ut pilene. Manglende kast må legges inn manuelt. "
+      + "Skiva forblir i manuell scoring til du selv velger «Score avstemt · bruk Scolia».\\n\\n"
+      + "Bekrefter du at scoren er kontrollert og skiva er tom?"
+    )) return;
+    setBusy(true);
+    scoliaControlBusy.current = true;
+    stateMutationEpochRef.current += 1;
+    try {
+      const result = await api<{ignored:number}>(`/kiosks/${encodeURIComponent(kioskCode)}/scolia/override-queue`, {
+        method: "POST", kioskToken,
+        body: { expected_match_id: expectedMatchId, reconciled: true, acknowledge_skip_pending: true },
+      });
+      scoliaTurnRef.current = null;
+      scoliaPendingRef.current = [];
+      setScoliaPendingCount(0);
+      setScoliaTurnActive(false);
+      setScoliaRealtimeDarts([]);
+      setScoliaRealtimeSeen(false);
+      const fresh = await api<KioskSnapshot>(`/kiosks/${encodeURIComponent(kioskCode)}/state`, { kioskToken });
+      snapshotRef.current = fresh;
+      setSnapshot(fresh);
+      resetInput();
+      setError(`${Number(result.ignored || 0)} Scolia-hendelser er overstyrt. Fortsett manuelt, og avstem scoren før Scolia startes igjen.`);
+      setSettingsOpen(false);
+      await scolia.refresh();
+    } catch (cause) {
+      setError(`Kunne ikke overstyre Scolia-køen: ${text(cause)}`);
+    } finally {
+      scoliaControlBusy.current = false;
+      setBusy(false);
+    }
+  }
+
   function openVisitEditor(index: number) {
     if (busy || manualQueueDepth > 0 || scoliaTurnRef.current || scoliaPendingRef.current.length) return;
     const visit = recentEditableVisits()[index];
@@ -1275,7 +1323,7 @@ export function KioskWorkspace() {
       {/* The optimistic visit queue persists in the background. Its depth remains in Settings,
           but never inserts a status row that displaces the keypad while a throw is saved. */}
       {manualQueueError && <div className="notice bad" role="alert"><span>{manualQueueError}</span><button className="button secondary small" disabled={busy} onClick={() => void refreshManualStatus()}>Oppdater status</button></div>}
-      {kioskCode && scoliaConfigured && <ScoliaRuntimePanel hideHealthy={view === "match"} snapshotMode={kiosk?.scoring_mode || "manual"} board={scolia.board} leasePending={scolia.leasePending} leaseFallback={scolia.leaseFallback} leaseError={scolia.leaseError} runtimeError={scolia.runtimeError} available={scolia.available} fallbackActive={scolia.fallbackActive} automatic={scolia.automatic} remaining={scolia.fallbackRemainingSeconds} awaitingConfirmation={scolia.fallbackAwaitingConfirmation} busy={scolia.busy} onRetryLease={scolia.retryLease} onFallback={changeScoliaMode} onResume={changeScoliaMode} onResetPhase={scolia.resetPhase} />}
+      {kioskCode && scoliaConfigured && <ScoliaRuntimePanel hideHealthy={view === "match"} snapshotMode={kiosk?.scoring_mode || "manual"} board={scolia.board} leasePending={scolia.leasePending} leaseFallback={scolia.leaseFallback} leaseError={scolia.leaseError} runtimeError={scolia.runtimeError} available={scolia.available} fallbackActive={scolia.fallbackActive} automatic={scolia.automatic} remaining={scolia.fallbackRemainingSeconds} awaitingConfirmation={scolia.fallbackAwaitingConfirmation} busy={scolia.busy} onRetryLease={scolia.retryLease} onFallback={changeScoliaMode} onResume={changeScoliaMode} onOverrideQueue={overrideScoliaPendingQueue} onResetPhase={scolia.resetPhase} />}
 
       {view === "loading" && <div className="kiosk-hero"><span className="pill">Skiveterminal</span><h2>Starter terminalen …</h2><p>Henter skive og kampstatus.</p></div>}
       {view === "test-chooser" && <TestChooser boards={testBoards} busy={busy} onChoose={selectTestBoard} onExit={() => void leaveTestMode()} />}
@@ -1334,7 +1382,7 @@ function SettingsDialog({ onChangeScoliaMode, fallbackActive, scoliaAvailable, o
   </div>;
 }
 
-function ScoliaRuntimePanel({ hideHealthy, snapshotMode, board, leasePending, leaseFallback, leaseError, runtimeError, available, fallbackActive, automatic, remaining, awaitingConfirmation, busy, onRetryLease, onFallback, onResume, onResetPhase }: {
+function ScoliaRuntimePanel({ hideHealthy, snapshotMode, board, leasePending, leaseFallback, leaseError, runtimeError, available, fallbackActive, automatic, remaining, awaitingConfirmation, busy, onRetryLease, onFallback, onResume, onOverrideQueue, onResetPhase }: {
   hideHealthy: boolean;
   snapshotMode: string;
   board: ScoliaRuntimeBoard | null;
@@ -1351,13 +1399,16 @@ function ScoliaRuntimePanel({ hideHealthy, snapshotMode, board, leasePending, le
   onRetryLease: () => Promise<void>;
   onFallback: () => Promise<void>;
   onResume: () => Promise<void>;
+  onOverrideQueue: () => Promise<void>;
   onResetPhase: () => Promise<void>;
 }) {
   const relevant = snapshotMode === "scolia" || leasePending || leaseFallback || board?.mode === "live" || fallbackActive || Boolean(board?.serial_number);
   if (!relevant) return null;
   if (leasePending) return <div className="scolia-kiosk-strip warn"><div><strong>TEST kobler til fysisk Scolia …</strong><span>{leaseError || "Oppretter midlertidig lease. Manuell scoring er sperret mens tilkoblingen etableres."}</span></div><span className="pill warn">TEST · Scolia</span></div>;
   if (leaseFallback) return <div className="scolia-kiosk-strip warn"><div><strong>Scolia kunne ikke kobles til · manuell scoring aktiv</strong><span>{leaseError || "TEST-leasen kunne ikke etableres. Kampen kan fortsette manuelt."}</span></div><button className="button secondary small" disabled={Boolean(busy)} onClick={() => void onRetryLease()}>Prøv Scolia igjen</button></div>;
-  if (fallbackActive) return <div className="scolia-kiosk-strip warn"><div><strong>{available ? "Scolia er tilbake – score må avstemmes" : "Scolia offline · manuell fallback"}</strong><span>{available ? "Fortsett manuelt til scoren er kontrollert." : "Kampen kan fortsette manuelt mens kiosken følger forbindelsen."}</span>{runtimeError && <span className="error-copy">{runtimeError}</span>}</div><div className="row-actions">{available && <button className="button small" disabled={Boolean(busy)} onClick={() => void onResume()}>Score avstemt · bruk Scolia</button>}<button className="button secondary small" disabled={Boolean(busy)} onClick={() => void onResetPhase()}>Reset fase</button></div></div>;
+  const queuePending = Number(board?.queue?.queued || 0) + Number(board?.queue?.processing || 0)
+    + Number(board?.queue?.failed || 0) + Number(board?.queue?.dead_letter || 0);
+  if (fallbackActive) return <div className="scolia-kiosk-strip warn"><div><strong>{available ? "Scolia er tilbake – score må avstemmes" : "Scolia offline · manuell fallback"}</strong><span>{queuePending > 0 ? `${queuePending} Scolia-hendelser venter. Du kan fortsette manuelt eller overstyre køen etter kontroll av score.` : available ? "Fortsett manuelt til scoren er kontrollert." : "Kampen kan fortsette manuelt mens kiosken følger forbindelsen."}</span>{runtimeError && <span className="error-copy">{runtimeError}</span>}</div><div className="row-actions">{queuePending > 0 && <button className="button secondary small" disabled={Boolean(busy)} onClick={() => void onOverrideQueue()}>Overstyr ventende kast ({queuePending})</button>}{available && <button className="button small" disabled={Boolean(busy)} onClick={() => void onResume()}>Score avstemt · bruk Scolia</button>}<button className="button secondary small" disabled={Boolean(busy)} onClick={() => void onResetPhase()}>Reset fase</button></div></div>;
   if (automatic && !available) return <div className="scolia-kiosk-strip warn"><div><strong>Scolia-forbindelsen er brutt</strong><span>Prøver igjen. Manuell fallback {awaitingConfirmation ? "avventer bekreftelse fra serveren" : remaining > 0 ? `om ca. ${remaining} sek` : "aktiveres nå"}.</span>{runtimeError && <span className="error-copy">{runtimeError}</span>}</div><button className="button secondary small" disabled={Boolean(busy)} onClick={() => void onFallback()}>Bruk manuell nå</button></div>;
   if (automatic && available && hideHealthy) return null;
   if (automatic && available) return <div className="scolia-kiosk-strip good"><div><strong>Scolia tilkoblet · automatisk scoring</strong><span>{board?.physical_board_status || board?.board_status || "Online"}{board?.board_phase ? ` · ${board.board_phase}` : ""}</span></div><div className="row-actions"><span className="pill good"><span className="dot" />Live</span><button className="button secondary small" disabled={Boolean(busy)} onClick={() => void onResetPhase()}>Reset fase</button></div></div>;
