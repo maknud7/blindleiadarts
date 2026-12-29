@@ -155,3 +155,31 @@ test("cannot detach tournament with applied ELO",async()=>{
  await assert.rejects(new MySqlTournamentRuntimeRepository(new FakeSessions(db),"bd_test_").updateTournamentSeason("10",null,"2"),e=>e.code==="season_projection_locked");
  assert.equal(db.executions.length,0);
 });
+
+test("tournament creation stores the ELO choice atomically and preserves the ranked default", async () => {
+  for (const [input, expected] of [[{}, true], [{elo_enabled:true},true], [{elo_enabled:false},false], [{elo_enabled:0},false], [{elo_enabled:"0"},false], [{elo_enabled:1},true]]) {
+    const db = new ScriptedExecutor((sql, params, write) => {
+      if (sql.includes("FROM `bd_test_clubs`")) return [{id:"1",name:"Club"}];
+      if (sql.includes("FROM `bd_test_seasons`")) return [{id:"2"}];
+      if (write && sql.includes("INSERT INTO `bd_test_tournaments`")) return {affectedRows:1,insertId:10};
+      throw new Error(sql);
+    });
+    const repo = new MySqlTournamentRuntimeRepository(new FakeSessions(db),"bd_test_");
+    const result=await repo.createTournament("1",{name:"Klubbkveld",status:"draft",...input});
+    assert.equal(result.elo_enabled,expected);
+    assert.equal(db.executions.length,1);
+    assert.match(db.executions[0].sql,/end_at,elo_enabled\)/);
+    assert.equal(db.executions[0].params.at(-1),Number(expected));
+    assert.equal(db.executions[0].params[1],"2");
+  }
+});
+
+test("invalid ELO choice rejects tournament creation before any database operation",async()=>{
+  const db=new ScriptedExecutor(()=>{throw Error("Unexpected database access");});
+  const repo=new MySqlTournamentRuntimeRepository(new FakeSessions(db),"bd_test_");
+  for(const invalid of [null,"false",2,{},[]]){
+    await assert.rejects(()=>repo.createTournament("1",{name:"Test",elo_enabled:invalid}),e=>e.code==="invalid_elo_enabled");
+  }
+  assert.equal(db.executions.length,0);
+  assert.equal(db.queries.length,0);
+});

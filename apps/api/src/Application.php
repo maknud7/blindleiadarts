@@ -352,6 +352,10 @@ final class Application
                 return JsonResponse::error(422, 'tournament_name_required', 'Tournament name is required.');
             }
 
+            if (array_key_exists('elo_enabled', $payload) && !in_array($payload['elo_enabled'], [true, false, 1, 0, '1', '0'], true)) {
+                return JsonResponse::error(422, 'invalid_elo_enabled', 'ELO must be enabled or disabled.');
+            }
+
             $tournament = $tournamentRepository->createTournament((int) $matches[1], $payload);
             $this->publishClubSnapshot($config, $database, (int) $matches[1]);
 

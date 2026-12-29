@@ -54,6 +54,12 @@ export class MySqlTournamentRuntimeRepository {
       throw new DomainValidationError("tournament_name_required", "Tournament name is required.", 422);
     }
 
+    const eloInput = Object.prototype.hasOwnProperty.call(payload, "elo_enabled") ? payload.elo_enabled : true;
+    if (![true, false, 1, 0, "1", "0"].includes(eloInput as boolean | number | string)) {
+      throw new DomainValidationError("invalid_elo_enabled", "ELO must be enabled or disabled.", 422);
+    }
+    const eloEnabled = phpBooleanValue(eloInput);
+
     return this.sessions.withTransaction(async (db) => {
       const clubRows = await db.query<QueryResultRow>(
         `SELECT id,name FROM \`${this.prefix}clubs\` WHERE id=? LIMIT 1`,
@@ -82,9 +88,9 @@ export class MySqlTournamentRuntimeRepository {
 
       const inserted = await db.execute(
         `INSERT INTO \`${this.prefix}tournaments\`
-          (club_id,season_id,name,slug,provider_system,status,max_visits_per_leg,start_at,end_at)
-         VALUES (?,?,?,?,?,?,?,?,?)`,
-        [clubId, seasonId, name, slug, providerSystem, status, maxVisitsPerLeg, startAt, endAt],
+          (club_id,season_id,name,slug,provider_system,status,max_visits_per_leg,start_at,end_at,elo_enabled)
+         VALUES (?,?,?,?,?,?,?,?,?,?)`,
+        [clubId, seasonId, name, slug, providerSystem, status, maxVisitsPerLeg, startAt, endAt, eloEnabled ? 1 : 0],
       );
       const tournamentId = requiredId(inserted.insertId, "tournament_id");
 
@@ -98,6 +104,7 @@ export class MySqlTournamentRuntimeRepository {
         provider_system: providerSystem,
         status,
         max_visits_per_leg: maxVisitsPerLeg,
+        elo_enabled: eloEnabled,
         start_at: startAt,
         end_at: endAt,
         registrations: [],

@@ -165,6 +165,7 @@ final class TournamentRepository
                 t.slug,
                 t.provider_system,
                 t.status,
+                t.elo_enabled,
                 t.max_visits_per_leg,
                 t.start_at,
                 t.end_at,
@@ -215,15 +216,16 @@ final class TournamentRepository
         $maxVisitsPerLeg = (int) ($payload['max_visits_per_leg'] ?? 50);
         $startAt = $this->nullableString($payload['start_at'] ?? null);
         $endAt = $this->nullableString($payload['end_at'] ?? null);
+        $eloEnabled = (int) ($payload['elo_enabled'] ?? true);
 
         $sql = sprintf(
             'INSERT INTO `%1$stournaments`
-             (club_id, season_id, name, slug, provider_system, status, max_visits_per_leg, start_at, end_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+             (club_id, season_id, name, slug, provider_system, status, max_visits_per_leg, start_at, end_at, elo_enabled)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             $this->tablePrefix
         );
         $statement = $this->connection->prepare($sql);
-        $statement->bind_param('iissssiss', $clubId, $seasonId, $name, $slug, $providerSystem, $status, $maxVisitsPerLeg, $startAt, $endAt);
+        $statement->bind_param('iissssissi', $clubId, $seasonId, $name, $slug, $providerSystem, $status, $maxVisitsPerLeg, $startAt, $endAt, $eloEnabled);
         $statement->execute();
         $id = (int) $statement->insert_id;
         $statement->close();

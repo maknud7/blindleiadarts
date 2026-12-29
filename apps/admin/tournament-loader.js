@@ -29,7 +29,7 @@ function tournamentRouteRequested() {
 
 function moduleUrl(path) {
   const url = new URL(path, import.meta.url);
-  url.searchParams.set("v", path === "./tournament-checkin-admin.js" ? "20261229-geofence-sync-01" : MODULE_VERSION);
+  url.searchParams.set("v", path === "./tournament-checkin-admin.js" ? "20261229-geofence-sync-01" : path === "./tournament-wizard-v2.js" ? "20261229-create-elo-01" : MODULE_VERSION);
   return url.href;
 }
 
