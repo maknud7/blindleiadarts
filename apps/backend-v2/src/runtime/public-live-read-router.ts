@@ -17,7 +17,7 @@ export class PublicLiveReadRouter {
   ): Promise<PublicLiveRouteResult | null> {
     if (method !== "GET") return null;
 
-    const clubLive = /^\/v1\/public\/clubs\/([^/]+)\/live$/.exec(publicPath);
+    const clubLiveScore = /^\/v1\/public\/clubs\/([^/]+)\/live\/score$/.exec(publicPath);
     if (clubLive) {
       const clubSlug = decodeURIComponent(clubLive[1] ?? "");
       const live = await this.reads.liveByClubSlug(clubSlug);
