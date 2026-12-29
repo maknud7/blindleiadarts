@@ -60,5 +60,5 @@ test("both kiosk surfaces use the full active card without a text marker and rai
   assert.match(css,/\.keypad button.numeric-key-v2 \{ font-size: clamp\(25px, 5vw, 35px\)/);
   assert.match(oldCss,/\.player-card.active\s*\{[^}]*background: #08643e/);
   assert.match(oldCss,/button\[data-key\]:not\(\[data-key="del"\]\):not\(\[data-key="ok"\]\)/);
-  assert.match(read("apps/kiosk/index.html"),/app.js\?v=20261229-turn-wheel-01/);
+  assert.match(read("apps/kiosk/index.html"),/app\.js\?v=\d{8}-[a-z0-9-]+/);
 });

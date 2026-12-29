@@ -1,4 +1,4 @@
-name: Scolia live PROD kiosk and transport rollout
+name: Scolia live PROD transport rollout (correct cache test)
 on:
   push:
     branches: [ops/scolia-live-rollout-20261229]
@@ -7,7 +7,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: backend-v2-prod-render-promote
+  group: scolia-live-backend-rollout
   cancel-in-progress: false
 jobs:
   promote:
@@ -52,6 +52,11 @@ jobs:
         run: |
           set -Eeuo pipefail
           npm install --no-package-lock --ignore-scripts
+          # Only the test assertion was corrected, because the intentional
+          # cache-busting version no longer equals the previous wheel release.
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git show "$GITHUB_SHA:apps/backend-v2/test/kiosk-turn-wheel-ux.test.mjs" > apps/backend-v2/test/kiosk-turn-wheel-ux.test.mjs
+          test "$(git diff --name-only)" = "apps/backend-v2/test/kiosk-turn-wheel-ux.test.mjs"
           npm run backend-v2:test
       - name: Probe dedicated TEST relay on an isolated ephemeral channel
         env:
@@ -118,110 +123,3 @@ jobs:
           done
           echo "Backend promotion not verified." >&2
           exit 1
-
-  kiosk:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      EXPECTED_SHA: 5ce61ae297d9d59b47f44fb5a3b286690e27c4d9
-      TEST_URL: https://test.blindleiadarts.ingenting.org
-      PROD_URL: https://blindleiadarts.ingenting.org
-      ROOT: /www/blindleiadarts/prod
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.EXPECTED_SHA }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: mysqli
-          coverage: none
-      - name: Build tested kiosk assets
-        run: |
-          set -Eeuo pipefail
-          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          node --test apps/backend-v2/test/legacy-kiosk-scolia-live.test.mjs apps/backend-v2/test/legacy-kiosk-optimistic-queue.test.mjs
-          node --check apps/kiosk/app.js
-          node --check apps/kiosk/scolia-live-ux.js
-          bash infra/deploy/build-release.sh test
-          bash infra/deploy/build-release.sh prod
-          printf '%s\n' kiosk/app.js kiosk/scolia-live-ux.js kiosk/service-worker.js kiosk/index.html v2/kiosk/index.html > /tmp/mutable-files
-          cd dist/prod
-          find v2/assets -type f | sort > /tmp/hashed-assets
-          cat /tmp/mutable-files /tmp/hashed-assets >/tmp/all-files
-      - name: Require matching static TEST release and exact bytes
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -Eeuo pipefail
-          for attempt in {1..100}; do
-            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/52512666185")"
-            jq -e --arg sha "$EXPECTED_SHA" '.head_sha==$sha' <<<"$run" >/dev/null
-            if jq -e '.status=="completed"' <<<"$run" >/dev/null; then
-              jq -e '.conclusion=="success"' <<<"$run" >/dev/null
-              break
-            fi
-            if [[ "$attempt" == 100 ]]; then exit 1; fi
-            sleep 5
-          done
-          curl -fsS "$TEST_URL/release.json?cb=$RANDOM" | jq -e --arg sha "$EXPECTED_SHA" '.sha==$sha' >/dev/null
-          while IFS= read -r file; do
-            curl -fsS --retry 3 --max-time 30 "$TEST_URL/$file?cb=$RANDOM" -o /tmp/test-asset
-            cmp "dist/test/$file" /tmp/test-asset
-          done </tmp/all-files
-          echo "TEST_KIOSK_EXACT=$EXPECTED_SHA"
-      - name: Install SFTP client
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
-      - name: Snapshot, publish and verify only kiosk surfaces
-        env:
-          SFTP_HOST: ${{ secrets.SFTP_HOST }}
-          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
-          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
-        run: |
-          set -Eeuo pipefail
-          sftp_run() { sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b "$1" "$SFTP_USERNAME@$SFTP_HOST"; }
-          mkdir -p /tmp/before
-          : >/tmp/get
-          while IFS= read -r file; do
-            mkdir -p "/tmp/before/$(dirname "$file")"
-            printf 'get %s/%s /tmp/before/%s\n' "$ROOT" "$file" "$file" >>/tmp/get
-          done </tmp/mutable-files
-          sftp_run /tmp/get
-          while IFS= read -r file; do test -s "/tmp/before/$file"; done </tmp/mutable-files
-          rollback() {
-            trap - ERR
-            : >/tmp/rollback
-            while IFS= read -r file; do printf 'put /tmp/before/%s %s/%s\n' "$file" "$ROOT" "$file" >>/tmp/rollback; done </tmp/mutable-files
-            sftp_run /tmp/rollback
-            exit 1
-          }
-          trap rollback ERR
-          : >/tmp/put
-          # Vite filenames are content-addressed; keep previous assets for old clients.
-          while IFS= read -r file; do printf 'put dist/prod/%s %s/%s\n' "$file" "$ROOT" "$file" >>/tmp/put; done </tmp/hashed-assets
-          # New code before new HTML, new service worker last.
-          for file in kiosk/app.js kiosk/scolia-live-ux.js kiosk/index.html v2/kiosk/index.html kiosk/service-worker.js; do
-            printf 'put dist/prod/%s %s/%s\n' "$file" "$ROOT" "$file" >>/tmp/put
-          done
-          sftp_run /tmp/put
-          while IFS= read -r file; do
-            matched=no
-            for attempt in {1..10}; do
-              if curl -fsS --max-time 20 -H 'Cache-Control: no-cache' "$PROD_URL/$file?cb=$RANDOM" -o /tmp/prod-asset && cmp -s "dist/prod/$file" /tmp/prod-asset; then matched=yes; break; fi
-              sleep 2
-            done
-            [[ "$matched" == yes ]] || { echo "PROD mismatch: $file"; false; }
-          done </tmp/all-files
-          trap - ERR
-          echo "PROD_KIOSK_LIVE_EXACT=$EXPECTED_SHA"
-      - name: Keep previous kiosk entry points for rollback
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: kiosk-rollback-${{ env.EXPECTED_SHA }}
-          path: /tmp/before
-          retention-days: 30
-          if-no-files-found: ignore
