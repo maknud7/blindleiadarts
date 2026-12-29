@@ -23,6 +23,8 @@ const el = {
   successTitle: document.getElementById("successTitle"),
   successText: document.getElementById("successText"),
   successLink: document.getElementById("successLink"),
+  copyPlayerLink: document.getElementById("copyPlayerLink"),
+  copyPlayerLinkStatus: document.getElementById("copyPlayerLinkStatus"),
 };
 
 function showMessage(text, tone = "error") {
@@ -33,6 +35,34 @@ function showMessage(text, tone = "error") {
 function hideMessage() {
   el.message.textContent = "";
   el.message.className = "message hidden";
+}
+
+async function copyPlayerPortalLink() {
+  const playerUrl = new URL("../player/", window.location.href).href;
+  let copied = false;
+
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(playerUrl);
+      copied = true;
+    } else {
+      throw new Error("Clipboard API unavailable");
+    }
+  } catch {
+    const input = document.createElement("textarea");
+    input.value = playerUrl;
+    input.setAttribute("readonly", "");
+    input.style.position = "fixed";
+    input.style.opacity = "0";
+    document.body.append(input);
+    input.select();
+    copied = document.execCommand("copy");
+    input.remove();
+  }
+
+  el.copyPlayerLinkStatus.textContent = copied
+    ? "Lenken er kopiert. Åpne Safari eller Chrome og lim den inn."
+    : "Kopiering ble ikke støttet her. Trykk «Gå til Min side» for å åpne spillerportalen.";
 }
 
 function updatePasswordFeedback() {
@@ -223,5 +253,6 @@ el.form.addEventListener("submit", async (event) => {
 });
 
 bindPasswordVisibility();
+el.copyPlayerLink.addEventListener("click", copyPlayerPortalLink);
 updatePasswordFeedback();
 inspect();

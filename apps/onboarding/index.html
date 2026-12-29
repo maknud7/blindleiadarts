@@ -22,7 +22,7 @@
   <meta name="twitter:image" content="https://blindleiadarts.ingenting.org/static/club-logos/blindleia-dartklubb-logo.png">
   <link rel="icon" href="../static/club-logos/blindleia-dartklubb-logo.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="../static/club-logos/blindleia-dartklubb-logo.png">
-  <link rel="stylesheet" href="./styles.css?v=20260826-1845">
+  <link rel="stylesheet" href="./styles.css?v=20261229-messenger-onboarding-01">
   <link rel="stylesheet" href="./identity-ux.css?v=20260828-1130">
   <link rel="stylesheet" href="../packages/ui-assets/blindleia-palette.css?v=20261212-blindleia-palette-01">
 </head>
@@ -101,9 +101,24 @@
         <h2 id="successTitle">Registreringen er sendt inn</h2>
         <p id="successText">Klubben kobler registreringen til medlemskapet ditt.</p>
         <a id="successLink" class="primary-action" href="../player/#profile">Gå til Min side</a>
+        <section class="success-guide" aria-labelledby="successGuideTitle">
+          <h3 id="successGuideTitle">Finn BD igjen</h3>
+          <p>Knappen over åpner spillerportalen. Du kan bruke den selv om registreringen startet i Messenger.</p>
+          <div class="success-guide-note">
+            <strong>Vil du åpne BD i vanlig nettleser?</strong>
+            <p>I Messenger: trykk <strong>⋯</strong> øverst og velg <strong>Åpne i nettleser</strong>. Hvis du ikke finner valget, kopier spillerlenken under og lim den inn i Safari eller Chrome.</p>
+          </div>
+          <button id="copyPlayerLink" class="copy-player-link" type="button">Kopier lenke til spillerportalen</button>
+          <p id="copyPlayerLinkStatus" class="copy-player-link-status" role="status" aria-live="polite"></p>
+          <details class="success-install-guide">
+            <summary>Legg BD på hjemskjermen</summary>
+            <p><strong>iPhone:</strong> Åpne BD i Safari, trykk Del og velg «Legg til på Hjem-skjerm».</p>
+            <p><strong>Android:</strong> Åpne BD i Chrome, trykk ⋮ og velg «Installer app» eller «Legg til på startskjermen».</p>
+          </details>
+        </section>
       </div>
     </section>
   </main>
-  <script src="./app.js?v=20260826-1845" type="module"></script>
+  <script src="./app.js?v=20261229-messenger-onboarding-01" type="module"></script>
 </body>
 </html>
