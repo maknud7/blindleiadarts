@@ -1,0 +1,58 @@
+name: Recover PROD Scolia board 4 after verified hotfix
+on:
+  push:
+    branches: [ops/scolia-board4-recovery-20261229]
+    paths: ['.github/workflows/scolia-board4-recovery.yml','scripts/scolia-board4-recovery.php']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: scolia-board4-prod-recovery
+  cancel-in-progress: false
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      EXPECTED_SHA: a12dee86dfe73874f72ad1df22d4c0a3bc937898
+      BACKEND_URL: https://blindleia-backend-v2-readonly.onrender.com
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mysqli
+          coverage: none
+      - name: Wait for verified PROD promotion
+        run: |
+          set -Eeuo pipefail
+          for attempt in $(seq 1 120); do
+            result="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/52507331066" | jq -r 'if .status=="completed" then .conclusion else .status end')"
+            if [[ "$result" == "success" ]]; then break; fi
+            if [[ "$result" != "queued" && "$result" != "in_progress" && "$result" != "waiting" && "$result" != "requested" && "$result" != "pending" ]]; then echo "PROD promotion $result"; exit 1; fi
+            if [[ "$attempt" == 120 ]]; then exit 1; fi
+            sleep 5
+          done
+          curl -fsS --max-time 30 "$BACKEND_URL/health" | jq -e --arg sha "$EXPECTED_SHA" '.ok and .environment=="prod" and .release_sha==$sha and .writes_armed and .runtime_prefix=="bd_prod_"' >/dev/null
+      - name: Quarantine confirmed test throws and recover only board 4
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          php scripts/scolia-board4-recovery.php prepare
+          for attempt in $(seq 1 38); do
+            set +e
+            php scripts/scolia-board4-recovery.php verify
+            status=$?
+            set -e
+            if [[ "$status" == 0 ]]; then break; fi
+            if [[ "$status" != 2 || "$attempt" == 38 ]]; then echo "Safe resume conditions not met; fallback intentionally retained"; exit 1; fi
+            sleep 3
+          done
+          php scripts/scolia-board4-recovery.php resume
+          php scripts/scolia-board4-recovery.php report
