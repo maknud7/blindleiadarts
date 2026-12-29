@@ -20,8 +20,20 @@ const history = [
   event("1004", "September Grand Prix", 1030, 1014, 2, "2026-09-04"),
 ];
 
-function data(url) {
+const groupedMatches = [
+  {id:8001,opponent_name:"Testspiller med et langt etternavn",result:"win",average:34.90,legs_won:3,legs_lost:1,round_label:"Gruppe A · Runde 4"},
+  {id:8002,opponent_name:"En annen testspiller",result:"loss",average:25.90,legs_won:1,legs_lost:3,round_label:"Gruppe A · Runde 7"},
+  {id:8003,opponent_name:"Spiller uten ELO",result:"draw",average:42.90,legs_won:2,legs_lost:2,round_label:"Gruppe A · Runde 2"},
+  {id:8004,opponent_name:"Ekstra spiller med svært langt navn",result:"win",average:55.12,legs_won:3,legs_lost:0,round_label:"Finale"},
+].map((m,index)=>({...m,tournament_id:index===3?1002:1004,tournament_name:index===3?"Mandagsdart runde 2":"Testturnering",start_at:index===3?"2026-08-17":"2026-12-28"}));
+const exactMatches = [
+  {match_id:8001,tournament_id:1004,rating_before:1068.5,rating_after:1076.6,delta:8.1,result:"win",opponent_name:groupedMatches[0].opponent_name},
+  {match_id:8002,tournament_id:1004,rating_before:1076.6,rating_after:1066.9,delta:-9.7,result:"loss",opponent_name:groupedMatches[1].opponent_name},
+  {match_id:8004,tournament_id:1002,rating_before:1000,rating_after:1010,delta:10,result:"win",opponent_name:groupedMatches[3].opponent_name},
+];
+function data(url, fullHistory=false) {
   const p = url.pathname;
+  if (p === "/api/v1/clubs") return {items:[{id:7,name:"Testklubb"}]};
   if (p === "/api/v1/clubs/7/player-directory" || p === "/api/v1/clubs/7/club-elo") {
     return { items: [
       { id: 12, display_name: "Bjørn Jarle", nickname: "Bullseye", elo_rating: 1014,
@@ -35,38 +47,92 @@ function data(url) {
   if (p === "/api/v1/players/12/profile" || p === "/api/v1/players/13/profile") {
     return { player: { id: Number(p.split("/")[4]), display_name: p.includes("/12/") ? "Bjørn Jarle" : "Andreas Hansen", nickname: "Bullseye" },
       stats: { matches_played: 5, matches_won: 3, three_dart_average: 54.7, visits_180: 1,
-        highest_checkout: 116 }, elo: { rating: 1014 }, elo_history: [], recent_matches: [] };
+        highest_checkout: 116 }, elo: { rating: 1014 }, elo_history: [], recent_matches: fullHistory ? groupedMatches.slice(0,3) : [] };
   }
-  if (/^\/api\/v1\/players\/(12|13)\/club-elo-tournaments$/.test(p)) return { player_id: Number(p.split("/")[4]), period: { id: 1, name: "Blindleia ELO" }, items: history, matches: [] };
+  if (/^\/api\/v1\/players\/(12|13)\/club-elo-tournaments$/.test(p)) return { player_id: Number(p.split("/")[4]), period: { id: 1, name: "Blindleia ELO" }, items: history, matches: fullHistory ? exactMatches : [] };
+  if (p === "/api/v1/players/12/matches") return {items:groupedMatches};
+  if (p === "/api/v1/matches/8001/detail") return {match:{id:8001,player_a_id:12,player_b_id:13,player_a_name:"Testspiller",player_b_name:"Motstander",tournament_name:"Testturnering"},player_a_stats:{legs_won:3,average:34.9},player_b_stats:{legs_won:1,average:22.1},legs:[],visits:[]};
   if (p === "/api/player-elo-history.php") return { player_id: Number(url.searchParams.get("player_id")), items: [] };
   return {};
 }
 
-async function boot(page) {
+async function boot(page,{canonical=false,fullHistory=false}={}) {
   const errors = [];
   const requests = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript(() => localStorage.setItem("bd:playerClubId", "7"));
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname === "/player/") return route.fulfill({ status: 200, contentType: "text/html", body: html });
+    if (url.pathname === "/player/"&&!canonical) return route.fulfill({ status: 200, contentType: "text/html", body: html });
+    if (url.pathname === "/"&&canonical) return route.fulfill({status:200,contentType:"text/html",body:await fs.readFile(path.join(root,"index.html"))});
+    if(url.pathname==="/api/v1/auth/me"&&canonical) return route.fulfill({status:401,contentType:"application/json",body:JSON.stringify({ok:false})});
     if (url.pathname.startsWith("/api/")) {
       requests.push({ method: route.request().method(), path: url.pathname });
       return route.fulfill({ status: 200, contentType: "application/json",
-        body: JSON.stringify({ ok: true, data: data(url) }) });
+        body: JSON.stringify({ ok: true, data: data(url,fullHistory) }) });
     }
     if (url.pathname.startsWith("/player/") || url.pathname.startsWith("/packages/ui-assets/")) {
       const filename = url.pathname.startsWith("/player/") ? path.join(root, "apps", url.pathname.slice(1)) : path.join(root, url.pathname.slice(1));
       const bytes = await fs.readFile(filename).catch(() => null);
       if (bytes) return route.fulfill({ status: 200, body: bytes,
-        contentType: url.pathname.endsWith(".css") ? "text/css" : "text/javascript" });
+        contentType: url.pathname.endsWith(".css") ? "text/css" : url.pathname.endsWith(".html") ? "text/html" : "text/javascript" });
     }
     return route.fulfill({ status: 404, body: "Not mocked" });
   });
-  await page.goto(base + "/player/", { waitUntil: "domcontentloaded" });
+  await page.goto(base + (canonical ? "/#statistics" : "/player/"), { waitUntil: "domcontentloaded" });
   await expect(page.locator('#playerDirectory [data-player-profile]')).toHaveCount(2);
   return { requests, errors };
 }
+
+test("grouped match history keeps exact ELO, opponent and 3DA readable on the canonical portal",async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const {requests}=await boot(page,{canonical:true,fullHistory:true});
+  await expect(page.locator("body")).toHaveAttribute("data-canonical-root","1");
+  await page.locator('#playerDirectory [data-player-profile="12"]').click();
+  const rows=page.locator("#playerMatchesSection .match-history-entry");
+  await expect(rows).toHaveCount(3);
+  const first=rows.nth(0),second=rows.nth(1),third=rows.nth(2);
+  await expect(first.locator(":scope > .history-entry-elo > .exact-elo .elo-after")).toHaveText("1076.6");
+  await expect(first.locator(".elo-before")).toHaveText("1068.5");
+  await expect(first.locator(".elo-delta")).toHaveText("+8.1");
+  await expect(second.locator(":scope > .history-entry-elo > .exact-elo .elo-delta")).toHaveText("-9.7");
+  await expect(third.locator(".history-entry-elo")).toBeHidden();
+  await expect(first.locator(".history-entry-average strong")).toHaveText("34,90");
+  const assertGeometry=async row=>{
+    await expect.poll(()=>row.evaluate(el=>{
+      const rect=e=>e.getBoundingClientRect();
+      const b=rect(el),dot=rect(el.querySelector(".history-outcome-dot")),copy=rect(el.querySelector(".history-entry-copy")),avg=rect(el.querySelector(".history-entry-average")),arrow=rect(el.querySelector(".history-entry-arrow"));
+      const elo=el.querySelector(".elo-movement");
+      const inside=r=>r.left>=b.left-1&&r.right<=b.right+1&&r.top>=b.top-1&&r.bottom<=b.bottom+1;
+      const numbers=elo?[...elo.querySelectorAll(".elo-before,.elo-after,.elo-delta")]:[];
+      return {
+        rowWidth:b.width<=window.innerWidth+1&&b.left>=-1&&b.right<=window.innerWidth+1,
+        compact:b.height>=44&&b.height<=160,
+        columns:[dot,copy,avg,arrow].every(inside)&&dot.right<=copy.left+1&&copy.right<=avg.left+1&&avg.right<=arrow.left+1,
+        name:copy.width>=85&&copy.height>=20,
+        eloRow:!elo||(inside(rect(elo))&&rect(elo).top>=Math.max(dot.bottom,copy.bottom,avg.bottom,arrow.bottom)-1),
+        eloNumbers:numbers.every(n=>{const r=document.createRange();r.selectNodeContents(n);return r.getClientRects().length===1&&inside(rect(n))&&rect(n).width>=20}),
+        noOverflow:el.scrollWidth<=el.clientWidth+1,
+      };
+    })).toEqual({rowWidth:true,compact:true,columns:true,name:true,eloRow:true,eloNumbers:true,noOverflow:true});
+  };
+  for(const width of [320,360,390,430,768,1440]){
+    await page.setViewportSize({width,height:844});
+    await assertGeometry(first);await assertGeometry(second);await assertGeometry(third);
+    if(width===390){await first.scrollIntoViewIfNeeded();await page.screenshot({path:test.info().outputPath("statistics-history-mobile.png")});}
+  }
+  await page.setViewportSize({width:390,height:844});
+  await page.getByRole("button",{name:"Se alle",exact:true}).click();
+  await expect(rows).toHaveCount(4);
+  await expect(rows.first().locator(":scope > .history-entry-elo > .exact-elo")).toHaveCount(1);
+  await page.locator("#playerMatchesSection .match-history-group").nth(1).locator("summary").click();
+  const extra=rows.nth(3);
+  await expect(extra.locator(":scope > .history-entry-elo > .exact-elo .elo-delta")).toHaveText("+10.0");
+  await assertGeometry(extra);
+  await rows.first().click();
+  await expect.poll(()=>requests.some(r=>r.path==="/api/v1/matches/8001/detail")).toBe(true);
+  await expect(page.locator("dialog[open]").first()).toBeVisible();
+});
 
 for (const width of [360, 390, 768, 1365]) {
   test("player discovery, ELO points, and no overflow at " + width + "px", async ({ page }) => {

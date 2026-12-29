@@ -159,3 +159,16 @@ body[data-portal-default="home"] #statistics .history-outcome-dot {width:6px!imp
 body[data-portal-default="home"] #statistics .history-entry-copy {gap:3px!important;}
 body[data-portal-default="home"] #statistics .history-entry-average strong {font-size:15px!important;}
 body[data-portal-default="home"] #statistics .history-entry-average small {font-weight:600!important;}
+
+
+/* Explicit grid positions keep the four summary cells fixed when ELO is
+   added asynchronously. The direct-child rule also tolerates older cached JS. */
+body #statistics .match-history-entry > .history-outcome-dot {grid-column:1;grid-row:1;}
+body #statistics .match-history-entry > .history-entry-copy {grid-column:2;grid-row:1;min-width:0;max-width:100%;}
+body #statistics .match-history-entry > .history-entry-average {grid-column:3;grid-row:1;min-width:0;}
+body #statistics .match-history-entry > .history-entry-arrow {grid-column:4;grid-row:1;}
+body #statistics .match-history-entry > .history-entry-elo,
+body #statistics .match-history-entry > .elo-movement {grid-column:2/-1;grid-row:2;justify-self:start;min-width:0;max-width:100%;box-sizing:border-box;}
+body #statistics .match-history-entry .elo-movement {display:inline-flex!important;flex-wrap:wrap;align-items:center;gap:5px;min-width:0!important;max-width:100%!important;box-sizing:border-box;margin:0!important;padding:5px 7px!important;}
+/* Break only between fields, never between the digits of an ELO rating. */
+body #statistics .match-history-entry .elo-movement > * {flex:0 0 auto;white-space:nowrap!important;overflow-wrap:normal!important;word-break:normal!important;line-height:1.25!important;}

@@ -255,12 +255,20 @@ async function patchProfile() {
   profileRoot.querySelectorAll(".profile-match-history [data-match-detail]").forEach((row) => {
     const item = byMatch.get(Number(row.dataset.matchDetail || 0));
     if (!item) return;
-    const key = `${Number(item.rating_before).toFixed(4)}:${Number(item.rating_after).toFixed(4)}`;
-    if (row.dataset.exactElo === key) return;
+    const key = `${Number(item.rating_before).toFixed(4)}:${Number(item.rating_after).toFixed(4)}:${Number(item.delta || 0).toFixed(4)}`;
+    const slot = row.querySelector(":scope > .history-entry-elo");
+    const existing = slot ? slot.querySelector(".exact-elo") : row.querySelector(".exact-elo");
+    if (row.dataset.exactElo === key && existing) return;
     row.querySelectorAll(".elo-movement").forEach((node) => node.remove());
-    const date = row.querySelector(":scope > span");
-    if (date) date.insertAdjacentHTML("beforebegin", movementHtml(item, true));
-    else row.insertAdjacentHTML("beforeend", movementHtml(item, true));
+    const html = movementHtml(item, true);
+    // Grouped match history reserves a dedicated second-row ELO slot.
+    // Inserting before the first span instead shifts all four grid columns.
+    if (slot) slot.innerHTML = html;
+    else {
+      const date = row.querySelector(":scope > span");
+      if (date) date.insertAdjacentHTML("beforebegin", html);
+      else row.insertAdjacentHTML("beforeend", html);
+    }
     row.dataset.exactElo = key;
   });
 

@@ -1,4 +1,5 @@
 const VERSION = "20261229-share-header-01";
+const STATISTICS_HISTORY_VERSION = "20261229-statistics-history-01";
 const loaded = new Map();
 const deferredLoaded = new Set();
 
@@ -71,7 +72,7 @@ function currentTarget() {
 
 function moduleUrl(path) {
   const url = new URL(path, import.meta.url);
-  url.searchParams.set("v", VERSION);
+  url.searchParams.set("v", ["./statistics-desktop-match-cards.css", "./elo-history-exact.js"].includes(path) ? STATISTICS_HISTORY_VERSION : VERSION);
   return url.href;
 }
 
