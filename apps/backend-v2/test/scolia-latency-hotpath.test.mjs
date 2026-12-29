@@ -39,13 +39,15 @@ test("status observations and ACKs are recorded at ingress; throws and takeout s
    } else assert.equal(update.params.length,1);
  }
 });
-test("readThrowState combines board, canonical player and buffer in one admission",async()=>{
+test("readThrowState uses four SELECTs on one admission, preserves player and mode",async()=>{
+ const queries=[];
  const db={async query(sql){
-   if(sql.includes("FROM `bd_prod_kiosks`") && !sql.includes("scolia_board_settings"))return [{id:"4",club_id:"1",slug:"blindleia"}];
-   if(sql.includes("FROM `bd_prod_kiosks`") && sql.includes("scolia_board_settings"))return [{id:"4",club_id:"1",slug:"blindleia",mode:"live"}];
-   if(sql.includes("FROM `bd_prod_scolia_board_runtime`"))return [{fallback_active:0,needs_reconciliation:0,turn_locked_until_takeout:0}];
-   if(sql.includes("FROM `bd_prod_matches`"))return [{id:"964",player_a_id:"11",player_b_id:"12",leg_id:"99",start_score:501,starting_player_id:"11"}];
-   if(sql.includes("COUNT(*)"))return [{c:1}];
+   queries.push(sql);
+   if(sql.includes("physical_scoring_mode") && sql.includes("FROM `bd_prod_kiosks`"))return [{
+     physical_kiosk_id:"4",runtime_club_id:"1",runtime_slug:"blindleia",physical_slug:"blindleia",
+     physical_scoring_mode:"scolia",mode:"live",fallback_active:0,needs_reconciliation:0,turn_locked_until_takeout:0,
+   }];
+   if(sql.includes("FROM `bd_prod_matches`"))return [{id:"964",player_a_id:"11",player_b_id:"12",leg_id:"99",start_score:501,starting_player_id:"11",total_visits:1}];
    if(sql.includes("SELECT remaining_after"))return [{remaining_after:401}];
    if(sql.includes("FROM `bd_prod_scolia_visit_buffers`"))return [];
    throw Error("Unexpected SQL: "+sql);
@@ -54,8 +56,28 @@ test("readThrowState combines board, canonical player and buffer in one admissio
  const repository=new MySqlScoliaBridgeRepository(sessions,"bd_prod_","bd_prod_");
  const result=await repository.readThrowState("4");
  assert.equal(sessions.admissions,1);
+ assert.equal(queries.length,4,"one physical/state, one leg/player, one remaining, one buffer");
  assert.equal(result.context.player_id,"12");
  assert.equal(result.context.remaining,401);
+ assert.equal(result.buffer,null);
+ assert.equal(result.board.mode,"live");
+ assert.doesNotMatch(queries[0],/source_kiosk_id/,"PROD schema has no source_kiosk_id");
+});
+
+test("TEST hot path maps physical board through source_kiosk_id without touching PROD scoring tables",async()=>{
+ const queries=[];
+ const db={async query(sql){
+   queries.push(sql);
+   if(sql.includes("physical_scoring_mode"))return [{physical_kiosk_id:"4",runtime_club_id:"11",runtime_slug:"blindleia",physical_slug:"blindleia",physical_scoring_mode:"scolia",mode:"live",fallback_active:1,needs_reconciliation:1,turn_locked_until_takeout:0}];
+   throw Error("No scoring SELECT expected in fallback: "+sql);
+ }};
+ const repository=new MySqlScoliaBridgeRepository(new Sessions(db),"bd_test_","bd_prod_");
+ const result=await repository.readThrowState("17");
+ assert.equal(queries.length,1);
+ assert.match(queries[0],/p\.id=k\.source_kiosk_id/);
+ assert.equal(result.board.physical_kiosk_id,"4");
+ assert.equal(result.board.kiosk_id,"17");
+ assert.equal(result.context,null);
  assert.equal(result.buffer,null);
 });
 test("already active game avoids redundant startMatch for each throw; fallback remains guarded",async()=>{
