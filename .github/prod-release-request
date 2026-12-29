@@ -1,7 +1,10 @@
-release_sha=515619184a5767a0570d5caa4b35ce580e9bdbc8
+release_sha=bc74d51448d709c251dcf8851aced989047e2eeb
 backup_confirmed=YES
-backup_prefix=bd_backup_20261228_163616_
-migration_review_confirmed=NO
-purpose=emergency_player_pwa_cache_fix_20261228
-verification_evidence_run=52342764173
-snapshot_evidence_run=52338359164
+backup_prefix=bd_backup_20261229_094322_
+migration_review_confirmed=YES
+purpose=full-runtime-20261229-user-confirmed-stale-tournament
+verification_evidence_run=52493254362
+snapshot_evidence_run=52493698114
+isolated_scoring_evidence_run=52495039835
+full_runtime_rollout=YES
+allow_stale_tournament_id=32

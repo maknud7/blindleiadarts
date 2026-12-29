@@ -25,11 +25,13 @@ on:
   push:
     branches:
       - develop
+      - ops/prod-snapshot-full-runtime-20261229
     paths:
       - '.github/prod-release-request'
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: deploy-production
@@ -80,10 +82,36 @@ jobs:
           if [[ "$EVENT_NAME" == "push" ]] && grep -Fxq 'full_runtime_rollout=YES' .github/prod-release-request; then
             full_runtime="YES"
           fi
+          stale_id=""
+          if [[ "$full_runtime" == "YES" ]]; then
+            stale_id="$(awk -F= '$1=="allow_stale_tournament_id" {print $2}' .github/prod-release-request | tail -1 | tr -d '[:space:]')"
+            [[ -z "$stale_id" || "$stale_id" =~ ^[1-9][0-9]*$ ]] || exit 1
+          fi
+          echo "stale_id=$stale_id" >> "$GITHUB_OUTPUT"
           echo "full_runtime=$full_runtime" >> "$GITHUB_OUTPUT"
           echo "release_sha=$release_sha" >> "$GITHUB_OUTPUT"
           echo "migration_review_confirmed=$migration_review_confirmed" >> "$GITHUB_OUTPUT"
           echo "Production release request accepted for $release_sha."
+
+      - name: Require passing exact production-mode four-board validation
+        if: steps.request.outputs.full_runtime == 'YES'
+        env:
+          READ_ACTIONS_TOKEN: ${{ github.token }}
+          SCORING_RUN: "52495039835"
+          SCORING_HEAD: "04adb3a622f9d01e8f7e1b3088567ec46e884ebb"
+        run: |
+          set -Eeuo pipefail
+          for attempt in $(seq 1 60); do
+            run="$(curl -fsS --max-time 20 -H "Authorization: Bearer $READ_ACTIONS_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$SCORING_RUN")"
+            jq -e --arg sha "$SCORING_HEAD" '.head_sha==$sha and .name=="Isolated PROD canonical four-board scoring"' <<<"$run" >/dev/null
+            if jq -e '.status=="completed"' <<<"$run" >/dev/null; then
+              jq -e '.conclusion=="success"' <<<"$run" >/dev/null || { echo "Isolated four-board validation failed; no production writes"; exit 1; }
+              echo "PROD_FOUR_BOARD_QA_OK=yes"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Timed out waiting for isolated scoring test; no PROD writes"; exit 1
 
       - name: Checkout exact release candidate
         uses: actions/checkout@v4
@@ -117,6 +145,7 @@ jobs:
           DB_TABLE_PREFIX: bd_prod_
           MIGRATION_REVIEW_CONFIRMED: ${{ steps.request.outputs.migration_review_confirmed }}
           FULL_RUNTIME: ${{ steps.request.outputs.full_runtime }}
+          STALE_TOURNAMENT_ID: ${{ steps.request.outputs.stale_id }}
         run: |
           set -o pipefail
           set +e
@@ -125,7 +154,37 @@ jobs:
           set -e
 
           if [[ "$FULL_RUNTIME" == "YES" ]]; then
-            grep -Fxq 'ACTIVE_TOURNAMENTS=0' prod-preflight.txt || { echo "A tournament is ready or running; stopping full runtime release"; exit 1; }
+            if ! grep -Fxq 'ACTIVE_TOURNAMENTS=0' prod-preflight.txt; then
+              if [[ ! "$STALE_TOURNAMENT_ID" =~ ^[1-9][0-9]*$ ]]; then
+                echo "An active tournament exists; stopping full runtime release"; exit 1
+              fi
+              # Explicitly confirmed stale tournament only. Do not close or change
+              # any matches. Recheck all activity directly just before deployment.
+              php <<'PHP'
+          <?php
+          declare(strict_types=1);
+          mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+          $id=(int)getenv('STALE_TOURNAMENT_ID');
+          $db=new mysqli(getenv('DB_HOST'),getenv('DB_USERNAME'),getenv('DB_PASSWORD'),getenv('DB_NAME'),(int)(getenv('DB_PORT')?:3306));
+          $db->query("START TRANSACTION READ ONLY");
+          function n(mysqli $db,string $q):int {return (int)$db->query($q)->fetch_row()[0];}
+          function col(mysqli $db,string $t,string $c):bool{return $db->query("SHOW COLUMNS FROM `$t` LIKE '$c'")->num_rows>0;}
+          $visit=null;
+          foreach(['updated_at','created_at','recorded_at','submitted_at'] as $c){if(col($db,'bd_prod_visits',$c)){$visit=$c;break;}}
+          if(!$visit || !col($db,'bd_prod_matches','updated_at'))throw new RuntimeException('Cannot verify scoring timestamps');
+          $active="status IN ('ready','in_progress')";
+          $matches="status IN ('pending','assigned','in_progress')";
+          if(n($db,"SELECT COUNT(*) FROM bd_prod_tournaments WHERE $active AND id<>$id")!==0
+            || n($db,"SELECT COUNT(*) FROM bd_prod_tournaments WHERE $active AND id=$id AND start_at<=DATE_SUB(NOW(), INTERVAL 12 HOUR)")!==1
+            || n($db,"SELECT COUNT(*) FROM bd_prod_matches WHERE $matches AND (tournament_id<>$id OR updated_at>DATE_SUB(NOW(), INTERVAL 12 HOUR))")!==0
+            || n($db,"SELECT COUNT(*) FROM bd_prod_visits v JOIN bd_prod_matches m ON m.id=v.match_id WHERE m.tournament_id=$id AND v.`$visit`>DATE_SUB(NOW(),INTERVAL 12 HOUR)")!==0
+            || n($db,"SELECT COUNT(*) FROM bd_prod_matches m JOIN bd_prod_kiosks k ON k.id=m.kiosk_id WHERE m.status IN ('assigned','in_progress') AND k.last_seen_at>DATE_SUB(NOW(),INTERVAL 30 MINUTE)")!==0){
+              throw new RuntimeException('Stale tournament exception rejected: fresh or unexpected activity');
+          }
+          $db->rollback();
+          echo "STALE_TOURNAMENT_CONFIRMED_NO_RECENT_ACTIVITY=yes" . PHP_EOL;
+          PHP
+            fi
             # Only the explicitly reviewed migrations are accepted for this rollout.
             pending="$(sed -n 's/^PROD_PREFLIGHT_JSON=//p' prod-preflight.txt)"
             jq -e '(.migrations_review_required // []) | all(. == "0094_add_match_queue_deferral.php" or . == "0095_test_geofence.php" or . == "0096_test_venues.php" or . == "0097_prod_runtime_feature_tables.php")' <<<"$pending" >/dev/null
@@ -369,6 +428,10 @@ jobs:
               test "$status" = 401
               jq -e '.error.code=="authentication_required"' runtime-auth.json >/dev/null
             done
+            push_status="$(curl -sS --max-time 30 -o push-auth.json -w '%{http_code}' -H "Authorization: Bearer $(openssl rand -hex 32)" "$root/api/push-preferences.php")"
+            test "$push_status" = 403
+            jq -e '.error.code=="test_push_admin_only"' push-auth.json >/dev/null
+            curl -fsS --max-time 30 https://blindleia-backend-v2-readonly.onrender.com/v1/scolia/health | jq -e '.ok and .service=="scolia-bridge"' >/dev/null
             echo "PROD_RUNTIME_AUTH_AND_REALTIME_OK=yes"
           fi
           echo "PRODUCTION_DEPLOYMENT_VERIFIED=yes"
