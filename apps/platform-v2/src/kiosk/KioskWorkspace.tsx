@@ -419,6 +419,28 @@ export function KioskWorkspace() {
       setScoliaRealtimeSeen(true);
       setScoliaTurnActive(true);
       setScoliaRealtimeDarts(nextTurn.darts);
+      const preview = manualRemainingPreview(
+        { ...player, remaining: nextTurn.startedRemaining },
+        "per_dart", "", nextTurn.darts,
+      );
+      if (preview?.state === "checkout") {
+        const legsToWin = Math.floor(Number(activeMatch.best_of_legs || 1) / 2) + 1;
+        setGameShot({
+          matchId: nextTurn.matchId,
+          legNumber: Number(activeMatch.current_leg || 1),
+          playerId: nextTurn.playerId,
+          playerName: nextTurn.playerName,
+          isMatchShot: Number(player.legs_won || 0) + 1 >= legsToWin,
+          startedAt: Date.now(),
+          takeoutSeen: false,
+          canonicalConfirmed: false,
+          holdElapsed: false,
+        });
+      } else {
+        // A corrected throw may remove the checkout: do not celebrate stale state.
+        setGameShot(current => current?.matchId === nextTurn.matchId
+          && current.playerId === nextTurn.playerId && !current.takeoutSeen ? null : current);
+      }
       return;
     }
 
@@ -442,6 +464,24 @@ export function KioskWorkspace() {
     const total = turn.darts.reduce((sum, dart) => sum + manualDartScore(dart), 0);
     stateMutationEpochRef.current += 1;
     const optimistic = optimisticManualSnapshot(current, "per_dart", total, turn.darts);
+    const wasCheckout = manualRemainingPreview(
+      { ...player, remaining: turn.startedRemaining }, "per_dart", "", turn.darts,
+    )?.state === "checkout";
+    if (wasCheckout) {
+      const legsToWin = Math.floor(Number(activeMatch.best_of_legs || 1) / 2) + 1;
+      setGameShot(previous => ({
+        matchId: turn.matchId,
+        legNumber: Number(activeMatch.current_leg || 1),
+        playerId: turn.playerId,
+        playerName: turn.playerName,
+        isMatchShot: Number(player.legs_won || 0) + 1 >= legsToWin,
+        startedAt: previous?.matchId === turn.matchId && previous.playerId === turn.playerId
+          ? previous.startedAt : Date.now(),
+        takeoutSeen: true,
+        canonicalConfirmed: false,
+        holdElapsed: false,
+      }));
+    }
     snapshotRef.current = optimistic;
     skipNextThrowingReset.current = true;
     setSnapshot(optimistic);
