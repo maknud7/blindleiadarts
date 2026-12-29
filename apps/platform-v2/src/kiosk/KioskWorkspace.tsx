@@ -903,7 +903,7 @@ export function KioskWorkspace() {
       endpoint: "manual",
       body: {
         ...body,
-        ...(isTestEnvironment?{ack_only:true,expected_match_id:String(snapshot.match.id)}:{}),
+        ack_only:true,expected_match_id:String(snapshot.match.id),
         request_id: requestId,
         client_timestamp_ms: clientTimestampMs,
         client_sequence: sequence,
@@ -1080,7 +1080,7 @@ export function KioskWorkspace() {
     setBusy(true);
     setVisitEditError("Oppdaterer kast …");
     try {
-      if (isTestEnvironment) {
+      if (isTestEnvironment || health?.environment === "prod") {
         const baseline=visitEditBaseline.current;
         if (!baseline) throw new Error("Åpne kastet på nytt.");
         stateMutationEpochRef.current+=1;
@@ -1566,3 +1566,4 @@ function PlayerTile({ player, active, showLegScores }: { player: PlayerScore; ac
     {showLegScores && <p className="player-leg-score">{Number(player.legs_won || 0)} {Number(player.legs_won || 0) === 1 ? "leg" : "legs"}</p>}
   </article>;
 }
+

@@ -30,7 +30,7 @@ if (host) {
           <label><span>Metode</span><select id="tcCheckinMethod"><option value="admin_or_code">Turneringsleder + kode</option><option value="admin_only">Kun turneringsleder</option><option value="code">Kun kode</option></select></label>
           <label><span>Innsjekk åpner</span><input id="tcCheckinOpens" type="datetime-local"></label>
           <div id="tcCheckinCodeBox" class="tc-code-box"><div><small class="muted">Innsjekk-kode</small><strong id="tcCheckinCode">—</strong></div><button id="tcRotateCode" type="button" class="button secondary">Ny kode</button></div>
-          ${location.hostname.startsWith("test.")?'<details id="tcGeoSettings" class="tc-disclosure"><summary>Spillested og GPS (TEST)</summary><div class="stack"><label><span>Spillested</span><select id="tcVenue"></select></label><div id="tcVenueNew" hidden><label><span>Navn</span><input id="tcVenueName" maxlength="120"></label><label><span>Adresse</span><input id="tcVenueAddress" maxlength="255"></label><label><span>Type</span><select id="tcVenueKind"><option value="temporary">Midlertidig (f.eks. sommerturnering)</option><option value="permanent">Permanent</option></select></label></div><p id="tcVenueAddressLabel" class="muted"></p><p class="muted" id="tcGeoStatus">Henter innstillinger …</p><label><span>Bruk GPS som alternativ til kode i denne turneringen</span><input id="tcGeoEnabled" type="checkbox"></label><button id="tcGeoCapture" type="button" class="button secondary">Bekreft posisjonen på valgt spillested</button><label><span>Radius (meter)</span><input id="tcGeoRadius" type="number" min="50" max="250" value="100"></label><button id="tcGeoSave" type="button" class="button secondary">Lagre spillested og GPS</button><div><strong>Turneringens utstyr</strong><p class="muted">Velg nettbrett/skiver i eksisterende skivevalg. Fast tilhørighet og paring beholdes.</p><div id="tcVenueEquipment"></div></div></div></details>':""}
+          ${(location.hostname.startsWith("test.")||location.hostname==="blindleiadarts.ingenting.org")?'<details id="tcGeoSettings" class="tc-disclosure"><summary>Spillested og GPS</summary><div class="stack"><label><span>Spillested</span><select id="tcVenue"></select></label><div id="tcVenueNew" hidden><label><span>Navn</span><input id="tcVenueName" maxlength="120"></label><label><span>Adresse</span><input id="tcVenueAddress" maxlength="255"></label><label><span>Type</span><select id="tcVenueKind"><option value="temporary">Midlertidig (f.eks. sommerturnering)</option><option value="permanent">Permanent</option></select></label></div><p id="tcVenueAddressLabel" class="muted"></p><p class="muted" id="tcGeoStatus">Henter innstillinger …</p><label><span>Bruk GPS som alternativ til kode i denne turneringen</span><input id="tcGeoEnabled" type="checkbox"></label><button id="tcGeoCapture" type="button" class="button secondary">Bekreft posisjonen på valgt spillested</button><label><span>Radius (meter)</span><input id="tcGeoRadius" type="number" min="50" max="250" value="100"></label><button id="tcGeoSave" type="button" class="button secondary">Lagre spillested og GPS</button><div><strong>Turneringens utstyr</strong><p class="muted">Velg nettbrett/skiver i eksisterende skivevalg. Fast tilhørighet og paring beholdes.</p><div id="tcVenueEquipment"></div></div></div></details>':""}
           <button id="tcSaveCheckin" type="button" class="button secondary">Lagre</button>
         </div>
       </details>`;
@@ -123,7 +123,7 @@ if (host) {
       if(tournamentId()!==id||token()!==accountToken||select.value!==venueId)return;
       await api(`/tournaments/${id}/geofence/settings`,{method:"PUT",body});
       await loadGeo(id);
-      show("GPS-innstillinger er lagret i TEST.");
+      show("GPS-innstillinger er lagret.");
     }catch(e){if(tournamentId()===id&&token()===accountToken)status.textContent=e.message||"Kunne ikke lagre GPS-innstillinger.";}finally{buttons.forEach(b=>b.disabled=false);select.disabled=false;document.getElementById("tcGeoCapture").disabled=select.value==="new";}
   }
 
@@ -168,3 +168,4 @@ if (host) {
     load();
   }, 100);
 }
+

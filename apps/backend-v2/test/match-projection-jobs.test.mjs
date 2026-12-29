@@ -11,13 +11,17 @@ test("projection job is guarded and atomically upserted using supplied transacti
  const calls=[];
  const db={execute:async(sql,params)=>{calls.push({sql,params});return {affectedRows:1}}};
  const s={withTransaction:async f=>f(db),withConnection:async f=>f(db)};
- assert.throws(()=>new MatchProjectionJobs(s,"bd_prod_"),/TEST-only/);
+ assert.throws(()=>new MatchProjectionJobs(s,"bd_other_"),/Invalid projection runtime prefix/);
  const worker=new MatchProjectionJobs(s,"bd_test_");
  // Writes are durable even before the worker's first tick.
  assert.equal(await worker.enqueue(db,"42"),true);
  assert.equal(calls.length,1);
  assert.match(calls[0].sql,/revision=revision\+1/);
  assert.deepEqual(calls[0].params,["42"]);
+ const prod=new MatchProjectionJobs(s,"bd_prod_");
+ await prod.enqueue(db,"43");
+ assert.match(calls[1].sql,/bd_prod_match_projection_jobs/);
+ assert.doesNotMatch(calls[1].sql,/bd_test_/);
 });
 test("nightly maintenance is idempotent and records audit without rewriting history",async()=>{
  let saved=false;const writes=[];
@@ -52,3 +56,4 @@ test("per-tournament status confirms completion only from committed jobs and nev
  assert.ok(calls.every(c=>c.params[0]==="42"&&c.sql.includes("WHERE t.id=?")&&!c.sql.includes("bd_prod_")));
  row=null;assert.equal(await worker.statusForTournament("42"),null);
 });
+

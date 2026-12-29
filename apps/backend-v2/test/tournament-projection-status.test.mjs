@@ -4,9 +4,9 @@ import {TournamentRuntimeRouter} from "../dist/runtime/tournament-runtime-router
 import {requestDbPriority} from "../dist/mysql/db-priority.js";
 import {MatchProjectionJobs} from "../dist/mysql/match-projection-jobs.js";
 const path="/v1/tournaments/42/projection-status";
-function fixture({role="club_admin",clubs="3",environment="test",prefix="bd_test_",mode="test-write",token="test",exists=true,enabled=true}={}){
+function fixture({role="club_admin",clubs="3",environment="test",prefix="bd_test_",mode="test-write",armed=false,token="test",exists=true,enabled=true}={}){
  const reads=[],touches=[];
- const config={environment,mode,prefixes:{runtime:prefix,identity:"bd_prod_",hardware:"bd_prod_"},realtime:{publishUrl:null,publishSecret:null,timeoutMs:1000}};
+ const config={environment,mode,prodCanaryWritesEnabled:armed,prefixes:{runtime:prefix,identity:"bd_prod_",hardware:"bd_prod_"},realtime:{publishUrl:null,publishSecret:null,timeoutMs:1000}};
  const identity={findBySessionToken:async(t,touch)=>{touches.push(touch);return t==="test"?{role,admin_club_ids:clubs}:null}};
  const worker={statusForTournament:async id=>{reads.push(id);return exists?{tournament_id:id,club_id:"3",state:"completed",elo_enabled:true}:null}};
  const router=new TournamentRuntimeRouter(config,identity,{},{},{},enabled?worker:undefined);
@@ -21,11 +21,20 @@ test("scoped TEST admin status is a background read and exposes no other club in
  assert.equal(await f.router.handle("POST",path,f.request),null);
  const sup=fixture({role:"super_admin",clubs:""});assert.equal((await sup.router.handle("GET",path,sup.request)).statusCode,200);
 });
-test("projection status rejects unauthorized, cross-club and non-TEST requests",async()=>{
+test("projection status rejects unauthorized, cross-club and mismatched or readonly requests",async()=>{
  for(const [options,code] of [[{token:""},"authentication_required"],[{token:"invalid"},"invalid_session"],[{role:"player"},"admin_required"],[{clubs:"4"},"club_access_denied"],[{exists:false},"tournament_not_found"],[{environment:"prod"},"not_found"],[{prefix:"bd_prod_"},"not_found"],[{mode:"readonly"},"not_found"],[{enabled:false},"not_found"]]){
   const f=fixture(options);await assert.rejects(()=>f.router.handle("GET",path,f.request),e=>e.code===code);
   if(["authentication_required","invalid_session","admin_required","not_found"].includes(code))assert.deepEqual(f.reads,[]);
  }
+});
+test("PROD status works only on an armed PROD runtime and preserves club access",async()=>{
+ const options={environment:"prod",prefix:"bd_prod_",mode:"prod-canary",armed:true};
+ const f=fixture(options);
+ assert.equal((await f.router.handle("GET",path,f.request)).statusCode,200);
+ const denied=fixture({...options,clubs:"999"});
+ await assert.rejects(denied.router.handle("GET",path,denied.request),e=>e.code==="club_access_denied");
+ const readonly=fixture({...options,armed:false});
+ await assert.rejects(readonly.router.handle("GET",path,readonly.request),e=>e.code==="not_found");
 });
 test("real MySQL read-only aggregate verifies pending vs completed and missing job history",{skip:process.env.PROJECTION_STATUS_MYSQL_TEST!=="1"},async()=>{
  const mysql=await import("mysql2/promise");
@@ -46,3 +55,4 @@ test("real MySQL read-only aggregate verifies pending vs completed and missing j
   assert.equal(result.state,"completed");assert.equal(result.completed,2);assert.equal(result.elo_enabled,false);assert.ok(Date.parse(result.completed_at));
  }finally{await connection.end();}
 });
+

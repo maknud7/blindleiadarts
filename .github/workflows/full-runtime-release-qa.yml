@@ -1,0 +1,58 @@
+name: Full runtime release QA
+on:
+  push:
+    branches: ['qa/full-runtime-release-20261229*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: geofence-ci
+          MYSQL_DATABASE: geofence_ci
+        ports:
+          - 33306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -pgeofence-ci"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mysqli
+      - name: Lint PHP, validate fresh production migration in disposable DB
+        run: |
+          php -l apps/api/src/BackendV2TournamentProxyApplication.php
+          php -l apps/api/push-preferences.php
+          php -l apps/api/pwa-service-worker.php
+          php -l infra/sql/migrations/0097_prod_runtime_feature_tables.php
+          php infra/sql/tests/test_geofence_migrations.php
+          php infra/sql/tests/test_prod_runtime_features_migration.php
+      - name: Compile all runtime owners and execute backend tests
+        run: |
+          npm install --no-package-lock --ignore-scripts
+          npm run backend-v2:build
+          npm run v2:typecheck
+          node --test apps/backend-v2/test/*.test.mjs
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Portal regression tests
+        run: |
+          npm install --no-save --no-package-lock @playwright/test@1.56.1
+          npx playwright install --only-shell chromium
+          npx playwright test --config=tests/player-attendance-browser/playwright.config.mjs tests/player-attendance-browser/geofence.spec.mjs tests/player-attendance-browser/push-preferences.spec.mjs tests/player-attendance-browser/tournament-share-v2.spec.mjs tests/player-attendance-browser/statistics-elo.spec.mjs tests/player-attendance-browser/player-home-context.spec.mjs tests/player-attendance-browser/player-tournament-prestart.spec.mjs tests/player-attendance-browser/tournament-projection-status.spec.mjs tests/player-attendance-browser/tournament-create-elo.spec.mjs

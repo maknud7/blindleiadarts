@@ -78,18 +78,19 @@ function isCacheableAsset(request, url) {
     && (url.pathname.includes("/player/") || url.pathname.includes("/packages/ui-assets/") || url.pathname.includes("/static/"));
 }
 
-// TEST-only notifications. No production events are connected to this worker.
+// Explicit demo notifications only. No automatic payment or tournament alerts.
 self.addEventListener("push", (event) => {
-  if (APP_ENV !== "test") return;
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch (_) {}
-  const type = data.type === "registration" ? "registration" : "dues";
+  if (APP_ENV !== "test" && data.demo !== true) return;
+  if (data.type !== "registration" && data.type !== "dues") return;
+  const type = data.type;
   const title = type === "registration" ? "TEST – Påmeldingen er åpen" : "TEST – Kontingent mottatt";
   const body = type === "registration" ? "Eksempel på varsel om turneringspåmelding." : "Eksempel på betalingsbekreftelse. Ingen virkelig betaling er registrert.";
-  event.waitUntil(self.registration.showNotification(title, { body, icon: "/static/club-logos/blindleia-dartklubb-test.svg", tag: "bd-test-" + type, data: {type} }));
+  event.waitUntil(self.registration.showNotification(title, { body, icon: APP_ENV === "test" ? "/static/club-logos/blindleia-dartklubb-test.svg" : "/static/club-logos/blindleia-dartklubb-logo.png", tag: "bd-test-" + type, data: {type} }));
 });
 self.addEventListener("notificationclick", (event) => {
-  if (APP_ENV !== "test" || !String(event.notification.tag).startsWith("bd-test-")) return;
+  if (!String(event.notification.tag).startsWith("bd-test-")) return;
   event.notification.close();
   const target = new URL(event.notification.data?.type === "registration" ? "/#tournaments" : "/#profile", self.location.origin).href;
   event.waitUntil(self.clients.matchAll({type:"window",includeUncontrolled:true}).then(async clients => {
@@ -142,4 +143,5 @@ self.addEventListener("fetch", (event) => {
   );
 });
 JS;
+
 

@@ -6,7 +6,7 @@ async function api(body){
   if(!current)throw new Error("Logg inn på nytt.");
   const res=await fetch(API,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+current,...(body?{"Content-Type":"application/json"}:{})},cache:"no-store",...(body?{body:JSON.stringify(body)}:{})});
   const data=await res.json();
-  if(!res.ok||!data.ok)throw new Error(data.error?.message||"Varsler er ikke tilgjengelig.");
+  if(!res.ok||!data.ok){const e=new Error(data.error?.message||"Varsler er ikke tilgjengelig.");e.status=res.status;throw e;}
   if(current!==token())throw new Error("Kontoen er endret.");
   return data.data;
 }
@@ -41,9 +41,9 @@ export function mountPushSettings(panel, accountKey=""){
           <label class="push-choice"><span class="push-choice-copy"><strong>Kontingent og betaling</strong><small>Få en bekreftelse når klubben har registrert innbetalingen din.</small></span><input type="checkbox" id="pushDues" aria-label="Kontingent og betaling"></label>
           <label class="push-choice"><span class="push-choice-copy"><strong>Turneringspåmelding</strong><small>Få beskjed når en ny turnering åpner for påmelding.</small></span><input type="checkbox" id="pushRegistration" aria-label="Turneringspåmelding"></label>
         </div>
-        <p class="push-note">Du velger selv hva du vil motta, og kan endre valgene når som helst.</p><p class="push-note">TEST: Bare testvarsler sendes foreløpig.</p>
+        <p class="push-note">Du velger selv hva du vil motta, og kan endre valgene når som helst.</p><p class="push-note">Bare testvarsler sendes foreløpig.</p>
         <div class="push-device"><p id="pushDeviceStatus" class="muted"></p><button type="button" id="pushToggle">Aktiver varsler</button><button type="button" class="ghost" id="pushSave">Lagre varselvalg</button><button type="button" class="ghost" id="pushLater">Ikke nå</button></div>
-        <details class="push-test-tools"><summary>Testverktøy (kun TEST)</summary><p class="push-note">Ingen ekte betalings- eller turneringsvarsler sendes. Velg en enhet på din egen konto.</p><label class="profile-v2-field"><span>Motta testvarsel på</span><select id="pushTarget"></select></label><p id="pushTargetHint" class="muted"></p><button type="button" class="ghost" id="pushTestDues">Test kontingentvarsel</button><button type="button" class="ghost" id="pushTestRegistration">Test påmeldingsvarsel</button></details>
+        <details class="push-test-tools"><summary>Testverktøy</summary><p class="push-note">Ingen ekte betalings- eller turneringsvarsler sendes. Velg en enhet på din egen konto.</p><label class="profile-v2-field"><span>Motta testvarsel på</span><select id="pushTarget"></select></label><p id="pushTargetHint" class="muted"></p><button type="button" class="ghost" id="pushTestDues">Test kontingentvarsel</button><button type="button" class="ghost" id="pushTestRegistration">Test påmeldingsvarsel</button></details>
         <p id="pushMessage" role="status" class="muted"></p>
       `;
       const el=id=>root.querySelector("#"+id);
@@ -78,7 +78,7 @@ export function mountPushSettings(panel, accountKey=""){
         }
         if([...select.options].some(o=>o.value===previous))select.value=previous;
         select.disabled=!select.value;
-        el("pushTargetHint").textContent=select.value?"Du kan sende til denne enheten også fra PC.":"Aktiver push i TEST-appen på telefonen først. Åpne varslingspanelet på nytt for å oppdatere listen.";
+        el("pushTargetHint").textContent=select.value?"Du kan sende til denne enheten også fra PC.":"Aktiver push i appen på telefonen først. Åpne varslingspanelet på nytt for å oppdatere listen.";
         syncTestButtons();
       }
       const refreshTargets=async()=>showTargets((await api()).registered_devices);
@@ -105,10 +105,11 @@ export function mountPushSettings(panel, accountKey=""){
       for(const [id,type] of [["pushTestDues","dues"],["pushTestRegistration","registration"]]){
         el(id).onclick=()=>run(async()=>{const target=el("pushTarget").value;if(!target)throw new Error("Velg en registrert enhet.");await save();try{await api({action:"send_test_registered",type,device_id:target});}catch(e){await refreshTargets().catch(()=>{});throw e;}return "Testvarsel akseptert av push-leverandøren for valgt enhet. Sjekk varslingssenteret.";});
       }
-    }catch(e){root.textContent=e.message||"Kunne ikke laste varsler.";}finally{loading=false;}
+    }catch(e){if(e.status===403&&!location.hostname.startsWith("test."))panel.hidden=true;else root.textContent=e.message||"Kunne ikke laste varsler.";}finally{loading=false;}
   }
   panel.addEventListener("toggle",()=>{if(panel.open)render();});
   // A visible invitation, never an automatic system permission prompt.
   if(!dismissed() && supported() && Notification.permission==="default") panel.open=true;
   if(panel.open)render();
 }
+

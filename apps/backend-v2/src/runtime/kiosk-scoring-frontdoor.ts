@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http";
 
 import { DomainValidationError } from "../domain/errors.js";
 import type { MySqlScoliaKioskAuthRepository } from "../mysql/scolia-kiosk-auth-repository.js";
-import { assertMutationAllowed, type BackendRuntimeConfig } from "./config.js";
+import { runtimeFeaturesAllowed, assertMutationAllowed, type BackendRuntimeConfig } from "./config.js";
 
 export interface KioskScoringRouteResult {
   readonly statusCode: number;
@@ -55,9 +55,9 @@ export class KioskScoringFrontdoor {
     } else if (action === "visit") {
       const body=await readJsonObject(request);
       const result=await this.scoring.recordManualVisit(kiosk.kiosk_id,body);
-      if (body.ack_only===true && this.config.environment==="test") return ok({ack:result});
+      if (body.ack_only===true && runtimeFeaturesAllowed(this.config)) return ok({ack:result});
     } else if (action==="correct-visit") {
-      if (this.config.environment!=="test") throw new DomainValidationError("correction_unavailable","Korrigering er ikke tilgjengelig.",503);
+      if (!runtimeFeaturesAllowed(this.config)) throw new DomainValidationError("correction_unavailable","Korrigering er ikke tilgjengelig.",503);
       await this.scoring.correctManualVisit(kiosk.kiosk_id,await readJsonObject(request));
     } else if (action === "undo") {
       await this.scoring.undoManualVisit(kiosk.kiosk_id);
@@ -107,4 +107,5 @@ function decodeCode(value: string): string {
 function ok(payload: Record<string, unknown>, statusCode = 200): KioskScoringRouteResult {
   return { statusCode, payload: { ok: true, ...payload } };
 }
+
 

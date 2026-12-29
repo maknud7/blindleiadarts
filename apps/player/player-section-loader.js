@@ -1,6 +1,6 @@
-const VERSION = "20261229-share-header-01";
+const VERSION = "20261229-full-runtime-01";
 const STATISTICS_HISTORY_VERSION = "20261229-statistics-history-01";
-const GEOFENCE_VERSION = "20261229-geofence-sync-01";
+const GEOFENCE_VERSION = "20261229-full-runtime-01";
 const loaded = new Map();
 const deferredLoaded = new Set();
 
@@ -158,4 +158,5 @@ if (document.readyState === "loading") {
 } else {
   queueMicrotask(() => loadSection(currentTarget()).catch(() => undefined));
 }
+
 

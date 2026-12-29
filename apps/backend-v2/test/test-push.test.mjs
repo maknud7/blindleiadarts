@@ -27,3 +27,15 @@ test("device list exposes only opaque IDs, provider and registration time",async
   const result=await handleTestPush({withConnection:fn=>fn(db)},"42",{},"GET");
   assert.deepEqual(result.registered_devices,[{id:"a".repeat(64),provider:"Apple",updated_at:"2026-12-14 10:00:00"}]);
 });
+
+
+test("PROD opt-in and device list use only PROD, no push is sent by saving preferences",async()=>{
+ const calls=[];
+ const db={query:async(sql,params)=>{calls.push({sql,params});return[];},execute:async(sql,params)=>{calls.push({sql,params});return{affectedRows:1};}};
+ const sessions={withConnection:fn=>fn(db)};
+ await handleTestPush(sessions,"42",{action:"preferences",dues:true,registration:false},"POST","bd_prod_");
+ await handleTestPush(sessions,"42",{},"GET","bd_prod_");
+ assert.ok(calls.every(({sql})=>sql.includes("bd_prod_")&&!sql.includes("bd_test_")));
+ assert.deepEqual(calls[0].params,["42",1,0]);
+ await assert.rejects(handleTestPush({},"42",{},"GET","bd_other_"),e=>e.code==="invalid_runtime");
+});

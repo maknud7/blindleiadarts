@@ -28,7 +28,7 @@ export interface TournamentProjectionStatus {
   completed_at: string | null;
 }
 
-/** TEST-only transactional outbox. The worker uses the existing DB admission
+/** Runtime-local transactional outbox. The worker uses the existing DB admission
  * queue; no separate connection pool. A rollback or restart leaves work pending. */
 export class MatchProjectionJobs {
   private ready = false;
@@ -37,7 +37,7 @@ export class MatchProjectionJobs {
   private runningTournamentId: DbId | null = null;
   private lastDay: string | null = null;
   constructor(private readonly sessions: MySqlSessionProvider, private readonly prefix: TablePrefix) {
-    if (prefix !== "bd_test_") throw new Error("Projection worker is TEST-only");
+    if (prefix !== "bd_test_" && prefix !== "bd_prod_") throw new Error("Invalid projection runtime prefix");
   }
   private table(name: string): string { return "\x60" + this.prefix + name + "\x60"; }
 
@@ -48,6 +48,7 @@ export class MatchProjectionJobs {
       ON DUPLICATE KEY UPDATE revision=revision+1,status='pending',attempts=0,next_attempt_at=VALUES(next_attempt_at),last_error=NULL`, [matchId]);
     return true;
   }
+  isReady(): boolean { return this.ready; }
   start(): void {
     if (this.timer) return;
     this.timer = setInterval(() => this.tick(), 15000);
@@ -78,7 +79,7 @@ export class MatchProjectionJobs {
           this.lastDay = day;
         }
       } catch (error) {
-        console.warn("TEST projection worker:", error instanceof Error ? error.message : String(error));
+        console.warn("Projection worker:", error instanceof Error ? error.message : String(error));
       }
     }).finally(() => { this.inFlight = undefined; });
   }
@@ -108,7 +109,7 @@ export class MatchProjectionJobs {
       });
     } catch (error) {
       const message=(error instanceof Error ? error.message : String(error)).slice(0,255);
-      console.warn("TEST tournament projection retry:",tournamentId,message);
+      console.warn("Tournament projection retry:",tournamentId,message);
       await this.sessions.withTransaction(async sql=>{
         await sql.execute(`UPDATE ${this.table("match_projection_jobs")}
           SET status='pending',next_attempt_at=TIMESTAMPADD(SECOND,LEAST(900,15*POW(2,LEAST(attempts,6))),CURRENT_TIMESTAMP(6)),attempts=LEAST(attempts+1,255),last_error=?
@@ -185,4 +186,5 @@ export class MatchProjectionJobs {
     } catch { return {...base,ready:false}; }
   }
 }
+
 

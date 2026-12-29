@@ -149,9 +149,9 @@ function renderProfile(profile) {
         </form>
       </div>
     </details>
-    ${location.hostname.startsWith("test.") ? '<details id="profilePushPanel" class="profile-v2-panel"><summary>Varslinger <span class="push-summary-hint">Betaling og påmelding</span></summary><div class="profile-v2-panel-body" id="profilePushSettings"></div></details>' : ""}`;
+    ${(location.hostname.startsWith("test.") || location.hostname==="blindleiadarts.ingenting.org") ? '<details id="profilePushPanel" class="profile-v2-panel"><summary>Varslinger <span class="push-summary-hint">Betaling og påmelding</span></summary><div class="profile-v2-panel-body" id="profilePushSettings"></div></details>' : ""}`;
 
-  if(location.hostname.startsWith("test.")) import("./push-preferences.js?v=20261214-push-test-03").then(m=>m.mountPushSettings(node.querySelector("#profilePushPanel"), profile.player_id || profile.id || "")).catch(()=>{const el=node.querySelector("#profilePushSettings");if(el)el.textContent="Varslingsinnstillingene kunne ikke lastes.";});
+  if(node.querySelector("#profilePushPanel")) import("./push-preferences.js?v=20261229-runtime-01").then(m=>m.mountPushSettings(node.querySelector("#profilePushPanel"), profile.player_id || profile.id || "")).catch(()=>{const el=node.querySelector("#profilePushSettings");if(el)el.textContent="Varslingsinnstillingene kunne ikke lastes.";});
   const avatar = safeUrl(profile.avatar_url);
   node.insertAdjacentHTML("beforeend", `
     <input id="profileAvatarFile" type="file" accept="image/*" class="hidden" aria-label="Velg profilbilde">

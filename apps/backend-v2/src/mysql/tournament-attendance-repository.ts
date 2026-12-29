@@ -125,7 +125,7 @@ export class MySqlTournamentAttendanceRepository {
     codeInput: unknown,
     location?: unknown,
   ): Promise<Record<string, unknown>> {
-    if (location !== undefined && this.prefix !== "bd_test_") throw new DomainValidationError("geofence_unavailable", "GPS-innsjekk er kun tilgjengelig i TEST.", 409);
+    if (location !== undefined && this.prefix !== "bd_test_" && this.prefix !== "bd_prod_") throw new DomainValidationError("geofence_unavailable", "GPS-innsjekk er ikke tilgjengelig her.", 409);
     const tournamentId = requiredId(tournamentIdInput, "tournament_id");
     const playerId = requiredId(playerIdInput, "player_id");
 
@@ -181,7 +181,7 @@ export class MySqlTournamentAttendanceRepository {
 
       let source = "player_code";
       if (location !== undefined) {
-        const fence=await getGeofence(db,tournamentId);
+        const fence=await getGeofence(db,tournamentId,this.prefix);
         verifyGeofence(fence,location);
         source="player_geolocation";
       }else{
@@ -395,3 +395,4 @@ function publicId(value: string): number | string {
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) ? parsed : value;
 }
+

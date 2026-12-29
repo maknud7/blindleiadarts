@@ -17,6 +17,7 @@ import { MySqlLinearRankingProjection } from "./mysql/linear-ranking-projection.
 import { MySqlMembershipEligibilityRepository } from "./mysql/membership-eligibility-repository.js";
 import { MySql2SessionProvider } from "./mysql/mysql2-session-provider.js";
 import { requestDbPriority, withDbPriority } from "./mysql/db-priority.js";
+import { waitForProdIdle, ProdAdmissionUnavailable } from "./mysql/prod-admission.js";
 import { MatchProjectionJobs } from "./mysql/match-projection-jobs.js";
 import { MySqlPlayerLiveReadRepository } from "./mysql/player-live-read-repository.js";
 import { MySqlPublicLiveReadRepository } from "./mysql/public-live-read-repository.js";
@@ -45,6 +46,7 @@ import {
   assertMutationAllowed,
   loadRuntimeConfig,
   mutationsAllowed,
+  runtimeFeaturesAllowed,
   RuntimeAccessError,
 } from "./runtime/config.js";
 import { EquipmentAdminRouter } from "./runtime/equipment-admin-router.js";
@@ -79,8 +81,9 @@ const sessions = new MySql2SessionProvider({
   writable: mutationsAllowed(config),
   connectionReuse: "idle-reuse",
   idleConnectionTimeoutMs: config.mysql.idleConnectionTimeoutMs,
+  ...(config.mysql.prodAdmissionUrl !== null ? { beforeWork: () => waitForProdIdle(config.mysql.prodAdmissionUrl!) } : {}),
 });
-const projectionJobs = config.environment === "test" && mutationsAllowed(config) && config.prefixes.runtime === "bd_test_"
+const projectionJobs = runtimeFeaturesAllowed(config)
   ? new MatchProjectionJobs(sessions, config.prefixes.runtime) : undefined;
 const scoringRepository = new MySqlCanonicalScoringRepository(sessions, config.prefixes.runtime,
   projectionJobs ? (sql, matchId) => projectionJobs.enqueue(sql, matchId) : undefined,
@@ -242,9 +245,14 @@ async function dispatch(request: IncomingMessage, response: ServerResponse): Pro
   const method = request.method ?? "GET";
   const url = new URL(request.url ?? "/", "http://backend-v2.internal");
   const publicPath = normalizePublicPath(url.pathname);
+  if (method === "GET" && url.pathname === "/health/db-admission" && config.environment === "prod") {
+    const queue = sessions.queueMetrics();
+    sendJson(response, 200, { version: 1, environment: "prod", allow_test: queue.active === 0 && queue.queued === 0 });
+    return;
+  }
   const geoMatch=/^\/v1\/tournaments\/([1-9][0-9]*)\/geofence(?:\/(settings|check-in))?$/.exec(publicPath);
   if(geoMatch){
-    if(config.environment!=="test"||config.prefixes.runtime!=="bd_test_"||!mutationsAllowed(config))throw new RuntimeAccessError(404,"not_found","GPS-innsjekk er kun tilgjengelig i TEST.");
+    if(!runtimeFeaturesAllowed(config))throw new RuntimeAccessError(404,"not_found","GPS-innsjekk er ikke tilgjengelig her.");
     assertInternalToken(config,header(request,"x-bd-backend-v2-token"));
     const tournamentId=geoMatch[1]!;
     const action=geoMatch[2]||"status";
@@ -254,12 +262,12 @@ async function dispatch(request: IncomingMessage, response: ServerResponse): Pro
       if(!tournament)throw new RuntimeAccessError(404,"tournament_not_found","Turneringen ble ikke funnet.");
       await requireClubAdmin(request,String(tournament.club_id));
       if(method==="GET"){
-        const settings=await sessions.withConnection(db=>venueSettings(db,tournamentId));
+        const settings=await sessions.withConnection(db=>venueSettings(db,tournamentId,config.prefixes.runtime));
         sendJson(response,200,{ok:true,settings});return;
       }
       if(method==="PUT"){
         const body=await readJsonObject(request);
-        const settings=await sessions.withTransaction(async db=>{await saveGeofence(db,tournamentId,String(tournament.club_id),body);return venueSettings(db,tournamentId);});
+        const settings=await sessions.withTransaction(async db=>{await saveGeofence(db,tournamentId,String(tournament.club_id),body,config.prefixes.runtime);return venueSettings(db,tournamentId,config.prefixes.runtime);});
         sendJson(response,200,{ok:true,settings});return;
       }
     }else{
@@ -267,7 +275,7 @@ async function dispatch(request: IncomingMessage, response: ServerResponse): Pro
       if(!playerId)throw new RuntimeAccessError(422,"player_profile_missing","Kontoen er ikke koblet til en spillerprofil.");
       if(action==="status"&&method==="GET"){
         const status=await tournamentAttendance.statusForPlayer(tournamentId,playerId);
-        const settings=await sessions.withConnection(db=>getGeofence(db,tournamentId));
+        const settings=await sessions.withConnection(db=>getGeofence(db,tournamentId,config.prefixes.runtime));
         sendJson(response,200,{ok:true,enabled:settings?.enabled===1&&settings.configured&&status.method!=="admin_only"&&status.registration_status==="registered"&&status.window_state==="open",address:settings?.address??null});return;
       }
       if(action==="check-in"&&method==="POST"){
@@ -281,16 +289,16 @@ async function dispatch(request: IncomingMessage, response: ServerResponse): Pro
   }
 
   if (publicPath === "/v1/me/test-push") {
-    if (config.environment !== "test" || config.prefixes.runtime !== "bd_test_" || !mutationsAllowed(config)) {
+    if (!runtimeFeaturesAllowed(config)) {
       throw new RuntimeAccessError(404, "not_found", "Varsler er ikke tilgjengelig her.");
     }
     assertInternalToken(config, header(request, "x-bd-backend-v2-token"));
     const token = bearerToken(request);
     const user = token ? await identityRepository.findBySessionToken(token, false) : null;
-    if (!user || user.role !== "super_admin") throw new RuntimeAccessError(403, "test_push_admin_only", "Push-test er foreløpig bare tilgjengelig for superadmin i TEST.");
+    if (!user || user.role !== "super_admin") throw new RuntimeAccessError(403, "test_push_admin_only", "Push-test er foreløpig bare tilgjengelig for superadmin.");
     if (method !== "GET" && method !== "POST") throw new RuntimeAccessError(405, "method_not_allowed", "Metoden støttes ikke.");
     try {
-      const result = await handleTestPush(sessions, String(user.id), method === "GET" ? {} : await readJsonObject(request), method);
+      const result = await handleTestPush(sessions, String(user.id), method === "GET" ? {} : await readJsonObject(request), method, config.prefixes.runtime);
       sendJson(response, 200, {ok:true, ...result});
     } catch (error) {
       if (error instanceof RuntimeAccessError) throw error;
@@ -315,8 +323,10 @@ async function dispatch(request: IncomingMessage, response: ServerResponse): Pro
       hardware_prefix: config.prefixes.hardware,
       max_connections: config.mysql.budget.maxConcurrentConnections,
       connection_mode: "idle-reuse",
+      projection_worker_ready: projectionJobs?.isReady() ?? false,
       db_idle_ms: config.mysql.idleConnectionTimeoutMs,
-      ...(config.environment === "test" ? { db_queue: sessions.queueMetrics() } : {}),
+      ...(runtimeFeaturesAllowed(config) ? { db_queue: sessions.queueMetrics() } : {}),
+      ...(config.environment === "test" ? {prod_admission_enabled: config.mysql.prodAdmissionUrl !== null} : {}),
     });
     return;
   }
@@ -639,6 +649,11 @@ function safeIdString(value: unknown): string | null {
 
 
 function sendError(response: ServerResponse, error: unknown): void {
+  if (error instanceof ProdAdmissionUnavailable) {
+    response.setHeader("retry-after", "1");
+    sendJson(response, 503, { ok: false, error: { code: "prod_database_priority", message: "TEST database work deferred while PROD is busy or unavailable." } });
+    return;
+  }
   if (error instanceof RuntimeAccessError || error instanceof DomainValidationError) {
     sendJson(response, error.statusCode, {
       ok: false,
@@ -793,4 +808,5 @@ function shutdown(signal: string): void {
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
+
 

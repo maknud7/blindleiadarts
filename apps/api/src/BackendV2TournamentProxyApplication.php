@@ -31,25 +31,25 @@ final class BackendV2TournamentProxyApplication
         if (!$this->handles($method, $path)) return false;
 
         $config = Config::load($this->rootPath);
-        if (preg_match('#^/v1/tournaments/\d+/projection-status$#', $path) === 1) {
-            if ($config->appEnv() !== 'test' || $config->dbTablePrefix() !== 'bd_test_') {
-                JsonResponse::error(404, 'not_found', 'Etterberegning er foreløpig kun tilgjengelig i TEST.')->send();
+        // These runtime surfaces now share the canonical Node scoring owner in
+        // PROD too. Other legacy tournament administration retains its existing route.
+        $scopedRuntime = preg_match('#^/v1/tournaments/\d+/(?:projection-status|geofence(?:/(?:settings|check-in))?|operations(?:/.*)?|playoffs(?:/.*)?)$#', $path) === 1
+            || preg_match('#^/v1/kiosks/[^/]+/(?:post-match|next-match|release-next-match)$#', $path) === 1;
+        if ($scopedRuntime && $config->appEnv() === 'test' && $config->backendV2TournamentRoutingMode() !== 'node') {
+            if (preg_match('#^/v1/tournaments/\d+/(?:projection-status|geofence(?:/.*)?)$#', $path) === 1) {
+                JsonResponse::error(503, 'backend_v2_tournament_unconfigured', 'TEST requires the canonical tournament backend.')->send();
                 return true;
             }
-            if ($config->backendV2TournamentRoutingMode() !== 'node') {
-                JsonResponse::error(503, 'projection_status_unavailable', 'Status for etterberegning er utilgjengelig.')->send();
-                return true;
-            }
+            return false;
         }
-        if (preg_match('#^/v1/tournaments/\d+/geofence(?:/(settings|check-in))?$#', $path) === 1 && ($config->appEnv() !== 'test' || $config->dbTablePrefix() !== 'bd_test_')) {
-            JsonResponse::error(404, 'not_found', 'GPS-innsjekk er kun tilgjengelig i TEST.')->send();
-            return true;
-        }
-        if ($config->backendV2TournamentRoutingMode() !== 'node') {
-            if (preg_match('#^/v1/tournaments/\d+/geofence(?:/(settings|check-in))?$#', $path) === 1) {
-                JsonResponse::error(503, 'geofence_unavailable', 'GPS-innsjekk er utilgjengelig. Bruk innsjekk-kode.')->send();
+        if ($scopedRuntime) {
+            $validRuntime = ($config->appEnv() === 'test' && $config->dbTablePrefix() === 'bd_test_')
+                || ($config->appEnv() === 'prod' && $config->dbTablePrefix() === 'bd_prod_');
+            if (!$validRuntime) {
+                JsonResponse::error(404, 'not_found', 'Turneringsfunksjonen er ikke tilgjengelig her.')->send();
                 return true;
             }
+        } elseif ($config->backendV2TournamentRoutingMode() !== 'node') {
             return false;
         }
 
@@ -172,5 +172,6 @@ final class BackendV2TournamentProxyApplication
         return false;
     }
 }
+
 
 

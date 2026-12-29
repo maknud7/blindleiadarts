@@ -12,6 +12,7 @@ import type { MySqlTournamentWizardRepository } from "../mysql/tournament-wizard
 import {
   assertMutationAllowed,
   mutationsAllowed,
+  runtimeFeaturesAllowed,
   RuntimeAccessError,
   type BackendRuntimeConfig,
 } from "./config.js";
@@ -46,8 +47,8 @@ export class TournamentRuntimeRouter {
   async handle(method: string, path: string, request: IncomingMessage): Promise<TournamentRouteResult | null> {
     const projectionMatch = /^\/v1\/tournaments\/([1-9][0-9]*)\/projection-status$/.exec(path);
     if (method === "GET" && projectionMatch) {
-      if (this.config.environment !== "test" || this.config.prefixes.runtime !== "bd_test_" || !this.projectionJobs || !mutationsAllowed(this.config)) {
-        throw new RuntimeAccessError(404,"not_found","Etterberegning er foreløpig kun tilgjengelig i TEST.");
+      if (!runtimeFeaturesAllowed(this.config) || !this.projectionJobs) {
+        throw new RuntimeAccessError(404,"not_found","Etterberegning er ikke tilgjengelig her.");
       }
       const tournamentId = requiredCapture(projectionMatch,1);
       const user = await this.requireUser(request);
@@ -510,3 +511,4 @@ async function readJsonObject(request: IncomingMessage): Promise<Record<string, 
 function ok(payload: Record<string, unknown>, statusCode = 200): TournamentRouteResult {
   return { statusCode, payload: { ok: true, ...payload } };
 }
+

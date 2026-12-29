@@ -318,7 +318,7 @@ async function openCheckin(tournamentId) {
   const geoAccountToken=token();
   dialog.showModal();
   window.setTimeout(() => codeInput.focus(), 50);
-  if(location.hostname.startsWith("test.")&&navigator.geolocation){
+  if((location.hostname.startsWith("test.")||location.hostname==="blindleiadarts.ingenting.org")&&navigator.geolocation){
     api(`/tournaments/${tournamentId}/geofence`).then(geo=>{
       if(dialog.open&&activeTournamentId===tournamentId&&token()===geoAccountToken&&geo.enabled===true){geoPanel.hidden=false;document.getElementById("ciHelp").textContent=geo.address?`Sjekk inn med posisjon på ${geo.address}, eller bruk innsjekk-koden.`:"Velg posisjon eller innsjekk-kode.";}
     }).catch(()=>{});
@@ -442,3 +442,4 @@ window.BlindleiaCheckinWindow = Object.freeze({
 });
 
 window.setTimeout(() => refreshCheckinGates(true), 250);
+

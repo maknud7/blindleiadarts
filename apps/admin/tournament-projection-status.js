@@ -1,8 +1,8 @@
 const host = document.getElementById("tournaments");
 const anchor = host?.querySelector(".tc-context-card");
-const testHost = location.hostname.startsWith("test.");
+const runtimeHost = location.hostname.startsWith("test.") || location.hostname === "blindleiadarts.ingenting.org";
 
-if (testHost && host && anchor) {
+if (runtimeHost && host && anchor) {
   const panel = document.createElement("section");
   panel.id = "tcProjectionStatus";
   panel.hidden = true;
@@ -133,3 +133,4 @@ if (testHost && host && anchor) {
   });
   sync();
 }
+

@@ -8,7 +8,7 @@ require __DIR__ . '/bootstrap.php';
 header('Cache-Control: no-store');
 try {
     $config=Config::load(__DIR__);
-    if ($config->appEnv() !== 'test' || $config->dbTablePrefix() !== 'bd_test_') { JsonResponse::error(404,'not_found','Varsler er ikke tilgjengelig her.')->send(); exit; }
+    if (!(($config->appEnv() === 'test' && $config->dbTablePrefix() === 'bd_test_') || ($config->appEnv() === 'prod' && $config->dbTablePrefix() === 'bd_prod_'))) { JsonResponse::error(404,'not_found','Varsler er ikke tilgjengelig her.')->send(); exit; }
     $request=Request::fromGlobals();
     $method=$request->method();
     if (!in_array($method,['GET','POST'],true)) { JsonResponse::error(405,'method_not_allowed','Metoden støttes ikke.')->send(); exit; }
@@ -20,3 +20,4 @@ try {
     if (($data['ok']??false)===true) { unset($data['ok']); JsonResponse::ok($data)->send(); }
     else { JsonResponse::error($status>=400&&$status<=599?$status:502,(string)($data['error']['code']??'push_error'),(string)($data['error']['message']??'Varsling er utilgjengelig.'))->send(); }
 } catch (Throwable) { JsonResponse::error(503,'push_unavailable','Push-test er midlertidig utilgjengelig.')->send(); }
+

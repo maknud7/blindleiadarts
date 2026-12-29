@@ -76,6 +76,11 @@ jobs:
             exit 1
           fi
 
+          full_runtime="NO"
+          if [[ "$EVENT_NAME" == "push" ]] && grep -Fxq 'full_runtime_rollout=YES' .github/prod-release-request; then
+            full_runtime="YES"
+          fi
+          echo "full_runtime=$full_runtime" >> "$GITHUB_OUTPUT"
           echo "release_sha=$release_sha" >> "$GITHUB_OUTPUT"
           echo "migration_review_confirmed=$migration_review_confirmed" >> "$GITHUB_OUTPUT"
           echo "Production release request accepted for $release_sha."
@@ -111,6 +116,7 @@ jobs:
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
           DB_TABLE_PREFIX: bd_prod_
           MIGRATION_REVIEW_CONFIRMED: ${{ steps.request.outputs.migration_review_confirmed }}
+          FULL_RUNTIME: ${{ steps.request.outputs.full_runtime }}
         run: |
           set -o pipefail
           set +e
@@ -118,6 +124,12 @@ jobs:
           status=${PIPESTATUS[0]}
           set -e
 
+          if [[ "$FULL_RUNTIME" == "YES" ]]; then
+            grep -Fxq 'ACTIVE_TOURNAMENTS=0' prod-preflight.txt || { echo "A tournament is ready or running; stopping full runtime release"; exit 1; }
+            # Only the explicitly reviewed migrations are accepted for this rollout.
+            pending="$(sed -n 's/^PROD_PREFLIGHT_JSON=//p' prod-preflight.txt)"
+            jq -e '(.migrations_review_required // []) | all(. == "0094_add_match_queue_deferral.php" or . == "0095_test_geofence.php" or . == "0096_test_venues.php" or . == "0097_prod_runtime_feature_tables.php")' <<<"$pending" >/dev/null
+          fi
           if [[ "$status" -eq 0 ]]; then
             echo "Production preflight passed without migration review override."
             exit 0
@@ -178,6 +190,40 @@ jobs:
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
           DB_TABLE_PREFIX: bd_prod_
 
+      - name: Promote exact full runtime backend after schema migration
+        if: steps.request.outputs.full_runtime == 'YES'
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          EXPECTED_SHA: ${{ steps.request.outputs.release_sha }}
+          BACKEND_URL: https://blindleia-backend-v2-readonly.onrender.com
+          RENDER_SERVICE_ID: srv-dahq6o142hec73a1dr10
+        run: |
+          set -Eeuo pipefail
+          old="$(curl -fsS --max-time 20 "$BACKEND_URL/health")"
+          jq -e '.ok and .environment=="prod" and .runtime_prefix=="bd_prod_" and .writes_armed and .max_connections==1 and .realtime_publish_enabled' <<<"$old" >/dev/null
+          old_sha="$(jq -r .release_sha <<<"$old")"
+          echo "Previous PROD backend release: $old_sha"
+          request="$(jq -nc --arg commitId "$EXPECTED_SHA" '{clearCache:"do_not_clear",commitId:$commitId}')"
+          response="$(curl -fsS --max-time 30 -X POST "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys" -H "Authorization: Bearer $RENDER_API_KEY" -H 'Content-Type: application/json' --data "$request")"
+          deploy_id="$(jq -er '.id' <<<"$response")"
+          echo "Requested exact PROD backend deploy: $deploy_id"
+          for attempt in $(seq 1 120); do
+            deploy="$(curl -fsS --max-time 20 "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys/$deploy_id" -H "Authorization: Bearer $RENDER_API_KEY" || true)"
+            state="$(jq -r '.status // empty' <<<"$deploy" 2>/dev/null || true)"
+            case "$state" in build_failed|update_failed|pre_deploy_failed|canceled|deactivated) echo "Backend deploy $state"; exit 1;; esac
+            health="$(curl -fsS --max-time 20 "$BACKEND_URL/health" || true)"
+            if [[ "$state" == "live" ]] && jq -e --arg sha "$EXPECTED_SHA" '.ok and .environment=="prod" and .release_sha==$sha and .writes_armed and .runtime_prefix=="bd_prod_" and .identity_prefix=="bd_prod_" and .max_connections==1 and .realtime_publish_enabled and .projection_worker_ready' <<<"$health" >/dev/null 2>&1; then
+              ready="$(curl -fsS --max-time 30 "$BACKEND_URL/ready")"
+              jq -e --arg sha "$EXPECTED_SHA" '.ok and .release_sha==$sha and .runtime_prefix=="bd_prod_"' <<<"$ready" >/dev/null
+              curl -fsS --max-time 15 "$BACKEND_URL/health/db-admission" | jq -e '.version==1 and .environment=="prod"' >/dev/null
+              echo "PROD_BACKEND_FULL_RUNTIME_OK=$EXPECTED_SHA"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Backend promotion not verified. Frontend deploy blocked." >&2
+          exit 1
+
       - name: Build production release package
         run: bash infra/deploy/build-release.sh prod
 
@@ -189,10 +235,11 @@ jobs:
           IDENTITY_BASE_URL: https://blindleiadarts.ingenting.org
           STATIC_BASE_URL: https://blindleiadarts.ingenting.org
           SCREEN_DEFAULT_CLUB_SLUG: blindleia-dartklubb
-          REALTIME_WEBSOCKET_URL: ${{ vars.PROD_REALTIME_WEBSOCKET_URL }}
-          REALTIME_PUBLISH_URL: ${{ vars.PROD_REALTIME_PUBLISH_URL }}
+          REALTIME_WEBSOCKET_URL: ${{ vars.PROD_REALTIME_WEBSOCKET_URL || 'wss://blindleia-realtime-prod.onrender.com/ws' }}
+          REALTIME_PUBLISH_URL: ${{ vars.PROD_REALTIME_PUBLISH_URL || 'https://blindleia-realtime-prod.onrender.com/publish' }}
           REALTIME_PUBLISH_SECRET: ${{ secrets.REALTIME_PUBLISH_SECRET }}
           SCOLIA_BRIDGE_SECRET: ${{ secrets.SCOLIA_BRIDGE_SECRET }}
+          BACKEND_V2_INTERNAL_TOKEN: ${{ secrets.SCOLIA_BRIDGE_SECRET }}
           DB_HOST: ${{ secrets.DB_HOST }}
           DB_PORT: ${{ secrets.DB_PORT }}
           DB_NAME: ${{ secrets.DB_NAME }}
@@ -315,6 +362,16 @@ jobs:
           grep -Fq 'data-bd-surface="live"' <<<"$live_html"
           grep -Fq 'route-bootstrap.js' <<<"$live_html"
 
+          if [[ "${{ steps.request.outputs.full_runtime }}" == "YES" ]]; then
+            curl -fsS "$root/api/v1/realtime/config?cb=$RANDOM" | jq -e '.. | objects | select(.websocket_url? == "wss://blindleia-realtime-prod.onrender.com/ws")' >/dev/null
+            for route in projection-status geofence; do
+              status="$(curl -sS --max-time 30 -o runtime-auth.json -w '%{http_code}' "$root/api/v1/tournaments/1/$route")"
+              test "$status" = 401
+              jq -e '.error.code=="authentication_required"' runtime-auth.json >/dev/null
+            done
+            echo "PROD_RUNTIME_AUTH_AND_REALTIME_OK=yes"
+          fi
           echo "PRODUCTION_DEPLOYMENT_VERIFIED=yes"
           echo "PRODUCTION_SHA=$EXPECTED_SHA"
           echo "PRODUCTION_URL=$root"
+
