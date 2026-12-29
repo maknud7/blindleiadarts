@@ -159,7 +159,7 @@ export class ScoliaRuntimeRouter {
       return ok(await this.kioskRuntime.releaseTestLease(paired.club_id, paired.kiosk_id, body.physical_kiosk_id));
     }
 
-    const kioskRoute = /^\/v1\/kiosks\/([^/]+)\/scolia(?:\/(status|visit|undo|fallback|resume|reset-phase|delete-throw|correct-throw))?$/.exec(path);
+    const kioskRoute = /^\/v1\/kiosks\/([^/]+)\/scolia(?:\/(status|visit|undo|fallback|resume|override-queue|reset-phase|delete-throw|correct-throw))?$/.exec(path);
     if (!kioskRoute) return null;
     const code = decodeURIComponent(capture(kioskRoute, 1));
     const action = kioskRoute[2] ?? "status";
@@ -230,6 +230,21 @@ export class ScoliaRuntimeRouter {
     if (action === "reset-phase") {
       await this.kioskRuntime.resetPhase(paired.club_id, paired.kiosk_id);
       return ok({ command: await this.commands.queueCommand(paired.club_id, paired.kiosk_id, "RESET_PHASE", {}, null) });
+    }
+    if (action === "override-queue") {
+      const body = await readJsonObject(request);
+      if (body.reconciled !== true || body.acknowledge_skip_pending !== true) {
+        throw new DomainValidationError(
+          "scolia_override_confirmation_required",
+          "Bekreft kontrollert score, tom skive og at ubehandlede hendelser hoppes over.",
+          409,
+        );
+      }
+      // Kiosk pairing auth scopes this action to its own physical board.
+      // Already committed scores and visits are never modified.
+      return ok(await this.bridge.ignorePendingEventsForManualRecovery(
+        paired.club_id, paired.kiosk_id, body.expected_match_id,
+      ));
     }
     if (action === "resume") {
       const body = await readJsonObject(request);
