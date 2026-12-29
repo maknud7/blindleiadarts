@@ -88,7 +88,7 @@ function fixture(overrides = {}) {
   };
   return {
     calls,
-    service: new CanonicalScoringService(repository, state, playoffs, elo, tournamentElo, ranking, realtime),
+    service: new CanonicalScoringService(repository, state, playoffs, elo, tournamentElo, ranking, realtime, overrides.deferred ?? false),
   };
 }
 
@@ -183,4 +183,29 @@ test("ordinary visits keep live scoring and ELO baseline without rebuilding the 
   const {service,calls}=fixture();
   await service.recordVisit({kiosk_id:ids.kiosk,source:"manual",payload:{score:60}});
   assert.deepEqual(calls,["state.targetMatchIdForKiosk","repository.recordVisit","tournamentElo.syncTournamentElo","realtime.publishRefresh:visit_recorded"]);
+});
+
+test("four boards deliver independently after commit, without waiting for a slow board relay", async () => {
+  const packets = [];
+  const releases = [];
+  const {service} = fixture({
+    deferred:true,
+    repository:{recordVisit:async command => ({
+      kind:"recorded",match_id:command.kiosk_id,leg_id:ids.leg,player_id:ids.player,
+      evaluation:{input_mode:"sum",score:60,darts_used:3,darts:[],is_bust:false,is_checkout:false,remaining_after:441},
+      match_completed:false,
+      live_score:{club_id:"7",kiosk_code:command.kiosk_id,score:{match_id:command.kiosk_id}},
+    })},
+    realtime:{publishRefresh:async packet => {
+      packets.push(packet);
+      await new Promise(resolve => releases.push(resolve));
+    }},
+  });
+  const kiosks = ["201","202","203","204"];
+  await Promise.all(kiosks.map(kiosk_id => service.recordVisit({kiosk_id,source:"manual",payload:{score:60}})));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(packets.map(p=>p.kiosk_id).sort(),kiosks);
+  assert.ok(packets.every(p=>p.live_score.score.match_id===p.kiosk_id));
+  releases.forEach(resolve=>resolve());
+  await new Promise(resolve=>setImmediate(resolve));
 });

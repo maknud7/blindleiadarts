@@ -48,8 +48,8 @@ async function mountLive(page, size, options = {}) {
         ? {club:{id:7,name:"Blindleia Dartklubb",slug:"blindleia-dartklubb",live_display_profile:"blindleia"}}
         : p.endsWith("/check-in-display") ? {active:false}
         : p.endsWith("/live-highlights") ? highlights
-        : p.endsWith("/realtime/config") ? {enabled:false}
-        : p.endsWith("/live") ? (options.liveData || liveData) : {};
+        : p.endsWith("/realtime/config") ? (options.realtime || {enabled:false})
+        : p.endsWith("/live") ? (options.onLiveRead?.(), options.liveData || liveData) : {};
       return route.fulfill({contentType:"application/json",body:JSON.stringify({ok:true,data})});
     }
     const safe = p.replace(/^\/+/,"");
@@ -302,4 +302,39 @@ test("two active boards fill the score area, one group fills standings, and queu
   // The arena view retains all ten queued fixtures (overview shows the next five).
   await page.getByRole("button",{name:"Kamper nå"}).click();
   await expect(page.locator("#queue .list-row")).toHaveCount(10);
+});
+
+test("WebSocket updates four TV scorecards without re-fetching the tournament", async ({page}) => {
+  const data=structuredClone(liveData);
+  data.boards.forEach((board,i)=>{
+    Object.assign(board.live_match,{id:String(100+i),leg_id:String(200+i),last_visit_id:null,status:"in_progress"});
+  });
+  let liveReads=0, wsRoute=null, subscribed=false;
+  await page.routeWebSocket("wss://realtime.test/ws", ws => {
+    wsRoute=ws;
+    ws.onMessage(raw=>{
+      const message=JSON.parse(String(raw));
+      if(message.type==="subscribe"){
+        subscribed=true;
+        ws.send(JSON.stringify({type:"subscribed",channels:message.channels}));
+      }
+      if(message.type==="ping") ws.send(JSON.stringify({type:"pong"}));
+    });
+  });
+  await mountLive(page,{width:1920,height:1080},{
+    liveData:data,realtime:{enabled:true,websocket_url:"wss://realtime.test/ws"},
+    onLiveRead:()=>{liveReads+=1},
+  });
+  await expect.poll(()=>subscribed).toBe(true);
+  await expect.poll(()=>liveReads).toBeGreaterThanOrEqual(2);
+  const before=liveReads;
+  for(let i=0;i<4;i++){
+    wsRoute.send(JSON.stringify({type:"event",event:"snapshot",payload:{refresh:true,score_patch:{
+      match_id:String(100+i),leg_id:String(200+i),visit_id:String(300+i),previous_visit_id:null,
+      player_a_id:"1",player_b_id:"2",remaining_a:101+i,remaining_b:321+i,current_player_id:"2",
+    }}}));
+  }
+  await expect(page.locator("#boards .board-card .player-line:first-child .remaining")).toHaveText(["101","102","103","104"]);
+  await expect(page.locator("#boards .board-card .player-line.active .remaining")).toHaveText(["321","322","323","324"]);
+  expect(liveReads).toBe(before);
 });

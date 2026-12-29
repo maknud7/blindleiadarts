@@ -3,6 +3,7 @@
 
   const baseRender = render;
   const baseRenderBoards = renderBoards;
+  const basePaintLiveScores = paintLiveScores;
 
   function cleanStatus(value) {
     return String(value || "waiting").replace(/[^a-z0-9_-]/gi, "-");
@@ -256,6 +257,11 @@
     if (root.innerHTML !== markup) root.innerHTML = markup;
     root.classList.remove("hidden");
   }
+
+  paintLiveScores = function paintPlayoffScores() {
+    basePaintLiveScores();
+    drawTournamentStage(state.payload);
+  };
 
   render = function renderWithPlayoffMode(payload) {
     baseRender(payload);

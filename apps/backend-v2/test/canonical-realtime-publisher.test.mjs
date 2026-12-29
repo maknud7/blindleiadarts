@@ -151,3 +151,22 @@ test("relay exchange is bounded by the configured timeout", async () => {
   await assert.doesNotReject(() => publisher.publishRefresh(input()));
   assert.ok(Date.now() - started < 500, "best-effort timeout should bound the relay call");
 });
+
+test("a confirmed score is delivered to both channels without touching the database", async () => {
+  const sessions = new FakeSessions();
+  const requests = [];
+  const score = {
+    match_id:"10",leg_id:"11",visit_id:"12",previous_visit_id:null,
+    player_a_id:"101",player_b_id:"102",remaining_a:441,remaining_b:501,current_player_id:"102",
+  };
+  const publisher = new CanonicalRealtimePublisher(sessions,asTablePrefix("bd_test_"),
+    {publishUrl:"https://realtime.example.test/publish",publishSecret:"secret"},
+    async (_url,init) => { requests.push(JSON.parse(init.body)); return new Response("accepted",{status:202}); });
+  await publisher.publishRefresh(input({match_id:"10",live_score:{club_id:"7",kiosk_code:"board-4",score}}));
+  assert.equal(sessions.queries.length,0);
+  assert.equal(requests.length,1);
+  assert.deepEqual(requests[0].channels,["kiosk:board-4","club:7"]);
+  assert.equal(requests[0].event,"snapshot");
+  assert.equal(requests[0].payload.refresh,true);
+  assert.deepEqual(requests[0].payload.score_patch,score);
+});

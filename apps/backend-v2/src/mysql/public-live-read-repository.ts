@@ -357,10 +357,11 @@ export class MySqlPublicLiveReadRepository {
       const startScore = integer(match.start_score, 501);
       const remaining = new Map<string, number>([[a, startScore], [b, startScore]]);
       let currentPlayerId: string | null = null;
+      let lastVisitId: string | null = null;
       const legId = decimalId(match.leg_id);
       if (legId !== null) {
         const visits = await db.query<QueryResultRow>(
-          `SELECT player_id,score,is_bust FROM \`${this.prefix}visits\` WHERE leg_id=? ORDER BY id ASC`,
+          `SELECT player_id,score,is_bust,id FROM \`${this.prefix}visits\` WHERE leg_id=? ORDER BY id ASC`,
           [legId],
         );
         for (const visit of visits) {
@@ -368,6 +369,7 @@ export class MySqlPublicLiveReadRepository {
           const playerId = requiredId(visit.player_id, "visit_player_id");
           remaining.set(playerId, (remaining.get(playerId) ?? startScore) - integer(visit.score));
         }
+        lastVisitId = decimalId(visits.at(-1)?.id);
         const starter = decimalId(match.starting_player_id) ?? a;
         const other = starter === a ? b : a;
         currentPlayerId = visits.length % 2 === 0 ? starter : other;
@@ -380,6 +382,8 @@ export class MySqlPublicLiveReadRepository {
         bracket_label: match.bracket_label ?? null,
         best_of_legs: integer(match.best_of_legs),
         leg_number: nullableInteger(match.leg_number),
+        leg_id: legId,
+        last_visit_id: lastVisitId,
         current_player_id: currentPlayerId,
         player_a: {
           id: a,
