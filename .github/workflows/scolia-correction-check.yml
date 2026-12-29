@@ -1,0 +1,27 @@
+name: Scolia correction verification
+on:
+  push:
+    branches:
+      - ops/scolia-correction-check-20261229
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+      - run: npm install --no-package-lock --ignore-scripts
+      - run: npm run v2:typecheck
+      - run: npm run backend-v2:test
+      - run: npm run v2:build
+      - run: |
+          node --check apps/kiosk/app.js
+          node --check apps/kiosk/kiosk-ux-v2.js
+          node --check apps/kiosk/scolia-live-ux.js
