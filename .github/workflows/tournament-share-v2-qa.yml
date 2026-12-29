@@ -39,7 +39,7 @@ jobs:
           npm install --no-save --no-package-lock @playwright/test@1.56.1
           npx playwright install --only-shell chromium
       - name: Browser verification of full portal and affected workflows
-        run: npx playwright test --config=tests/player-attendance-browser/playwright.config.mjs tests/player-attendance-browser/tournament-share-v2.spec.mjs tests/player-attendance-browser/player-tournament-prestart.spec.mjs tests/player-attendance-browser/player-home-context.spec.mjs tests/player-attendance-browser/personal-calendar-norwegian.spec.mjs tests/player-attendance-browser/tournament-phase-workspace.spec.mjs
+        run: npx playwright test --config=tests/player-attendance-browser/playwright.config.mjs tests/player-attendance-browser/tournament-share-v2.spec.mjs tests/player-attendance-browser/tournament-share-cache.spec.mjs tests/player-attendance-browser/player-tournament-prestart.spec.mjs tests/player-attendance-browser/player-home-context.spec.mjs tests/player-attendance-browser/personal-calendar-norwegian.spec.mjs tests/player-attendance-browser/tournament-phase-workspace.spec.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
