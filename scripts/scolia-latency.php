@@ -11,4 +11,5 @@ p($db,'command_stats',"SELECT command_type,status,COUNT(*) AS count,MAX(created_
 p($db,'command_recent',"SELECT id,command_type,status,created_at,delivered_at,completed_at,CASE WHEN LOWER(last_error) REGEXP 'token|secret|password|authorization|bearer|api.?key|https?://' THEN '[redacted]' ELSE LEFT(last_error,150) END error FROM bd_prod_scolia_commands WHERE kiosk_id=4 ORDER BY id DESC LIMIT 8");
 p($db,'active_matches',"SELECT id,kiosk_id,status FROM bd_prod_matches WHERE status IN ('assigned','in_progress') ORDER BY kiosk_id");
 p($db,'worker_jobs',"SELECT status,COUNT(*) count FROM bd_prod_match_projection_jobs GROUP BY status");
+p($db,'sequence',"SELECT id,event_type,received_at,processed_at,JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.bridgeSequence')) AS seq,processing_status,canonical_visit_id FROM bd_prod_scolia_events WHERE kiosk_id=4 AND id>=531 ORDER BY id DESC LIMIT 35");
 $db->rollback();
