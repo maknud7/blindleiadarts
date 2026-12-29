@@ -39,3 +39,30 @@ test("finishing dart announces GAME SHOT while takeout and server decide canonic
   assert.match(source, /onUndo=\{gameShot\?\.matchId === completion\.matchId/);
   assert.match(source, /Korriger|Angre Game Shot|Angre siste pil/);
 });
+
+test("Scolia checkout suggestions update on every dart without a database roundtrip", async () => {
+  const { scoliaCheckoutSuggestion } = await import("../../apps/platform-v2/src/kiosk/scoliaCheckout.ts");
+  const before = scoliaCheckoutSuggestion(121);
+  assert.equal(before?.remaining, 121);
+  assert.equal(before?.route.length, 3);
+  const afterFirst = scoliaCheckoutSuggestion(121, [60]);
+  assert.equal(afterFirst?.remaining, 61);
+  assert.equal(afterFirst?.route.length, 2);
+  const afterSecond = scoliaCheckoutSuggestion(121, [60, 33]);
+  assert.deepEqual(afterSecond, { remaining: 28, route: ["D14"] });
+  assert.equal(scoliaCheckoutSuggestion(171), null);
+  assert.equal(scoliaCheckoutSuggestion(121, [60, 33, 0]), null);
+});
+
+test("the active player's large score and checkout use the same live Scolia turn", () => {
+  const source = readFileSync("apps/platform-v2/src/kiosk/KioskWorkspace.tsx", "utf8");
+  assert.match(source, /scoliaLiveTurn=\{scoliaTurnRef\.current\}/);
+  assert.match(source, /liveTurn\?\.darts \?\?/);
+  assert.match(source, /startedRemaining : Number\(throwing\?\.remaining/);
+  assert.match(source, /manualRemainingPreview\(\{ \.\.\.throwing, remaining: turnStartRemaining \}/);
+  assert.match(source, /\{ \.\.\.match\.player_a, remaining: livePreview\.remaining \}/);
+  assert.match(source, /\{ \.\.\.match\.player_b, remaining: livePreview\.remaining \}/);
+  assert.match(source, /scoliaCheckoutSuggestion\(startRemaining, buffer\.map\(dartScore\)\)/);
+  assert.doesNotMatch(source, /connected && throwing && identified \? scoliaCheckoutSuggestion/);
+  assert.match(source, /scoliaTurnRef\.current \? \{ match_id: scoliaTurnRef\.current\.matchId/);
+});
