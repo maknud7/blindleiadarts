@@ -203,7 +203,7 @@ test("GAME SHOT may undo a completed checkout only when recent and same match", 
   });
   const result = await router.handle("POST", "/v1/kiosks/BOARD/scolia/undo", request({ expected_match_id: "91" }));
   assert.equal(result.statusCode, 200);
-  assert.equal(result.payload.data.action, "visit_undone");
+  assert.equal(result.payload.action, "visit_undone");
   assert.deepEqual(calls, [["gate", "11", "17", "91"], ["undo", "17", "91"]]);
 });
 
