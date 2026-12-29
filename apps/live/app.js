@@ -7,8 +7,8 @@ const el = Object.fromEntries([
   "activeExperience", "checkinStage", "liveDashboard",
   "clubName", "tournamentName", "tournamentMeta", "connectionLabel", "progressCards", "boards",
   "queue", "results", "tables", "playoffSection", "playoffChampion", "playoff", "elo", "highlights", "updatedAt",
-  "checkinTournamentName", "checkinCode", "checkinWindow", "checkinCount", "checkinProgressBar",
-  "checkinRosterCount", "checkinParticipants", "checkinLead", "checkinCodeLabel", "checkinCodeCard", "checkinUpdatedAt",
+  "checkinCode", "checkinWindow", "checkinCount", "checkinProgressBar", "checkinProgressTrack",
+  "checkinRosterCount", "checkinParticipants", "checkinRosterPage", "checkinLead", "checkinCodeLabel", "checkinCodeCard", "checkinUpdatedAt",
 ].map((id) => [id, document.getElementById(id)]));
 
 const state = {
@@ -16,7 +16,7 @@ const state = {
   clubId: Number(window.__BD_LIVE_CLUB__?.id || 0),
   socket: null, poll: null, realtime: null, connecting: false, reconnectTimer: null,
   realtimeRetryAt: 0, loading: false, refreshPending: false, checkinFetchedAt: 0,
-  socketSubscribed: false, lastSocketMessageAt: 0, lastPingAt: 0, lastFullRefreshAt: 0,
+  socketSubscribed: false, socketStartedAt: 0, lastSocketMessageAt: 0, lastPingAt: 0, lastFullRefreshAt: 0,
   scorePatchesDuringRead: [], scoreHighWater: new Map(),
 };
 
@@ -67,10 +67,18 @@ function formatStandbyTournamentTime(value) {
   }).format(date);
 }
 async function api(path) {
-  const response = await fetch(`${API_ROOT}${path}`, { cache: "no-store" });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok || !payload?.ok) throw new Error(payload?.error?.message || `Forespørselen feilet (${response.status})`);
-  return payload.data;
+  // A hung request must release the shared refresh lock, including body reads.
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(`${API_ROOT}${path}`, { cache: "no-store", signal: controller.signal });
+    const payload = await response.json().catch(() => null);
+    if (controller.signal.aborted) throw new Error("Forespørselen tok for lang tid");
+    if (!response.ok || !payload?.ok) throw new Error(payload?.error?.message || `Forespørselen feilet (${response.status})`);
+    return payload.data;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function updateStandbyClock() {
@@ -111,6 +119,10 @@ function setPhase(phase) {
   el.checkinStage?.classList.toggle("hidden", phase !== "checkin");
   el.liveDashboard?.classList.toggle("hidden", phase !== "live");
   if (phase === "standby") document.title = "Blindleia Dartklubb";
+  if (phase === "checkin") {
+    state.checkinPageNextAt = Date.now() + CHECKIN_PAGE_MS;
+    syncCheckinRosterPages();
+  }
   if (phase === "live") {
     wallSceneState.manualSelection = false;
     showWallScene(canShowFullWall() ? "all" : "arena");
@@ -233,16 +245,127 @@ function livePayloadIsRelevant(payload) {
   return sameLocalDay(date) || (Date.now() - date.getTime() >= 0 && Date.now() - date.getTime() <= 8 * 60 * 60 * 1000);
 }
 
-function participantStatus(status) {
-  if (status === "checked_in") return "Sjekket inn";
-  if (status === "waitlisted") return "Venteliste";
-  return "Påmeldt";
+const CHECKIN_STATUS = {
+  registered: { style: "pending", label: "Mangler innsjekk" },
+  checked_in: { style: "checked", label: "Sjekket inn" },
+  waitlisted: { style: "waitlisted", label: "Venteliste" },
+};
+const CHECKIN_WALL_QUERY = "(min-width: 1180px) and (min-height: 650px)";
+const CHECKIN_PAGE_MS = 12000;
+
+function checkinListPlayers(participants) {
+  return participants
+    .filter(player => Object.prototype.hasOwnProperty.call(CHECKIN_STATUS, player?.status))
+    .slice()
+    .sort((a,b) => String(a.display_name || "").localeCompare(String(b.display_name || ""), "nb-NO"));
 }
-function participantClass(status) {
-  if (status === "checked_in") return "checked-in";
-  if (status === "waitlisted") return "waitlisted";
-  return "registered";
+
+function renderCheckinRoster(checkin, participants) {
+  const key = String(checkin.tournament_id || checkin.tournament_name || "");
+  if (state.checkinRosterKey !== key) {
+    state.checkinRosterKey = key;
+    state.checkinRosterPage = 0;
+    state.checkinPageNextAt = Date.now() + CHECKIN_PAGE_MS;
+  }
+  const list = el.checkinParticipants;
+  const players = checkinListPlayers(participants);
+  const markup = players.length ? players.map(player => {
+    const name = String(player.display_name || "Spiller");
+    const status = CHECKIN_STATUS[player.status];
+    return `<li class="checkin-player" data-status="${status.style}" title="${esc(name)}"><strong aria-label="${esc(name)}">${esc(name)}</strong><span class="checkin-player-status">${status.label}</span></li>`;
+  }).join("") : '<li class="checkin-empty">Ingen påmeldte ennå.</li>';
+  // Ordinary polling must not disturb the visible page or recreate its rows.
+  if (list.dataset.rosterMarkup !== markup) {
+    list.innerHTML = markup;
+    list.dataset.rosterMarkup = markup;
+  }
+  if (state.phase === "checkin") syncCheckinRosterPages();
 }
+
+function checkinPageInfo(count, capacity, page, advance = false) {
+  const size = Math.max(1, Math.floor(capacity));
+  const total = Math.max(1, Math.ceil(count / size));
+  const current = Math.min(Math.max(0, page || 0), total - 1);
+  const selected = advance ? (current + 1) % total : current;
+  return { page: selected, total, start: selected * size, end: Math.min(count, (selected + 1) * size) };
+}
+
+function checkinListLayout(count, width, height, rowHeight, gap, minColumnWidth, page, advance = false) {
+  const maxRows = Math.max(1, Math.floor((height + gap + .5) / (rowHeight + gap)));
+  const maxColumns = Math.max(1, Math.min(4, Math.floor((width + gap) / (minColumnWidth + gap))));
+  const info = checkinPageInfo(count, maxRows * maxColumns, page, advance);
+  const visible = info.end - info.start;
+  // Balance columns while keeping every row comfortably readable. For a
+  // small roster keep a single list, rather than reserving empty columns.
+  const columns = Math.min(maxColumns, Math.max(visible > 7 ? 2 : 1, Math.ceil(visible / maxRows)));
+  const rows = Math.max(1, Math.ceil(visible / columns));
+  return { ...info, columns, rows };
+}
+
+function fitCheckinPlayerNames(players, tv) {
+  // Keep first *and* last names readable even at the densest TV layout.
+  // Measure as a group, then tighten only the names which actually overflow.
+  const visible = players.filter(row => !row.hidden).map(row => {
+    const label = row.querySelector?.("strong");
+    return label ? { label, name: row.getAttribute("title") || label.textContent } : null;
+  }).filter(Boolean);
+  for (const {label,name} of visible) {
+    if (label.textContent !== name) label.textContent = name;
+    label.classList.remove("checkin-name-compact");
+  }
+  if (!tv) return;
+  const overflows = label => label.scrollHeight > label.clientHeight + 1 || label.scrollWidth > label.clientWidth + 1;
+  const compact = visible.filter(({label}) => overflows(label));
+  for (const {label} of compact) label.classList.add("checkin-name-compact");
+  for (const {label,name} of compact.filter(({label}) => overflows(label))) {
+    label.textContent = shortLiveName(name, 22);
+  }
+}
+
+function syncCheckinRosterPages(advance = false) {
+  if (state.phase !== "checkin" || !el.checkinParticipants) return;
+  const list = el.checkinParticipants;
+  const label = el.checkinRosterPage;
+  const players = [...list.querySelectorAll(".checkin-player")];
+  const tv = window.matchMedia(CHECKIN_WALL_QUERY).matches;
+  let info = checkinPageInfo(players.length, Math.max(1, players.length), 0);
+  if (tv && list.clientHeight > 0 && list.clientWidth > 0) {
+    const style = window.getComputedStyle(list);
+    const rowHeight = parseFloat(style.gridAutoRows);
+    const gap = parseFloat(style.rowGap) || 0;
+    // Status labels remain visible alongside names; column minimum reflects
+    // the same scaled typography used for actual rows.
+    const minColumnWidth = Math.max(330, (parseFloat(style.fontSize) || 16) * 17);
+    if (Number.isFinite(rowHeight) && rowHeight > 0) {
+      info = checkinListLayout(players.length, list.clientWidth, list.clientHeight, rowHeight, gap, minColumnWidth, state.checkinRosterPage, advance);
+      list.style.setProperty("--ci-columns", String(info.columns));
+      list.style.setProperty("--ci-visible-rows", String(info.rows));
+      const availableRowHeight = (list.clientHeight - gap * (info.rows - 1)) / info.rows;
+      list.style.setProperty("--ci-display-row-height", `${Math.max(rowHeight,Math.min(rowHeight * 1.35, availableRowHeight))}px`);
+    }
+  } else {
+    list.style.removeProperty("--ci-columns");
+    list.style.removeProperty("--ci-visible-rows");
+    list.style.removeProperty("--ci-display-row-height");
+  }
+  state.checkinRosterPage = info.page;
+  players.forEach((row,index) => { row.hidden = index < info.start || index >= info.end; });
+  const layoutKey = [tv,list.clientWidth,list.clientHeight,info.columns,info.rows,info.start,info.end].join(":");
+  if (state.checkinNameLayoutKey !== layoutKey || state.checkinNameLayoutMarkup !== list.dataset.rosterMarkup) {
+    state.checkinNameLayoutKey = layoutKey;
+    state.checkinNameLayoutMarkup = list.dataset.rosterMarkup;
+    fitCheckinPlayerNames(players, tv);
+  }
+  if (label) label.textContent = info.total > 1 ? `Side ${info.page + 1} av ${info.total} · bytter automatisk` : "";
+}
+
+window.addEventListener("resize", () => syncCheckinRosterPages());
+window.setInterval(() => {
+  if (state.phase !== "checkin" || Date.now() < (state.checkinPageNextAt || 0)) return;
+  syncCheckinRosterPages(true);
+  state.checkinPageNextAt = Date.now() + CHECKIN_PAGE_MS;
+}, 1000);
+
 function renderCheckin(data) {
   const checkin = data?.active ? data.checkin : null;
   if (!checkin) return false;
@@ -256,37 +379,32 @@ function renderCheckin(data) {
   const participants = Array.isArray(checkin.participants) ? checkin.participants : [];
   const progress = total > 0 ? Math.min(100, Math.round((checkedIn / total) * 100)) : 0;
 
-  el.clubName.textContent = "Blindleia Dartklubb";
   el.tournamentName.textContent = checkin.tournament_name || "Turnering";
   const start = formatDateTime(checkin.start_at);
   el.tournamentMeta.textContent = start ? `Innsjekk · ${start}` : "Innsjekk";
-  el.connectionLabel.textContent = "Innsjekk";
-  el.checkinTournamentName.textContent = checkin.tournament_name || "Turnering";
+  el.connectionLabel.textContent = "Innsjekk åpen";
   el.checkinLead.textContent = usesCode
-    ? "Sjekk inn på Min side med koden under, eller hos turneringsleder."
+    ? checkin.method === "admin_or_code"
+      ? "Åpne Min side og bruk koden, eller sjekk inn hos turneringsleder."
+      : "Åpne Min side og bruk koden for å sjekke inn."
     : checkin.code_missing
-      ? "Innsjekk-koden er ikke konfigurert. Ta kontakt med turneringsleder. Spillerlisten oppdateres her fortløpende."
-      : "Innsjekk foretas hos turneringsleder. Spillerlisten oppdateres her fortløpende.";
+      ? "Innsjekkingskoden er ikke tilgjengelig. Ta kontakt med turneringsleder."
+      : "Sjekk inn hos turneringsleder.";
   el.checkinCodeCard?.classList.toggle("admin-only", !usesCode);
-  el.checkinCodeLabel.textContent = usesCode ? "Innsjekk-kode" : "Slik sjekker du inn";
+  el.checkinCodeLabel.textContent = usesCode ? "Innsjekkingskode" : "Slik sjekker du inn";
   el.checkinCode.textContent = usesCode ? checkin.code : "Hos turneringsleder";
   if (el.checkinUpdatedAt) {
     el.checkinUpdatedAt.dataset.stale = "0";
     el.checkinUpdatedAt.textContent = `Oppdatert kl. ${new Intl.DateTimeFormat("nb-NO", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date(state.checkinFetchedAt))}`;
   }
   const startTime = formatTime(checkin.start_at);
-  el.checkinWindow.textContent = startTime ? `Turneringen starter kl. ${startTime}` : "Innsjekk er åpen";
-  el.checkinCount.textContent = `${checkedIn} av ${total} sjekket inn`;
+  el.checkinWindow.textContent = startTime ? `kl. ${startTime}` : "Ikke angitt";
+  el.checkinCount.textContent = `${checkedIn} / ${total}`;
   el.checkinProgressBar.style.width = `${progress}%`;
-  el.checkinRosterCount.textContent = String(participants.length || total);
-  const rosterMarkup = participants.length
-    ? participants.map((player) => `<div class="checkin-person ${participantClass(String(player.status || ""))}"><strong>${esc(player.display_name)}</strong><span class="checkin-person-status">${esc(participantStatus(String(player.status || "")))}</span></div>`).join("")
-    : `<div class="checkin-empty">Ingen påmeldte ennå.</div>`;
-  // Three-second polling must not reset the visible roster/scroll position.
-  if (state.lastCheckinRosterMarkup !== rosterMarkup) {
-    el.checkinParticipants.innerHTML = rosterMarkup;
-    state.lastCheckinRosterMarkup = rosterMarkup;
-  }
+  el.checkinProgressTrack?.setAttribute("aria-valuenow", String(progress));
+  const waitlisted = Math.max(0, Number(checkin.waitlisted_count ?? participants.filter(player => player.status === "waitlisted").length));
+  el.checkinRosterCount.textContent = `${total} påmeldte${waitlisted ? ` · ${waitlisted} på venteliste` : ""}`;
+  renderCheckinRoster(checkin, participants);
   document.title = `${checkin.tournament_name || "Blindleia Darts"} · Innsjekk`;
   return true;
 }
@@ -547,18 +665,49 @@ async function realtimeConfig() {
     return null;
   }
 }
+function retireRealtime(socket, closeSocket = false) {
+  if (state.socket !== socket) return;
+  // Don't wait for an unresponsive socket to deliver its own close event.
+  state.socket = null;
+  state.socketSubscribed = false;
+  state.socketStartedAt = 0;
+  state.realtime = null;
+  if (closeSocket) {
+    try { socket.close(); } catch { /* already closed */ }
+  }
+  if (state.phase === "live") el.connectionLabel.textContent = "Oppdaterer";
+  state.reconnectTimer = setTimeout(() => {
+    state.reconnectTimer = null;
+    startRealtime().catch(() => undefined);
+  }, 2500);
+  // Use the canonical snapshot immediately while reconnecting.
+  load(true).catch(() => undefined);
+}
+function checkSocketHealth(now = Date.now()) {
+  const socket = state.socket;
+  if (!socket) return;
+  if (!state.socketSubscribed) {
+    // Both an unopened socket and an unanswered subscribe can get stuck.
+    if (now - state.socketStartedAt >= 10000) retireRealtime(socket, true);
+    return;
+  }
+  if (now - state.lastSocketMessageAt > 25000) retireRealtime(socket, true);
+  else if (now - state.lastPingAt >= 9000) {
+    state.lastPingAt = now;
+    try { socket.send(JSON.stringify({type:"ping"})); }
+    catch { retireRealtime(socket, true); }
+  }
+}
+function resumeLive() {
+  checkSocketHealth();
+  load(true).catch(() => undefined);
+  startRealtime().catch(() => undefined);
+}
 function startPolling() {
   if (state.poll) return;
   state.poll = setInterval(() => {
     const now = Date.now();
-    if (state.socketSubscribed && state.socket) {
-      if (now - state.lastSocketMessageAt > 25000) state.socket.close();
-      else if (now - state.lastPingAt >= 9000) {
-        state.lastPingAt = now;
-        try { state.socket.send(JSON.stringify({type:"ping"})); }
-        catch { state.socket.close(); }
-      }
-    }
+    checkSocketHealth(now);
     // A subscribed, healthy socket carries ordinary scores. Reconcile all
     // slower-moving tables/highlights every 12s, and fall back to 3s otherwise.
     if (state.phase === "live" && state.socketSubscribed && now - state.lastFullRefreshAt < 12000) return;
@@ -576,13 +725,14 @@ async function startRealtime() {
     if (!config?.enabled || !config.websocket_url) return;
     const socket = new WebSocket(config.websocket_url);
     state.socket = socket;
+    state.socketStartedAt = Date.now();
     socket.addEventListener("open", () => {
-      state.socketSubscribed = false;
+      if (state.socket !== socket) return;
+      state.socketStartedAt = Date.now();
       state.lastSocketMessageAt = Date.now();
       state.lastPingAt = Date.now();
-      socket.send(JSON.stringify({ type: "subscribe", channels: [`club:${clubId}`] }));
-      // Catch up on visits/results committed while disconnected.
-      load(true).catch(() => undefined);
+      try { socket.send(JSON.stringify({ type: "subscribe", channels: [`club:${clubId}`] })); }
+      catch { retireRealtime(socket, true); }
     });
     socket.addEventListener("message", (event) => {
       try {
@@ -590,7 +740,11 @@ async function startRealtime() {
         const message = JSON.parse(event.data);
         state.lastSocketMessageAt = Date.now();
         if (message?.type === "subscribed" && message.channels?.includes(`club:${clubId}`)) {
-          state.socketSubscribed = true;
+          if (!state.socketSubscribed) {
+            state.socketSubscribed = true;
+            // Reconcile after the subscription is confirmed: no read-to-subscribe gap.
+            load(true).catch(() => undefined);
+          }
           return;
         }
         if (message?.type !== "event" || message?.event !== "snapshot") return;
@@ -609,17 +763,8 @@ async function startRealtime() {
         load(true).catch(() => undefined);
       } catch { /* ignore malformed event */ }
     });
-    socket.addEventListener("close", () => {
-      if (state.socket !== socket) return;
-      state.socket = null;
-      state.socketSubscribed = false;
-      if (state.phase === "live") el.connectionLabel.textContent = "Oppdaterer";
-      state.reconnectTimer = setTimeout(() => {
-        state.reconnectTimer = null;
-        startRealtime().catch(() => undefined);
-      }, 2500);
-    });
-    socket.addEventListener("error", () => socket.close());
+    socket.addEventListener("close", () => retireRealtime(socket));
+    socket.addEventListener("error", () => retireRealtime(socket, true));
   } catch {
     state.realtimeRetryAt = Date.now() + 30000;
   } finally {
@@ -628,6 +773,12 @@ async function startRealtime() {
 }
 
 updateStandbyClock();
+window.addEventListener("online", () => {
+  state.realtimeRetryAt = 0;
+  resumeLive();
+});
+window.addEventListener("pageshow", (event) => { if (event.persisted) resumeLive(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) resumeLive(); });
 setInterval(updateStandbyClock, 1000);
 startPolling();
 load().catch(() => { renderStandby(null); setPhase("standby"); });

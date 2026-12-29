@@ -51,7 +51,12 @@ test("Live wall reads canonical check-in roster every 3s with visible stale indi
   assert.match(wall, /markCheckinRefreshProblem\(\)/);
   assert.match(wall, /state\.phase === "checkin"/);
   assert.match(wall, /checkin\.code_missing/);
-  assert.match(wall, /if \(state\.lastCheckinRosterMarkup !== rosterMarkup\)/);
+  assert.match(wall, /if \(list\.dataset\.rosterMarkup !== markup\)/);
+  assert.match(wall, /renderCheckinRoster\(checkin, participants\)/);
+  assert.match(page, /id="checkinParticipants" class="checkin-roster-list"/);
+  assert.match(wall, /registered: \{ style: "pending", label: "Mangler innsjekk" \}/);
+  assert.match(wall, /checked_in: \{ style: "checked", label: "Sjekket inn" \}/);
+  assert.match(wall, /waitlisted: \{ style: "waitlisted", label: "Venteliste" \}/);
   assert.match(page, /id="checkinUpdatedAt"/);
   assert.match(db, /status IN \('checked_in','registered','waitlisted'\)/);
   assert.match(db, /code_allowed: codeAllowed && code !== null/);

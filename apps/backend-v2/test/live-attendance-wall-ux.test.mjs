@@ -91,7 +91,7 @@ test("Rendered Live wall guides admin-only attendees without inventing a code", 
     formatDateTime: () => "09.11. kl. 18:30",
     formatTime: () => "18:30",
     esc: (v) => String(v),
-    participantStatus: (v) => v, participantClass: (v) => v,
+    renderCheckinRoster: () => {},
   };
   const render = vm.runInNewContext(source + "\nrenderCheckin;", scope);
   const success = render({
@@ -103,7 +103,7 @@ test("Rendered Live wall guides admin-only attendees without inventing a code", 
   assert.equal(success, true);
   assert.equal(el.checkinCode.textContent, "Hos turneringsleder");
   assert.match(el.checkinLead.textContent, /hos turneringsleder/);
-  assert.equal(el.checkinCount.textContent, "1 av 2 sjekket inn");
+  assert.equal(el.checkinCount.textContent, "1 / 2");
   assert.equal(el.checkinUpdatedAt.dataset.stale, "0");
 });
 
