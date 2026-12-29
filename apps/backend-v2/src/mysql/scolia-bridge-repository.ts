@@ -575,6 +575,74 @@ export class MySqlScoliaBridgeRepository {
     });
   }
 
+  /**
+   * Emergency operator recovery. Events are audit-preserved as ignored, never deleted.
+   * The board MUST stay in manual fallback until the operator verifies the score
+   * and explicitly resumes Scolia. This is not an automatic queue reset.
+   */
+  async ignorePendingEventsForManualRecovery(
+    clubIdInput: unknown,
+    kioskIdInput: unknown,
+    expectedMatchIdInput: unknown,
+  ): Promise<Record<string, unknown>> {
+    const clubId = requiredId(clubIdInput, "club_id");
+    const kioskId = requiredId(kioskIdInput, "kiosk_id");
+    const expectedMatchId = requiredId(expectedMatchIdInput, "expected_match_id");
+    return this.sessions.withTransaction(async (db) => {
+      const kiosks = await db.query<QueryResultRow>(
+        `SELECT id FROM ${this.table(this.runtimePrefix, "kiosks")}
+          WHERE id=? AND club_id=? AND is_active=1 LIMIT 1 FOR UPDATE`,
+        [kioskId, clubId],
+      );
+      if (!kiosks[0]) throw new DomainValidationError("kiosk_not_found", "Skiva ble ikke funnet.", 404);
+
+      const matches = await db.query<QueryResultRow>(
+        `SELECT id FROM ${this.table(this.runtimePrefix, "matches")}
+          WHERE kiosk_id=? AND status='in_progress' ORDER BY id DESC LIMIT 1 FOR UPDATE`,
+        [kioskId],
+      );
+      if (!matches[0] || String(matches[0].id) !== expectedMatchId) {
+        throw new DomainValidationError("scolia_override_match_changed", "Kampen er endret. Oppdater terminalen og kontroller scoren før overstyring.", 409);
+      }
+      const states = await db.query<QueryResultRow>(
+        `SELECT fallback_active,needs_reconciliation
+           FROM ${this.table(this.runtimePrefix, "scolia_board_runtime")}
+          WHERE kiosk_id=? LIMIT 1 FOR UPDATE`, [kioskId],
+      );
+      if (Number(states[0]?.fallback_active ?? 0) !== 1 || Number(states[0]?.needs_reconciliation ?? 0) !== 1) {
+        throw new DomainValidationError("scolia_override_requires_manual", "Sett Scolia i manuell fallback før du overstyrer ventende hendelser.", 409);
+      }
+
+      const pending = await db.query<QueryResultRow>(
+        `SELECT id,event_type,processing_status FROM ${this.table(this.runtimePrefix, "scolia_events")}
+          WHERE kiosk_id=? AND processing_status IN ('queued','processing','failed','dead_letter')
+          ORDER BY id ASC FOR UPDATE`, [kioskId],
+      );
+      if (pending.length === 0) return { ignored: 0, manual_fallback: true, needs_reconciliation: true };
+
+      const metadata = JSON.stringify({
+        reason: "operator_override_after_score_review",
+        expected_match_id: expectedMatchId,
+        retained_for_audit: true,
+        canonical_visits_unchanged: true,
+      });
+      await db.execute(
+        `UPDATE ${this.table(this.runtimePrefix, "scolia_events")}
+            SET processing_status='ignored',processed_at=NOW(3),processing_started_at=NULL,
+                processing_meta_json=?
+          WHERE kiosk_id=? AND processing_status IN ('queued','processing','failed','dead_letter')`,
+        [metadata, kioskId],
+      );
+      return {
+        ignored: pending.length,
+        first_event_id: String(pending[0]?.id),
+        last_event_id: String(pending[pending.length - 1]?.id),
+        manual_fallback: true,
+        needs_reconciliation: true,
+      };
+    });
+  }
+
   async claimEvents(limitInput: unknown = 25): Promise<ScoliaEventRow[]> {
     const limit = clampInt(limitInput, 1, 25, 25);
     return this.sessions.withTransaction(async (db) => {
