@@ -62,6 +62,27 @@ try {
         $q->execute();
         $board['status_probe_commands'] = $q->get_result()->fetch_all(MYSQLI_ASSOC);
         $q->close();
+        $stage = 'failed_events';
+        $q = $db->prepare("SELECT id,event_type,processing_status,attempt_count,
+                CASE
+                  WHEN last_error LIKE '%Unknown column%' THEN 'schema_unknown_column'
+                  WHEN last_error LIKE '%Lock wait timeout%' THEN 'mysql_lock_timeout'
+                  WHEN last_error LIKE '%Deadlock%' THEN 'mysql_deadlock'
+                  WHEN last_error LIKE '%Scolia-bufferen%' THEN 'buffer_context_mismatch'
+                  WHEN last_error LIKE '%canonical%' THEN 'canonical_scoring'
+                  WHEN last_error LIKE '%Data too long%' THEN 'mysql_data_length'
+                  WHEN last_error LIKE '%timeout%' THEN 'timeout'
+                  WHEN last_error IS NULL THEN 'no_error_text'
+                  ELSE 'unclassified'
+                END AS error_kind,
+                GREATEST(0,TIMESTAMPDIFF(SECOND,next_attempt_at,NOW(3))) AS retry_due_seconds_ago
+              FROM bd_prod_scolia_events
+              WHERE kiosk_id=? AND processing_status IN ('failed','dead_letter')
+              ORDER BY id ASC LIMIT 8");
+        $q->bind_param('i', $id);
+        $q->execute();
+        $board['failed_event_details'] = $q->get_result()->fetch_all(MYSQLI_ASSOC);
+        $q->close();
         $stage = 'nonterminal_commands';
         $q = $db->prepare("SELECT id,command_type,status,attempt_count,
                 TIMESTAMPDIFF(SECOND,created_at,NOW(3)) AS age_seconds
