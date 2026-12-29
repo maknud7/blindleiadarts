@@ -1,0 +1,56 @@
+name: Isolated PROD canonical four-board scoring
+on:
+  push:
+    branches: [ops/prod-snapshot-full-runtime-20261229]
+    paths: ['.github/workflows/prod-four-board-ci.yml']
+permissions:
+  contents: read
+jobs:
+  scoring:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root
+          MYSQL_DATABASE: prod_scoring_ci
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci-root"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_NAME: prod_scoring_ci
+      DB_USERNAME: root
+      DB_PASSWORD: ci-root
+      DB_TABLE_PREFIX: bd_prod_
+      IDENTITY_TABLE_PREFIX: bd_prod_
+      HARDWARE_TABLE_PREFIX: bd_prod_
+      ISOLATED_CI_DATABASE: '1'
+      BD_APP_ENV: prod
+      BD_BACKEND_V2_MODE: prod-canary
+      BD_BACKEND_V2_PROD_WRITE_CONFIRMATION: ALLOW_PROD_SCORING_WRITES
+      BD_BACKEND_V2_INTERNAL_TOKEN: isolated-ci-token-not-used-in-prod
+      BD_BACKEND_V2_MAX_CONNECTIONS: '1'
+      HOST: 127.0.0.1
+      PORT: '18082'
+      RELEASE_SHA: bc74d51448d709c251dcf8851aced989047e2eeb
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mysqli
+      - name: Migrate disposable production schema, build exact candidate
+        run: |
+          php -r '$db=new mysqli("127.0.0.1","root","ci-root","prod_scoring_ci",3306); $db->query("SET GLOBAL log_bin_trust_function_creators=1");'
+          php infra/sql/migrate.php
+          npm install --no-package-lock --ignore-scripts
+          npm run backend-v2:build
+      - name: Score four boards simultaneously using one production-mode runtime
+        run: node apps/backend-v2/e2e/prod-four-board-ci.mjs
