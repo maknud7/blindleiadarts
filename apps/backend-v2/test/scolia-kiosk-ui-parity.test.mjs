@@ -194,6 +194,40 @@ test("Scolia undo refuses to remove a latest manual visit", async () => {
   );
 });
 
+test("GAME SHOT may undo a completed checkout only when recent and same match", async () => {
+  const calls = [];
+  const router = routerWith({
+    uiSnapshot: snapshot({ match_id: null, latest_canonical_visit: null, buffer: null }),
+    canUndoCompleted: async (...args) => { calls.push(["gate", ...args]); return args[2] === "91"; },
+    undoCanonicalVisit: async (...args) => { calls.push(["undo", ...args]); },
+  });
+  const result = await router.handle("POST", "/v1/kiosks/BOARD/scolia/undo", request({ expected_match_id: "91" }));
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.payload.data.action, "visit_undone");
+  assert.deepEqual(calls, [["gate", "11", "17", "91"], ["undo", "17", "91"]]);
+});
+
+test("completed checkout undo rejects missing or stale match identity", async () => {
+  const router = routerWith({
+    uiSnapshot: snapshot({ match_id: null, latest_canonical_visit: null, buffer: null }),
+    canUndoCompleted: async () => false,
+  });
+  for (const body of [{}, { expected_match_id: "90" }]) {
+    await assert.rejects(
+      () => router.handle("POST", "/v1/kiosks/BOARD/scolia/undo", request(body)),
+      (error) => error?.code === "completed_checkout_undo_unavailable" && error?.statusCode === 409,
+    );
+  }
+});
+
+test("active-match undo refuses an expected match ID from a previous game", async () => {
+  const router = routerWith();
+  await assert.rejects(
+    () => router.handle("POST", "/v1/kiosks/BOARD/scolia/undo", request({ expected_match_id: "90" })),
+    (error) => error?.code === "match_changed" && error?.statusCode === 409,
+  );
+});
+
 test("kiosk Scolia frontend calls backend-v2 directly and legacy PHP stays retired", () => {
   const source = fs.readFileSync("apps/kiosk/scolia-live-ux.js", "utf8");
   assert.equal(fs.existsSync("apps/api/kiosk-scolia-ui.php"), false, "legacy kiosk Scolia PHP endpoint must stay retired");
