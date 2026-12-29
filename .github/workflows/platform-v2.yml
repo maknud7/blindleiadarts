@@ -132,6 +132,9 @@ jobs:
             exit 1
           fi
 
+      - name: GAME SHOT and mixed Scolia event sequence regression
+        run: node --test tests/kiosk-browser/scolia-game-shot.unit.mjs
+
       - name: Build platform v2
         run: npm run v2:build
 
