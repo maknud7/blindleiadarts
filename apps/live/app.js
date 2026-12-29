@@ -16,7 +16,7 @@ const state = {
   clubId: Number(window.__BD_LIVE_CLUB__?.id || 0),
   socket: null, poll: null, realtime: null, connecting: false, reconnectTimer: null,
   realtimeRetryAt: 0, loading: false, refreshPending: false, checkinFetchedAt: 0,
-  socketSubscribed: false, lastSocketMessageAt: 0, lastPingAt: 0, lastFullRefreshAt: 0,
+  socketSubscribed: false, socketStartedAt: 0, lastSocketMessageAt: 0, lastPingAt: 0, lastFullRefreshAt: 0,
   scorePatchesDuringRead: [], scoreHighWater: new Map(),
 };
 
@@ -67,10 +67,18 @@ function formatStandbyTournamentTime(value) {
   }).format(date);
 }
 async function api(path) {
-  const response = await fetch(`${API_ROOT}${path}`, { cache: "no-store" });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok || !payload?.ok) throw new Error(payload?.error?.message || `Forespørselen feilet (${response.status})`);
-  return payload.data;
+  // A hung request must release the shared refresh lock, including body reads.
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(`${API_ROOT}${path}`, { cache: "no-store", signal: controller.signal });
+    const payload = await response.json().catch(() => null);
+    if (controller.signal.aborted) throw new Error("Forespørselen tok for lang tid");
+    if (!response.ok || !payload?.ok) throw new Error(payload?.error?.message || `Forespørselen feilet (${response.status})`);
+    return payload.data;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function updateStandbyClock() {
@@ -547,18 +555,49 @@ async function realtimeConfig() {
     return null;
   }
 }
+function retireRealtime(socket, closeSocket = false) {
+  if (state.socket !== socket) return;
+  // Don't wait for an unresponsive socket to deliver its own close event.
+  state.socket = null;
+  state.socketSubscribed = false;
+  state.socketStartedAt = 0;
+  state.realtime = null;
+  if (closeSocket) {
+    try { socket.close(); } catch { /* already closed */ }
+  }
+  if (state.phase === "live") el.connectionLabel.textContent = "Oppdaterer";
+  state.reconnectTimer = setTimeout(() => {
+    state.reconnectTimer = null;
+    startRealtime().catch(() => undefined);
+  }, 2500);
+  // Use the canonical snapshot immediately while reconnecting.
+  load(true).catch(() => undefined);
+}
+function checkSocketHealth(now = Date.now()) {
+  const socket = state.socket;
+  if (!socket) return;
+  if (!state.socketSubscribed) {
+    // Both an unopened socket and an unanswered subscribe can get stuck.
+    if (now - state.socketStartedAt >= 10000) retireRealtime(socket, true);
+    return;
+  }
+  if (now - state.lastSocketMessageAt > 25000) retireRealtime(socket, true);
+  else if (now - state.lastPingAt >= 9000) {
+    state.lastPingAt = now;
+    try { socket.send(JSON.stringify({type:"ping"})); }
+    catch { retireRealtime(socket, true); }
+  }
+}
+function resumeLive() {
+  checkSocketHealth();
+  load(true).catch(() => undefined);
+  startRealtime().catch(() => undefined);
+}
 function startPolling() {
   if (state.poll) return;
   state.poll = setInterval(() => {
     const now = Date.now();
-    if (state.socketSubscribed && state.socket) {
-      if (now - state.lastSocketMessageAt > 25000) state.socket.close();
-      else if (now - state.lastPingAt >= 9000) {
-        state.lastPingAt = now;
-        try { state.socket.send(JSON.stringify({type:"ping"})); }
-        catch { state.socket.close(); }
-      }
-    }
+    checkSocketHealth(now);
     // A subscribed, healthy socket carries ordinary scores. Reconcile all
     // slower-moving tables/highlights every 12s, and fall back to 3s otherwise.
     if (state.phase === "live" && state.socketSubscribed && now - state.lastFullRefreshAt < 12000) return;
@@ -576,13 +615,14 @@ async function startRealtime() {
     if (!config?.enabled || !config.websocket_url) return;
     const socket = new WebSocket(config.websocket_url);
     state.socket = socket;
+    state.socketStartedAt = Date.now();
     socket.addEventListener("open", () => {
-      state.socketSubscribed = false;
+      if (state.socket !== socket) return;
+      state.socketStartedAt = Date.now();
       state.lastSocketMessageAt = Date.now();
       state.lastPingAt = Date.now();
-      socket.send(JSON.stringify({ type: "subscribe", channels: [`club:${clubId}`] }));
-      // Catch up on visits/results committed while disconnected.
-      load(true).catch(() => undefined);
+      try { socket.send(JSON.stringify({ type: "subscribe", channels: [`club:${clubId}`] })); }
+      catch { retireRealtime(socket, true); }
     });
     socket.addEventListener("message", (event) => {
       try {
@@ -590,7 +630,11 @@ async function startRealtime() {
         const message = JSON.parse(event.data);
         state.lastSocketMessageAt = Date.now();
         if (message?.type === "subscribed" && message.channels?.includes(`club:${clubId}`)) {
-          state.socketSubscribed = true;
+          if (!state.socketSubscribed) {
+            state.socketSubscribed = true;
+            // Reconcile after the subscription is confirmed: no read-to-subscribe gap.
+            load(true).catch(() => undefined);
+          }
           return;
         }
         if (message?.type !== "event" || message?.event !== "snapshot") return;
@@ -609,17 +653,8 @@ async function startRealtime() {
         load(true).catch(() => undefined);
       } catch { /* ignore malformed event */ }
     });
-    socket.addEventListener("close", () => {
-      if (state.socket !== socket) return;
-      state.socket = null;
-      state.socketSubscribed = false;
-      if (state.phase === "live") el.connectionLabel.textContent = "Oppdaterer";
-      state.reconnectTimer = setTimeout(() => {
-        state.reconnectTimer = null;
-        startRealtime().catch(() => undefined);
-      }, 2500);
-    });
-    socket.addEventListener("error", () => socket.close());
+    socket.addEventListener("close", () => retireRealtime(socket));
+    socket.addEventListener("error", () => retireRealtime(socket, true));
   } catch {
     state.realtimeRetryAt = Date.now() + 30000;
   } finally {
@@ -628,6 +663,12 @@ async function startRealtime() {
 }
 
 updateStandbyClock();
+window.addEventListener("online", () => {
+  state.realtimeRetryAt = 0;
+  resumeLive();
+});
+window.addEventListener("pageshow", (event) => { if (event.persisted) resumeLive(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) resumeLive(); });
 setInterval(updateStandbyClock, 1000);
 startPolling();
 load().catch(() => { renderStandby(null); setPhase("standby"); });
