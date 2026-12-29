@@ -1,0 +1,92 @@
+name: Scolia PROD targeted backend recovery hotfix 2026-12-29
+
+on:
+  push:
+    branches:
+      - hotfix/scolia-fallback-prod-20261229
+    paths:
+      - '.github/workflows/scolia-prod-runtime-hotfix-20261229.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scolia-prod-runtime-hotfix-20261229
+  cancel-in-progress: false
+
+jobs:
+  hotfix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      RENDER_SERVICE_ID: srv-dahq6o142hec73a1dr10
+      BACKEND_URL: https://blindleia-backend-v2-readonly.onrender.com
+      EXPECTED_PREVIOUS_SHA: 985eea280a86a88876851648eb9302a7d34ff664
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Ensure hotfix changes only Scolia probe and scoped verification
+        run: |
+          set -Eeuo pipefail
+          git diff --name-only "$EXPECTED_PREVIOUS_SHA" HEAD > /tmp/changed.txt
+          if grep -Ev '^(apps/backend-v2/src/runtime/scolia-runtime-router.ts|apps/backend-v2/test/scolia-demand-gate.test.mjs|.github/workflows/scolia-prod-runtime-hotfix-20261229.yml)$' /tmp/changed.txt; then
+            echo "Unexpected file changed; refusing PROD deployment." >&2
+            exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build and test exact production hotfix candidate
+        run: |
+          set -Eeuo pipefail
+          npm install --no-package-lock --ignore-scripts
+          npm run backend-v2:typecheck
+          npm run backend-v2:build
+          node --test apps/backend-v2/test/scolia-demand-gate.test.mjs
+      - name: Ensure production is still on the expected release
+        run: |
+          set -Eeuo pipefail
+          curl -fsS --max-time 25 "$BACKEND_URL/health" > /tmp/current-health.json
+          jq -e --arg sha "$EXPECTED_PREVIOUS_SHA" '
+            .ok == true and .environment == "prod" and .mode == "prod-canary" and
+            .release_sha == $sha and .writes_armed == true and
+            .runtime_prefix == "bd_prod_" and .max_connections == 1 and
+            .realtime_publish_enabled == true
+          ' /tmp/current-health.json > /dev/null
+          curl -fsS --max-time 25 "$BACKEND_URL/ready" | jq -e '.ok == true' > /dev/null
+          echo "Canonical PROD release and schema verified. No DB migrations required."
+      - name: Deploy only this vetted commit to Render PROD
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$RENDER_API_KEY"
+          payload="$(jq -nc --arg commitId "$GITHUB_SHA" '{clearCache:"do_not_clear",commitId:$commitId}')"
+          response="$(curl -fsS --max-time 30 -X POST "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys" \
+            -H "Authorization: Bearer $RENDER_API_KEY" -H 'Content-Type: application/json' --data "$payload")"
+          deploy_id="$(jq -er .id <<< "$response")"
+          echo "Render deployment requested: $deploy_id"
+          for attempt in $(seq 1 120); do
+            state="$(curl -fsS --max-time 20 "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys/$deploy_id" \
+              -H "Authorization: Bearer $RENDER_API_KEY" | jq -r '.status // empty' || true)"
+            case "$state" in build_failed|update_failed|pre_deploy_failed|canceled|deactivated)
+              echo "Render hotfix failed: $state" >&2; exit 1;;
+            esac
+            if [[ "$state" == "live" ]]; then
+              health="$(curl -fsS --max-time 20 "$BACKEND_URL/health" || true)"
+              if jq -e --arg sha "$GITHUB_SHA" '
+                .ok and .environment=="prod" and .mode=="prod-canary" and
+                .release_sha==$sha and .writes_armed==true and
+                .runtime_prefix=="bd_prod_" and .max_connections==1 and
+                .realtime_publish_enabled==true' <<< "$health" > /dev/null 2>&1; then
+                curl -fsS --max-time 25 "$BACKEND_URL/ready" | jq -e '.ok==true' > /dev/null
+                curl -fsS --max-time 25 "$BACKEND_URL/v1/scolia/health" | jq -e '.ok==true and .service=="scolia-bridge"' > /dev/null
+                echo "Exact Scolia backend hotfix is live: $GITHUB_SHA"
+                exit 0
+              fi
+            fi
+            sleep 5
+          done
+          echo "Render did not confirm exact release. Do not claim success." >&2
+          exit 1
