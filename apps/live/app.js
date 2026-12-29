@@ -16,7 +16,7 @@ const state = {
   clubId: Number(window.__BD_LIVE_CLUB__?.id || 0),
   socket: null, poll: null, realtime: null, connecting: false, reconnectTimer: null,
   realtimeRetryAt: 0, loading: false, refreshPending: false, checkinFetchedAt: 0,
-  socketSubscribed: false, socketStartedAt: 0, lastSocketMessageAt: 0, lastPingAt: 0, lastFullRefreshAt: 0,
+  socketSubscribed: false, socketStartedAt: 0, lastSocketMessageAt: 0, lastPingAt: 0, lastFullRefreshAt: 0, scoreLoading: false,
   scorePatchesDuringRead: [], scoreHighWater: new Map(),
 };
 
@@ -703,16 +703,60 @@ function resumeLive() {
   load(true).catch(() => undefined);
   startRealtime().catch(() => undefined);
 }
+async function loadLiveScore() {
+  if (state.scoreLoading || state.phase !== "live" || !state.payload) return;
+  state.scoreLoading = true;
+  try {
+    const fast = await api("/public/clubs/" + encodeURIComponent(clubSlug) + "/live/score");
+    if (state.phase !== "live" || !state.payload) return;
+    if (scoreId(fast?.tournament?.id) !== scoreId(state.payload?.tournament?.id)) {
+      load(true).catch(() => undefined);
+      return;
+    }
+    const currentByMatch = new Map((state.payload.boards || [])
+      .map(board => [scoreId(board.live_match?.id), board.live_match])
+      .filter(([id]) => id));
+    const protectedMatches = new Set();
+    const boards = (fast.boards || []).map(board => {
+      const incoming = board.live_match;
+      const existing = currentByMatch.get(scoreId(incoming?.id));
+      if (!incoming || !existing) return board;
+      const oldId = scoreId(existing.last_visit_id);
+      const newId = scoreId(incoming.last_visit_id);
+      if (oldId && (!newId || BigInt(oldId) > BigInt(newId))) {
+        protectedMatches.add(scoreId(existing.id));
+        return { ...board, live_match: existing };
+      }
+      return board;
+    });
+    state.payload.boards = boards;
+    for (const board of boards) {
+      const matchId = scoreId(board.live_match?.id);
+      const visitId = scoreId(board.live_match?.last_visit_id);
+      if (matchId && visitId && !protectedMatches.has(matchId)) state.scoreHighWater.set(matchId, visitId);
+    }
+    renderBoards(boards);
+    el.updatedAt.textContent = "Oppdatert " + new Intl.DateTimeFormat("nb-NO", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date());
+    el.connectionLabel.textContent = "Live";
+  } catch {
+    if (state.phase === "live") el.connectionLabel.textContent = "Oppdatering forsinket";
+  } finally {
+    state.scoreLoading = false;
+  }
+}
+
 function startPolling() {
   if (state.poll) return;
   state.poll = setInterval(() => {
     const now = Date.now();
     checkSocketHealth(now);
-    // A subscribed, healthy socket carries ordinary scores. Reconcile all
-    // slower-moving tables/highlights every 12s, and fall back to 3s otherwise.
-    if (state.phase === "live" && state.socketSubscribed && now - state.lastFullRefreshAt < 12000) return;
+    if (state.phase === "live") {
+      loadLiveScore().catch(() => undefined);
+      if (now - state.lastFullRefreshAt >= 30000) load().catch(() => undefined);
+      return;
+    }
     load().catch(() => undefined);
-  }, 3000);
+  }, 2000);
 }
 async function startRealtime() {
   // Keep the 3-second fallback; standby and check-in must work even without WS.
