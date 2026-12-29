@@ -210,6 +210,49 @@ jobs:
           wait "$server_pid" || true
           trap - EXIT
 
+      - name: Wire existing PROD realtime configuration before exact deploy
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, 'Wire PROD realtime')
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          WS_URL: ${{ vars.PROD_REALTIME_WEBSOCKET_URL }}
+          PUBLISH_URL: ${{ vars.PROD_REALTIME_PUBLISH_URL }}
+          PUBLISH_SECRET: ${{ secrets.REALTIME_PUBLISH_SECRET }}
+        run: |
+          set -Eeuo pipefail
+          for name in RENDER_API_KEY WS_URL PUBLISH_URL PUBLISH_SECRET; do
+            if [[ -z "${!name}" ]]; then echo "::error::Missing existing production configuration: $name"; exit 1; fi
+          done
+          node --input-type=module <<'NODE'
+          const ws = new URL(process.env.WS_URL), publish = new URL(process.env.PUBLISH_URL);
+          if (ws.protocol !== 'wss:' || publish.protocol !== 'https:' || ws.host !== publish.host ||
+              ws.pathname !== '/ws' || publish.pathname !== '/publish' || /test|staging/i.test(ws.host) ||
+              ws.username || ws.password || publish.username || publish.password) throw new Error('Invalid existing PROD relay config');
+          const relayHealth = await fetch(new URL('/health', publish), {signal:AbortSignal.timeout(30000)});
+          const health = await relayHealth.json();
+          if (!relayHealth.ok || health.ok !== true || health.service !== 'blindleia-darts-realtime') throw new Error('Unexpected relay health');
+          const probe = await fetch(publish, {
+            method:'POST', headers:{'content-type':'application/json'},
+            body:JSON.stringify({secret:process.env.PUBLISH_SECRET,channels:['deployment-probe:'+crypto.randomUUID()],event:'snapshot',payload:{probe:true}}),
+            signal:AbortSignal.timeout(30000)
+          });
+          if (!probe.ok || !(await probe.json()).ok) throw new Error('Existing PROD relay publish authentication failed: HTTP '+probe.status);
+          console.log('Existing PROD relay and publish credential verified.');
+          NODE
+          api="https://api.render.com/v1/services/$RENDER_SERVICE_ID/env-vars"
+          update_env() {
+            local key="$1" value="$2"
+            curl --fail --silent --show-error --output /dev/null \
+              -X PUT "$api/$key" \
+              -H "Authorization: Bearer $RENDER_API_KEY" \
+              -H 'Accept: application/json' \
+              -H 'Content-Type: application/json' \
+              --data "$(jq -nc --arg value "$value" '{value:$value}')"
+          }
+          update_env REALTIME_WEBSOCKET_URL "$WS_URL"
+          update_env REALTIME_PUBLISH_URL "$PUBLISH_URL"
+          update_env REALTIME_PUBLISH_SECRET "$PUBLISH_SECRET"
+          echo "Existing PROD relay settings saved; other environment variables untouched."
+
       - name: Trigger exact Render deploy
         id: deploy
         env:
