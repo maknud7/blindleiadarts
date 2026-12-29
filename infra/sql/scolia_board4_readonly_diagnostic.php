@@ -63,6 +63,6 @@ try {
     $db->close();
 } catch (Throwable $error) {
     // Avoid echoing potentially sensitive server or SQL details in a public Actions log.
-    fwrite(STDERR, "Read-only Scolia diagnostic failed (".$error::class.").\n");
+    fwrite(STDERR, "Read-only Scolia diagnostic failed at ".$stage." (".$error::class.", code ".$error->getCode().", SQLSTATE ".($error instanceof mysqli_sql_exception ? $error->getSqlState() : "n/a").").\n");
     exit(2);
 }
