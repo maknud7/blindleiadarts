@@ -290,3 +290,70 @@
     min-height: 68px;
   }
 }
+
+/* Scolia: only the active thrower's viable double-out gets scoring space.
+   The healthy connection is indicated in the match toolbar; warnings stay in
+   the runtime strip and the phase reset remains available in Settings. */
+.scolia-score-v2.has-checkout {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+.scolia-checkout-v2 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #c9d8e6;
+  border-radius: 12px;
+  background: #e7effb;
+  color: #0b2b50;
+}
+.scolia-checkout-v2 > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.scolia-checkout-v2 > div:first-child > span {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .08em;
+  color: #526b82;
+}
+.scolia-checkout-v2 > div:first-child > strong {
+  font-size: clamp(22px, 4vw, 30px);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.scolia-checkout-route {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 7px;
+}
+.scolia-checkout-route > strong {
+  min-width: 52px;
+  padding: 8px 10px;
+  border: 1px solid #c9d8e6;
+  border-radius: 10px;
+  text-align: center;
+  background: white;
+  font-size: clamp(20px, 4vw, 28px);
+  line-height: 1;
+}
+.scolia-score-v2 .scolia-darts-v2 {
+  min-height: 78px;
+}
+@media (max-width: 479px) {
+  .scolia-checkout-route { gap: 4px; }
+  .scolia-checkout-route > strong { min-width: 42px; padding: 7px; font-size: 19px; }
+}
+
+@media (orientation: portrait) and (min-width: 540px) and (min-height: 790px) {
+  .kiosk-shell[data-kiosk-layout="fit"] .match-view:has(.scolia-score-v2) .versus {
+    flex-basis: clamp(165px, 23dvh, 212px);
+  }
+  .kiosk-shell[data-kiosk-layout="fit"] .match-view:has(.scolia-score-v2) .player-tile .remaining {
+    font-size: clamp(58px, 11vw, 84px);
+  }
+}

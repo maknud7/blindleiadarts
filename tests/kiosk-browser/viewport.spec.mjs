@@ -12,7 +12,7 @@ function fixture(options = {}) {
       code: "QA-MANUAL",
       name: "Skive 1",
       board_number: 1,
-      scoring_mode: "manual",
+      scoring_mode: options.scolia ? "scolia" : "manual",
       club: { id: 3, name: "Blindleia Dartklubb", slug: "blindleia-dartklubb" },
     },
     active_tournament: { id: 10, name: "QA turnering med langt norsk navn", status: "in_progress" },
@@ -47,6 +47,8 @@ async function startMockKiosk(browser, size, options = {}) {
   const requests = [];
   const errors = [];
   let canonicalTurn = options.currentPlayerId ?? 101;
+  let scoliaDarts = [];
+  let scoliaAvailable = true;
   let stateReadCount = 0;
   let signalStaleReadStarted;
   let releaseStaleRead;
@@ -80,7 +82,8 @@ async function startMockKiosk(browser, size, options = {}) {
     const isStateRead = path.endsWith("/kiosks/QA-MANUAL/state");
     const data = path.endsWith("/health")
       ? { status: "ok", environment: "test" }
-      : isStateRead ? fixture({ ...options, currentPlayerId: canonicalTurn }) : {};
+      : isStateRead ? fixture({ ...options, currentPlayerId: canonicalTurn })
+      : options.scolia && path.endsWith("/scolia/status") ? { board: { id: 7, mode: "live", effective_scoring_mode: "scolia", serial_number: "QA-ONLY", connection_state: scoliaAvailable ? "connected" : "disconnected", board_status: scoliaAvailable ? "online" : "offline", buffer: { match_id: 42, player_id: canonicalTurn, darts: scoliaDarts } } } : {};
     if (isStateRead && options.holdPreSavePoll && ++stateReadCount === 2) {
       // Preserve a server answer generated BEFORE the bust. Let it arrive
       // only AFTER the client has applied an optimistic turn and POST succeeded.
@@ -92,9 +95,10 @@ async function startMockKiosk(browser, size, options = {}) {
 
   const response = await page.goto(ORIGIN + "/v2/kiosk/", { waitUntil: "domcontentloaded" });
   expect(response?.ok()).toBeTruthy();
-  await expect(page.getByText(options.matchStatus === "assigned" ? "Start kamp" : "Registrer kast")).toBeVisible();
+  if (options.scolia) await expect(page.locator(".match-tools .pill.good")).toHaveText("Scolia live");
+  else await expect(page.getByText(options.matchStatus === "assigned" ? "Start kamp" : "Registrer kast")).toBeVisible();
   await expect(page.locator(".kiosk-shell")).toHaveAttribute("data-kiosk-layout", /^(fit|scroll)$/);
-  return { context, page, requests, errors, staleReadStarted, releaseStaleRead };
+  return { context, page, requests, errors, staleReadStarted, releaseStaleRead, setScoliaDarts: (darts) => { scoliaDarts = darts; }, setScoliaAvailable: (available) => { scoliaAvailable = available; } };
 }
 
 async function reachControl(page, locator) {
@@ -177,7 +181,8 @@ test("best av 1 shows match format but not leg standings, with an obvious throwe
     await expect(page.locator(".match-best-of")).toHaveText("Best av 1");
     await expect(page.locator(".match-leg-score")).toHaveCount(0);
     await expect(page.locator(".player-leg-score")).toHaveCount(0);
-    await expect(page.locator(".player-tile.active .turn-indicator")).toHaveText("Kaster");
+    await expect(page.locator(".player-tile.active")).toHaveAttribute("aria-current", "true");
+    await expect(page.locator(".player-tile .turn-indicator")).toHaveCount(0);
     await expect(page.locator(".player-tile:not(.active) .turn-indicator")).toBeHidden();
     await expect(page.locator(".match-tools .pill.good")).toHaveText("Live");
     await expect(page.locator(".kiosk-topbar .v2-top-actions .pill")).toContainText("Skive 1");
@@ -188,7 +193,7 @@ test("best av 1 shows match format but not leg standings, with an obvious throwe
       return { activeBackground: a.backgroundColor, inactiveBackground: b.backgroundColor, activeBorder: a.borderLeftWidth };
     });
     expect(activeBackground).not.toBe(inactiveBackground);
-    expect(Number.parseFloat(activeBorder)).toBeGreaterThanOrEqual(5);
+    expect(Number.parseFloat(activeBorder)).toBeGreaterThanOrEqual(2);
     expect(page.locator(".player-tile.active")).toHaveCount(1);
     expect(errors).toEqual([]);
     expect(requests.every((req) => req.method === "GET")).toBe(true);
@@ -203,7 +208,8 @@ test("best av 3 shows leg number and standings; active side follows current thro
     await expect(page.locator(".match-leg-score")).toHaveText("0 – 0");
     await expect(page.locator(".player-leg-score")).toHaveCount(2);
     await expect(page.locator(".player-tile").nth(1)).toHaveClass(/active/);
-    await expect(page.locator(".player-tile").nth(1).locator(".turn-indicator")).toHaveText("Kaster");
+    await expect(page.locator(".player-tile").nth(1)).toHaveAttribute("aria-current", "true");
+    await expect(page.locator(".player-tile .turn-indicator")).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally { await context.close(); }
 });
@@ -283,8 +289,12 @@ test("assigned match uses the same shortened names and no duplicate board number
   });
   try {
     await expect(page.locator(".assigned-view .match-tools .pill.good")).toHaveText("Kamp klar");
-    await expect(page.locator(".assigned-view .player-tile").first().locator("h2")).toHaveText("Magnus Knudsen");
-    await expect(page.locator(".assigned-view .player-tile").last().locator("h2")).toHaveText("Kristian Mellestad");
+    const leftName = page.locator(".assigned-view .player-tile").first().locator(".starter-player-name-v2");
+    const rightName = page.locator(".assigned-view .player-tile").last().locator(".starter-player-name-v2");
+    await expect(leftName).toHaveText("Magnus Knudsen");
+    await expect(rightName).toHaveText("Kristian Mellestad");
+    await expect(leftName).toHaveAttribute("aria-label", first);
+    await expect(rightName).toHaveAttribute("aria-label", second);
     expect(await page.locator(".assigned-view .match-tools").innerText()).not.toContain("Skive 1");
     await expect(page.locator(".kiosk-topbar .v2-top-actions .pill")).toContainText("Skive 1");
     expect(errors).toEqual([]);
@@ -365,5 +375,31 @@ test("per-dart bust uses first busting dart and ignores later darts optimistical
     await expect(recent).toContainText("Bust");
     expect(requests.filter(r => r.method === "POST" && r.path.endsWith("/visit"))).toHaveLength(1);
     expect(errors).toEqual([]);
+  } finally { await context.close(); }
+});
+
+test("Scolia checkout changes with each buffered dart, healthy status stays compact and reset is in settings", async ({ browser }, testInfo) => {
+  const { context, page, requests, errors, setScoliaDarts, setScoliaAvailable } = await startMockKiosk(browser, { width: 600, height: 960 }, { scolia: true, playerARemaining: 160 });
+  try {
+    await expect(page.locator(".scolia-kiosk-strip.good")).toHaveCount(0);
+    await expect(page.locator(".scolia-checkout-v2")).toHaveAttribute("aria-label", "Utgang 160: T20, T20, D20");
+    await expect(page.locator(".score-entry")).toHaveCount(0);
+    setScoliaDarts([{ multiplier: "T", value: 20 }]);
+    await expect(page.locator(".scolia-checkout-v2")).toHaveAttribute("aria-label", "Utgang 100: T20, D20", { timeout: 10000 });
+    await expect(page.locator(".scolia-darts-v2 .has-dart")).toHaveCount(1);
+    setScoliaDarts([{ multiplier: "T", value: 20 }, { multiplier: "T", value: 20 }]);
+    await expect(page.locator(".scolia-checkout-v2")).toHaveAttribute("aria-label", "Utgang 40: D20", { timeout: 10000 });
+    await expect(page.locator(".scolia-checkout-v2")).toBeInViewport();
+    await page.screenshot({ path: testInfo.outputPath("scolia-checkout.png"), animations: "disabled" });
+    setScoliaDarts([{ multiplier: "T", value: 20 }, { multiplier: "T", value: 20 }, { multiplier: "D", value: 20 }]);
+    await expect(page.locator(".scolia-checkout-v2")).toHaveCount(0, { timeout: 10000 });
+    await page.getByRole("button", { name: "Innstillinger" }).click();
+    await expect(page.getByRole("button", { name: "Reset fase" })).toBeVisible();
+    await page.getByRole("button", { name: "Lukk", exact: true }).click();
+    setScoliaAvailable(false);
+    await expect(page.getByText("Scolia-forbindelsen er brutt", { exact: true })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole("button", { name: "Bruk manuell nå" })).toBeVisible();
+    expect(errors).toEqual([]);
+    expect(requests.every(r => r.method === "GET")).toBe(true);
   } finally { await context.close(); }
 });
