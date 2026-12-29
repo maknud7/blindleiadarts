@@ -84,7 +84,7 @@ try {
         $board['failed_event_details'] = $q->get_result()->fetch_all(MYSQLI_ASSOC);
         foreach ($board['failed_event_details'] as &$failed) {
             $errorText = (string)($failed['last_error'] ?? '');
-            $failed['missing_column'] = preg_match("/Unknown column ['"]([a-zA-Z0-9_.]+)['"]/", $errorText, $parts)
+            $failed['missing_column'] = preg_match('/Unknown column .([a-zA-Z0-9_.]+)./', $errorText, $parts)
                 ? $parts[1] : null;
             unset($failed['last_error']);
         }
