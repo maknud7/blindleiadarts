@@ -272,3 +272,30 @@ test("explicit starter is persisted on first leg and wrong match is rejected", a
   assert.equal(inserted.params[2],ids.playerB);
   await assert.rejects(repository.startMatch({kiosk_id:ids.kiosk,source:"manual",starting_player_id:ids.playerB,expected_match_id:ids.leg}),e=>e.code==="match_changed");
 });
+
+test("confirmed ordinary visits create a complete score packet from the existing transaction only", async () => {
+  const prior = asDbId("9007199254741010");
+  const inserted = asDbId("9007199254741011");
+  const sessions = new RecordingSessionProvider(operation => {
+    const { kind, sql } = operation;
+    if (kind === "execute" && sql.includes("INSERT INTO `bd_test_visits`")) return { affectedRows: 1, insertId: inserted };
+    if (kind === "query" && sql.includes("WHERE kiosk_id=?") && sql.includes("FOR UPDATE")) {
+      return [{...normalVisitResolver(operation)[0], realtime_club_id:"7", realtime_kiosk_code:"board-4"}];
+    }
+    if (kind === "query" && sql.includes("COUNT(v.id) AS total_visits")) return [{starting_player_id:ids.playerA,total_visits:"1"}];
+    if (kind === "query" && sql.includes("SELECT player_id, score, is_bust")) return [{id:prior,player_id:ids.playerA,score:"60",is_bust:"0"}];
+    return normalVisitResolver(operation);
+  });
+  const repository = new MySqlCanonicalScoringRepository(sessions, asTablePrefix("bd_test_"));
+  const result = await repository.recordVisit({kiosk_id:ids.kiosk,source:"manual",payload:{score:80,darts_used:3,request_id:"score-packet"}});
+  assert.deepEqual(result.live_score,{
+    club_id:"7",kiosk_code:"board-4",score:{
+      match_id:ids.match,leg_id:ids.leg,visit_id:inserted,previous_visit_id:prior,
+      player_a_id:ids.playerA,player_b_id:ids.playerB,remaining_a:441,remaining_b:421,current_player_id:ids.playerA,
+    },
+  });
+  assert.equal(sessions.operations.length,15);
+  assert.equal(sessions.transactionCalls,1);
+  assert.equal(sessions.connectionCalls,1);
+  assert.equal(sessions.maxActive,1);
+});

@@ -2,6 +2,7 @@ import type {
   CanonicalScoringPort,
   CorrectVisitCommand,
   CorrectVisitResult,
+  LiveScoreDelivery,
   RecordVisitCommand,
   RecordVisitResult,
   StartMatchCommand,
@@ -49,6 +50,7 @@ export interface CanonicalRealtimePort {
     match_id: DbId | null;
     source: StartMatchCommand["source"];
     reason: "match_started" | "visit_recorded" | "visit_undone";
+    live_score?: LiveScoreDelivery;
   }): Promise<void>;
 }
 
@@ -80,26 +82,34 @@ export class CanonicalScoringService implements CanonicalScoringPort {
   ) {}
 
   private readonly pendingRefresh = new Map<DbId, Parameters<CanonicalRealtimePort["publishRefresh"]>[0]>();
-  private refreshing = false;
+  private readonly refreshing = new Set<DbId>();
   private refresh(input: Parameters<CanonicalRealtimePort["publishRefresh"]>[0]): Promise<void> {
     if (!this.deferredResults) return this.realtime.publishRefresh(input);
-    this.pendingRefresh.set(input.kiosk_id,input);
-    if (!this.refreshing) {
-      this.refreshing=true;
-      setImmediate(()=>void this.drainRefresh());
+    const kioskId = input.kiosk_id;
+    const pending = this.pendingRefresh.get(kioskId);
+    // If a checkout/correction/start refresh is pending, don't replace that
+    // structural invalidation with a score-only event from a subsequent leg.
+    this.pendingRefresh.set(kioskId, pending && !pending.live_score
+      ? { kiosk_id: input.kiosk_id, match_id: input.match_id, source: input.source, reason: input.reason }
+      : input);
+    if (!this.refreshing.has(kioskId)) {
+      this.refreshing.add(kioskId);
+      setImmediate(() => void this.drainRefresh(kioskId));
     }
     return Promise.resolve();
   }
-  private async drainRefresh(): Promise<void> {
+  private async drainRefresh(kioskId: DbId): Promise<void> {
     try {
-      while (this.pendingRefresh.size) {
-        const next=this.pendingRefresh.values().next().value;
+      while (this.pendingRefresh.has(kioskId)) {
+        const next = this.pendingRefresh.get(kioskId);
         if (!next) break;
-        this.pendingRefresh.delete(next.kiosk_id);
-        try { await withDbPriority("background",()=>this.realtime.publishRefresh(next)); }
-        catch (error) { console.warn("Realtime refresh:",error); }
+        this.pendingRefresh.delete(kioskId);
+        try {
+          if (next.live_score) await this.realtime.publishRefresh(next);
+          else await withDbPriority("background", () => this.realtime.publishRefresh(next));
+        } catch (error) { console.warn("Realtime refresh:",error); }
       }
-    } finally { this.refreshing=false; }
+    } finally { this.refreshing.delete(kioskId); }
   }
 
   async correctVisit(command:CorrectVisitCommand):Promise<CorrectVisitResult> {
@@ -132,7 +142,7 @@ export class CanonicalScoringService implements CanonicalScoringPort {
   async recordVisit(command: RecordVisitCommand): Promise<RecordVisitResult> {
     if (this.deferredResults) {
       const result=await this.repository.recordVisit(command);
-      if (result.kind==="recorded") await this.refresh({kiosk_id:command.kiosk_id,match_id:result.match_id,source:command.source,reason:"visit_recorded"});
+      if (result.kind==="recorded") await this.refresh({kiosk_id:command.kiosk_id,match_id:result.match_id,source:command.source,reason:"visit_recorded",...(result.live_score ? {live_score:result.live_score} : {})});
       return result;
     }
     const matchId = await this.state.targetMatchIdForKiosk(command.kiosk_id, false);
@@ -161,6 +171,7 @@ export class CanonicalScoringService implements CanonicalScoringPort {
       match_id: matchId,
       source: command.source,
       reason: "visit_recorded",
+      ...(result.kind === "recorded" && result.live_score ? { live_score: result.live_score } : {}),
     });
     return result;
   }

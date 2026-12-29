@@ -35,6 +35,25 @@ export type StartMatchResult =
   | { readonly kind: "no_match" }
   | { readonly kind: "started"; readonly match_id: DbId; readonly leg_id: DbId };
 
+/** Confirmed score for the same open leg; not a full tournament snapshot. */
+export interface LiveScorePatch {
+  readonly match_id: DbId;
+  readonly leg_id: DbId;
+  readonly visit_id: DbId;
+  readonly previous_visit_id: DbId | null;
+  readonly player_a_id: DbId;
+  readonly player_b_id: DbId;
+  readonly remaining_a: number;
+  readonly remaining_b: number;
+  readonly current_player_id: DbId;
+}
+
+export interface LiveScoreDelivery {
+  readonly score: LiveScorePatch;
+  readonly club_id: DbId;
+  readonly kiosk_code: string;
+}
+
 export type RecordVisitResult =
   | { readonly kind: "duplicate" }
   | {
@@ -45,6 +64,7 @@ export type RecordVisitResult =
       readonly evaluation: EvaluatedVisit;
       readonly match_completed: boolean;
       readonly projections_queued?: boolean;
+      readonly live_score?: LiveScoreDelivery;
     };
 
 export type UndoVisitResult =

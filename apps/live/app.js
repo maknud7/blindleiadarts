@@ -16,6 +16,8 @@ const state = {
   clubId: Number(window.__BD_LIVE_CLUB__?.id || 0),
   socket: null, poll: null, realtime: null, connecting: false, reconnectTimer: null,
   realtimeRetryAt: 0, loading: false, refreshPending: false, checkinFetchedAt: 0,
+  socketSubscribed: false, lastSocketMessageAt: 0, lastPingAt: 0, lastFullRefreshAt: 0,
+  scorePatchesDuringRead: [], scoreHighWater: new Map(),
 };
 
 function esc(value) {
@@ -412,6 +414,62 @@ function render(payload) {
   document.title = `${payload.tournament?.name || "Blindleia Darts"} · Live`;
 }
 
+// Decimal strings preserve exact database IDs on every browser.
+function scoreId(value) {
+  if (typeof value === "number" && !Number.isSafeInteger(value)) return null;
+  const id = String(value ?? "");
+  return /^[1-9][0-9]*$/.test(id) ? id : null;
+}
+function applyLiveScorePatch(payload, patch) {
+  if (!payload || !patch || typeof patch !== "object") return "unknown";
+  const matchId = scoreId(patch.match_id), legId = scoreId(patch.leg_id);
+  const visitId = scoreId(patch.visit_id);
+  const previous = patch.previous_visit_id === null ? null : scoreId(patch.previous_visit_id);
+  const a = scoreId(patch.player_a_id), b = scoreId(patch.player_b_id), current = scoreId(patch.current_player_id);
+  if (!matchId || !legId || !visitId || !a || !b || a === b || ![a,b].includes(current) ||
+      (patch.previous_visit_id !== null && !previous) ||
+      (previous && BigInt(previous) >= BigInt(visitId)) ||
+      ![patch.remaining_a,patch.remaining_b].every(value => Number.isInteger(value) && value >= 2 && value <= 501)) return "unknown";
+  const board = (payload.boards || []).find(item => scoreId(item.live_match?.id) === matchId);
+  const match = board?.live_match;
+  if (!match || match.status !== "in_progress" || scoreId(match.leg_id) !== legId ||
+      scoreId(match.player_a?.id) !== a || scoreId(match.player_b?.id) !== b ||
+      !Object.prototype.hasOwnProperty.call(match,"last_visit_id")) return "unknown";
+  const last = match.last_visit_id === null ? null : scoreId(match.last_visit_id);
+  if (match.last_visit_id !== null && !last) return "unknown";
+  if (last && BigInt(last) >= BigInt(visitId)) return "stale";
+  if (last !== previous) return "unknown";
+  match.player_a.remaining = patch.remaining_a;
+  match.player_b.remaining = patch.remaining_b;
+  match.current_player_id = current;
+  match.last_visit_id = visitId;
+  return "applied";
+}
+
+function paintLiveScores() {
+  renderBoards(state.payload.boards);
+  renderPlayoff(state.payload.playoff);
+  el.updatedAt.textContent = `Oppdatert ${new Intl.DateTimeFormat("nb-NO", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date())}`;
+}
+
+function receiveLiveScorePatch(patch) {
+  if (state.phase !== "live" || !state.payload) return false;
+  const key = scoreId(patch?.match_id);
+  const id = scoreId(patch?.visit_id);
+  if (!key || !id) return false;
+  const highWater = state.scoreHighWater.get(key);
+  // A duplicated or late packet cannot resurrect a visit that was undone.
+  if (highWater && BigInt(id) <= BigInt(highWater)) return true;
+  const outcome = applyLiveScorePatch(state.payload, patch);
+  if (outcome === "unknown") return false;
+  if (outcome === "applied") {
+    state.scoreHighWater.set(key,id);
+    if (state.loading) state.scorePatchesDuringRead.push(patch);
+    paintLiveScores();
+  }
+  return true;
+}
+
 async function load(fromRealtime = false) {
   if (state.loading) {
     // A score may be committed after the in-flight read took its snapshot.
@@ -420,6 +478,7 @@ async function load(fromRealtime = false) {
     return;
   }
   state.loading = true;
+  state.scorePatchesDuringRead = [];
   try {
     const [liveResult, checkinResult] = await Promise.allSettled([
       api(`/public/clubs/${encodeURIComponent(clubSlug)}/live`),
@@ -444,6 +503,17 @@ async function load(fromRealtime = false) {
       return;
     }
     if (live && livePayloadIsRelevant(live)) {
+      // A slower GET may contain the state before an already-painted event.
+      for (const patch of state.scorePatchesDuringRead) {
+        if (applyLiveScorePatch(live, patch) === "unknown") state.refreshPending = true;
+      }
+      state.lastFullRefreshAt = Date.now();
+      const activeIds = new Set((live.boards || []).map(board => scoreId(board.live_match?.id)));
+      for (const key of state.scoreHighWater.keys()) if (!activeIds.has(key)) state.scoreHighWater.delete(key);
+      for (const board of live.boards || []) {
+        const key = scoreId(board.live_match?.id), id = scoreId(board.live_match?.last_visit_id);
+        if (key && id && (!state.scoreHighWater.has(key) || BigInt(id) > BigInt(state.scoreHighWater.get(key)))) state.scoreHighWater.set(key,id);
+      }
       render(live);
       setPhase("live");
       return;
@@ -455,6 +525,7 @@ async function load(fromRealtime = false) {
     setPhase("standby");
   } finally {
     state.loading = false;
+    state.scorePatchesDuringRead = [];
     // Legacy slug routes may only discover the club ID after the first live read.
     startRealtime().catch(() => undefined);
     if (state.refreshPending) {
@@ -478,7 +549,21 @@ async function realtimeConfig() {
 }
 function startPolling() {
   if (state.poll) return;
-  state.poll = setInterval(() => load().catch(() => undefined), 3000);
+  state.poll = setInterval(() => {
+    const now = Date.now();
+    if (state.socketSubscribed && state.socket) {
+      if (now - state.lastSocketMessageAt > 25000) state.socket.close();
+      else if (now - state.lastPingAt >= 9000) {
+        state.lastPingAt = now;
+        try { state.socket.send(JSON.stringify({type:"ping"})); }
+        catch { state.socket.close(); }
+      }
+    }
+    // A subscribed, healthy socket carries ordinary scores. Reconcile all
+    // slower-moving tables/highlights every 12s, and fall back to 3s otherwise.
+    if (state.phase === "live" && state.socketSubscribed && now - state.lastFullRefreshAt < 12000) return;
+    load().catch(() => undefined);
+  }, 3000);
 }
 async function startRealtime() {
   // Keep the 3-second fallback; standby and check-in must work even without WS.
@@ -492,18 +577,31 @@ async function startRealtime() {
     const socket = new WebSocket(config.websocket_url);
     state.socket = socket;
     socket.addEventListener("open", () => {
+      state.socketSubscribed = false;
+      state.lastSocketMessageAt = Date.now();
+      state.lastPingAt = Date.now();
       socket.send(JSON.stringify({ type: "subscribe", channels: [`club:${clubId}`] }));
       // Catch up on visits/results committed while disconnected.
       load(true).catch(() => undefined);
     });
     socket.addEventListener("message", (event) => {
       try {
+        if (state.socket !== socket) return;
         const message = JSON.parse(event.data);
+        state.lastSocketMessageAt = Date.now();
+        if (message?.type === "subscribed" && message.channels?.includes(`club:${clubId}`)) {
+          state.socketSubscribed = true;
+          return;
+        }
         if (message?.type !== "event" || message?.event !== "snapshot") return;
+        if (message.payload?.score_patch && receiveLiveScorePatch(message.payload.score_patch)) return;
+        // Structural changes and old clients still use the canonical read path.
+        // Do not replay pre-invalidation patches across an undo/correction.
+        if (!message.payload?.score_patch) state.scorePatchesDuringRead = [];
         // A complete legacy snapshot can be painted immediately, but never
         // race an older in-flight GET or bypass an active check-in screen.
         const live = message?.payload?.live || null;
-        if (!state.loading && state.phase === "live" && live && livePayloadIsRelevant(live)) {
+        if (!state.loading && state.phase === "live" && live && livePayloadIsRelevant(live) && state.scoreHighWater.size === 0) {
           render(live);
           return;
         }
@@ -514,6 +612,7 @@ async function startRealtime() {
     socket.addEventListener("close", () => {
       if (state.socket !== socket) return;
       state.socket = null;
+      state.socketSubscribed = false;
       if (state.phase === "live") el.connectionLabel.textContent = "Oppdaterer";
       state.reconnectTimer = setTimeout(() => {
         state.reconnectTimer = null;

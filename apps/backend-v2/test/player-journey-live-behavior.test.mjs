@@ -13,7 +13,7 @@ function extract(file, start, end) {
 
 function liveHarness({ phase, liveResult, checkinResult }) {
   const actions = [];
-  const state = { phase, loading: false, payload: { tournament: { status: "in_progress" } } };
+  const state = { phase, loading: false, scoreHighWater:new Map(), payload: { tournament: { status: "in_progress" } } };
   const api = async (url) => {
     if (url.includes("/check-in-display")) {
       if (checkinResult instanceof Error) throw checkinResult;
@@ -22,9 +22,10 @@ function liveHarness({ phase, liveResult, checkinResult }) {
     if (liveResult instanceof Error) throw liveResult;
     return liveResult;
   };
-  const code = extract("apps/live/app.js", "async function load() {", "async function realtimeConfig()");
+  const code = extract("apps/live/app.js", "// Decimal strings preserve exact database IDs", "async function realtimeConfig()");
   const scope = {
     state, api, clubSlug: "blindleia",
+    el:{connectionLabel:{textContent:""}}, startRealtime:async()=>{},
     renderCheckin(data) { actions.push("renderCheckin"); return Boolean(data?.checkin?.code); },
     render(data) { actions.push("renderLive"); state.payload = data; },
     renderStandby() { actions.push("renderStandby"); },

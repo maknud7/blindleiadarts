@@ -8,7 +8,8 @@ test("Live polling never owns board, group or ELO rotation clocks", () => {
   const live = read("apps/live/app.js");
   const board = read("apps/live/venue-wall-boards.js");
   const v2 = read("apps/live/live-v2.js");
-  assert.match(live, /setInterval\(\(\) => load\(\)\.catch\(\(\) => undefined\), 3000\)/);
+  assert.match(live, /state\.poll = setInterval\(\(\) => \{[\s\S]*?load\(\)\.catch\(\(\) => undefined\);\s*\}, 3000\)/);
+  assert.match(live, /state\.socketSubscribed && now - state\.lastFullRefreshAt < 12000/);
   assert.match(board, /const ROTATE_MS = 6000/);
   assert.match(board, /window\.setInterval\(\(\) => \{/);
   assert.match(v2, /\}, 20000\)/);
@@ -21,7 +22,7 @@ test("Live does not drop back to standby on transient failed API reads", () => {
   assert.match(live, /state\.phase === "checkin" && checkinResult\.status === "rejected"/);
   assert.match(live, /state\.phase === "live" && liveResult\.status === "rejected"/);
   assert.match(live, /if \(checkin\?\.active && renderCheckin\(checkin\)\)/);
-  assert.match(live, /if \(state\.phase === "checkin"\) \{\s*load\(\)\.catch/);
+  assert.match(live, /!state\.loading && state\.phase === "live" && live && livePayloadIsRelevant\(live\)/);
   assert.match(live, /const live = message\?\.payload\?\.live \|\| null/);
 });
 
