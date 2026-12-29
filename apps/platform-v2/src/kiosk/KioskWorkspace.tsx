@@ -1094,7 +1094,7 @@ export function KioskWorkspace() {
   async function overrideScoliaPendingQueue() {
     if (!kioskCode || busy || scoliaControlBusy.current || !scolia.fallbackActive) return;
     const expectedMatchId = String(snapshotRef.current?.match?.id || "");
-    if (!/^\\d+$/.test(expectedMatchId) || expectedMatchId === "0") {
+    if (!/^\d+$/.test(expectedMatchId) || expectedMatchId === "0") {
       setError("Oppdater kampen før du overstyrer Scolia-køen.");
       return;
     }
@@ -1103,11 +1103,11 @@ export function KioskWorkspace() {
       + Number(queue?.failed || 0) + Number(queue?.dead_letter || 0);
     if (count <= 0) { await scolia.refresh(); return; }
     if (!window.confirm(
-      `Overstyre ${count} ventende Scolia-hendelser på denne skiva?\\n\\n`
+      `Overstyre ${count} ventende Scolia-hendelser på denne skiva?\n\n`
       + "Dette kan inkludere kast som IKKE er registrert i kampen. De blir bevart i hendelsesloggen, "
-      + "men blir IKKE automatisk regnet med.\\n\\n"
+      + "men blir IKKE automatisk regnet med.\n\n"
       + "Kontroller poengstillingen og ta ut pilene. Manglende kast må legges inn manuelt. "
-      + "Skiva forblir i manuell scoring til du selv velger «Score avstemt · bruk Scolia».\\n\\n"
+      + "Skiva forblir i manuell scoring til du selv velger «Score avstemt · bruk Scolia».\n\n"
       + "Bekrefter du at scoren er kontrollert og skiva er tom?"
     )) return;
     setBusy(true);
