@@ -13,7 +13,7 @@ export function currentDbPriority(): DbPriority {
 export function requestDbPriority(method: string, path: string): DbPriority {
   if (method === "POST" && (
     /\/(?:kiosks\/[^/]+|scoring)\/(?:start-match|undo|next-match|release-next-match)$/.test(path) ||
-    /\/tournaments\/\d+\/(?:start|operations\/reconcile|playoffs\/reconcile)$/.test(path)
+    /\/tournaments\/\d+\/(?:start|operations\/reconcile|operations\/matches\/\d+\/replace|playoffs\/reconcile)$/.test(path)
   )) return "critical";
   if (/\/(?:kiosks\/[^/]+\/(?:state|post-match|visit)|scoring\/visit)$/.test(path)) return "normal";
   if (method === "GET" && (
@@ -85,3 +85,4 @@ export class ConnectionAdmission {
     };
   }
 }
+

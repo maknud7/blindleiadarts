@@ -237,6 +237,70 @@ export class MySqlTournamentOperationsRepository {
     });
   }
 
+  /**
+   * Admin-only queue override. The kiosk never chooses a different match.
+   * Releasing the old assignment, selecting a replacement and holding the old
+   * match until the replacement is no longer active all commit together.
+   */
+  async replaceAssignedMatch(
+    tournamentIdInput: unknown, matchIdInput: unknown, kioskIdInput: unknown, replacementIdInput: unknown,
+  ): Promise<Record<string, unknown>> {
+    const tournamentId = requiredId(tournamentIdInput, "tournament_id");
+    const matchId = requiredId(matchIdInput, "match_id");
+    const kioskId = requiredId(kioskIdInput, "kiosk_id");
+    const replacementId = replacementIdInput == null ? null : requiredId(replacementIdInput, "replacement_match_id");
+    if (replacementId === matchId) throw new DomainValidationError("same_match", "Velg en annen kamp.", 409);
+
+    return this.sessions.withTransaction(async (db) => {
+      const boards = await db.query<QueryResultRow>(
+        `SELECT k.id,k.board_number,t.club_id,t.status AS tournament_status
+           FROM \`${this.prefix}kiosks\` k
+           INNER JOIN \`${this.prefix}tournament_kiosks\` tk ON tk.kiosk_id=k.id AND tk.tournament_id=?
+           INNER JOIN \`${this.prefix}tournaments\` t ON t.id=tk.tournament_id AND t.club_id=k.club_id
+          WHERE k.id=? AND k.is_active=1 LIMIT 1 FOR UPDATE`, [tournamentId, kioskId],
+      );
+      const board = boards[0];
+      if (!board || !["ready","in_progress"].includes(String(board.tournament_status))) {
+        throw new DomainValidationError("board_unavailable", "Skiven eller turneringen er ikke aktiv.", 409);
+      }
+      const rows = await db.query<QueryResultRow>(
+        `SELECT m.id,m.status,m.kiosk_id,m.starts_at,
+                EXISTS(SELECT 1 FROM \`${this.prefix}legs\` l WHERE l.match_id=m.id) AS has_legs
+           FROM \`${this.prefix}matches\` m WHERE m.id=? AND m.tournament_id=? LIMIT 1 FOR UPDATE`,
+        [matchId, tournamentId],
+      );
+      const original = rows[0];
+      if (!original || original.status !== "assigned" || nullableId(original.kiosk_id) !== kioskId ||
+          original.starts_at != null || numberValue(original.has_legs) !== 0) {
+        throw new DomainValidationError("assignment_changed", "Kampen er startet eller tildelingen er endret. Oppdater oversikten.", 409);
+      }
+      const released = await db.execute(
+        `UPDATE \`${this.prefix}matches\` SET kiosk_id=NULL,status='pending',updated_at=NOW()
+          WHERE id=? AND tournament_id=? AND kiosk_id=? AND status='assigned' AND starts_at IS NULL`,
+        [matchId,tournamentId,kioskId],
+      );
+      if (released.affectedRows !== 1) throw new DomainValidationError("assignment_changed", "Kampen er endret.", 409);
+      // The original assignment is invisible outside this transaction until commit.
+      // Exclude it from the normal queue selection, even when it was first in line.
+      const candidate = await this.bestCandidateWith(db, tournamentId, requiredId(board.club_id,"club_id"), matchId, replacementId);
+      if (!candidate) {
+        throw new DomainValidationError("no_replacement_match", replacementId
+          ? "Den valgte kampen er ikke lenger spilleklar. Opprinnelig tildeling beholdes."
+          : "Ingen annen kamp er spilleklar. Opprinnelig tildeling beholdes.", 409);
+      }
+      const nextId = requiredId(candidate.id,"match_id");
+      await this.assignPendingMatchWith(db,nextId,kioskId);
+      const deferred = await db.execute(
+        `UPDATE \`${this.prefix}matches\` SET queue_deferred_until_match_id=?,updated_at=NOW()
+          WHERE id=? AND tournament_id=? AND status='pending' AND kiosk_id IS NULL`,
+        [nextId,matchId,tournamentId],
+      );
+      if (deferred.affectedRows !== 1) throw new DomainValidationError("assignment_changed", "Kampkøen er endret.", 409);
+      return { deferred_match_id:matchId, replacement_match_id:nextId, kiosk_id:kioskId,
+        board_number:numberValue(board.board_number), replacement:await this.matchByIdWith(db,nextId) };
+    });
+  }
+
   async reconcileTournament(tournamentIdInput: unknown): Promise<Record<string, unknown>> {
     const tournamentId = requiredId(tournamentIdInput, "tournament_id");
     const assignment = await this.sessions.withTransaction(async (db) => {
@@ -274,7 +338,7 @@ export class MySqlTournamentOperationsRepository {
         if (!candidate) break;
         const matchId = requiredId(candidate.id, "match_id");
         const update = await db.execute(
-          `UPDATE \`${this.prefix}matches\` SET kiosk_id=?,status='assigned',starts_at=NULL,finished_at=NULL
+          `UPDATE \`${this.prefix}matches\` SET kiosk_id=?,status='assigned',starts_at=NULL,finished_at=NULL,queue_deferred_until_match_id=NULL
             WHERE id=? AND tournament_id=? AND status='pending' AND kiosk_id IS NULL`,
           [kioskId, matchId, tournamentId],
         );
@@ -556,7 +620,10 @@ export class MySqlTournamentOperationsRepository {
               m.round_label,m.round_number,m.bracket_label,m.status,m.best_of_legs,
               m.player_a_id,pa.display_name AS player_a_name,tpa.status AS player_a_registration_status,
               m.player_b_id,pb.display_name AS player_b_name,tpb.status AS player_b_registration_status,
-              m.kiosk_id,k.board_number
+              m.kiosk_id,k.board_number,
+              EXISTS(SELECT 1 FROM \`${this.prefix}matches\` held
+                WHERE held.id=m.queue_deferred_until_match_id AND held.tournament_id=m.tournament_id
+                  AND held.status IN ('assigned','in_progress')) AS queue_deferred
          FROM \`${this.prefix}matches\` m
          INNER JOIN \`${this.prefix}players\` pa ON pa.id=m.player_a_id
          INNER JOIN \`${this.prefix}players\` pb ON pb.id=m.player_b_id
@@ -570,12 +637,13 @@ export class MySqlTournamentOperationsRepository {
     );
     let ready = 0;
     let blocked = 0;
-    const queue = queueRows.map((row) => {
+    const queue: Record<string, unknown>[] = queueRows.map((row) => {
       const id = requiredId(row.id, "match_id");
       const a = requiredId(row.player_a_id, "player_a_id");
       const b = requiredId(row.player_b_id, "player_b_id");
       const checkedIn = row.player_a_registration_status === "checked_in" && row.player_b_registration_status === "checked_in";
-      const available = !busyPlayers.has(a) && !busyPlayers.has(b) && !reservedPlayers.has(a) && !reservedPlayers.has(b);
+      const deferred = numberValue(row.queue_deferred) === 1;
+      const available = !deferred && !busyPlayers.has(a) && !busyPlayers.has(b) && !reservedPlayers.has(a) && !reservedPlayers.has(b);
       const reservation = reservationsByMatch.get(id) ?? null;
       if (row.status === "pending" && reservation === null) {
         if (checkedIn && available) ready += 1; else blocked += 1;
@@ -587,8 +655,22 @@ export class MySqlTournamentOperationsRepository {
         board_number: nullableNumber(row.board_number),
         players_checked_in: checkedIn,
         players_available: available,
+        queue_deferred: deferred,
         reservation,
       };
+    });
+
+    const queueWithReplacements = queue.map((current) => {
+      if (current.status !== "assigned" || current.kiosk_id == null) return current;
+      const released = new Set([String(current.player_a_id), String(current.player_b_id)]);
+      const freeAfterRelease = (id: string) => !busyPlayers.has(id) || released.has(id);
+      const replacement_match_ids = queue.filter((candidate) =>
+        candidate.status === "pending" && candidate.kiosk_id == null && candidate.players_checked_in &&
+        !candidate.reservation && !candidate.queue_deferred &&
+        freeAfterRelease(String(candidate.player_a_id)) && freeAfterRelease(String(candidate.player_b_id)) &&
+        !reservedPlayers.has(String(candidate.player_a_id)) && !reservedPlayers.has(String(candidate.player_b_id))
+      ).map(candidate => candidate.id);
+      return {...current,replacement_match_ids};
     });
 
     const countRows = await db.query<QueryResultRow>(
@@ -627,7 +709,7 @@ export class MySqlTournamentOperationsRepository {
         cancelled: counts.cancelled ?? 0,
         percent: total > 0 ? Math.round(((counts.completed ?? 0) / total) * 1000) / 10 : 0,
       },
-      queue: { ready_count: ready, blocked_count: blocked, items: queue },
+      queue: { ready_count: ready, blocked_count: blocked, items: queueWithReplacements },
       boards,
       recent_results: recentRows.map((row) => ({
         ...publicIds(row, ["id"]),
@@ -761,8 +843,8 @@ export class MySqlTournamentOperationsRepository {
   private async assignPendingMatchWith(db: SqlExecutor, matchId: string, kioskId: string): Promise<void> {
     const result = await db.execute(
       `UPDATE \`${this.prefix}matches\`
-          SET kiosk_id=?,status='assigned',starts_at=NULL,finished_at=NULL
-        WHERE id=? AND status='pending'`,
+          SET kiosk_id=?,status='assigned',starts_at=NULL,finished_at=NULL,queue_deferred_until_match_id=NULL
+        WHERE id=? AND status='pending' AND kiosk_id IS NULL`,
       [kioskId, matchId],
     );
     if (result.affectedRows !== 1) {
@@ -787,7 +869,7 @@ export class MySqlTournamentOperationsRepository {
     return rows[0] ? publicIds(rows[0], ["id","tournament_id","kiosk_id","player_a_id","player_b_id"]) : null;
   }
 
-  private async bestCandidateWith(db: SqlExecutor, tournamentId: string, clubId: string): Promise<QueryResultRow | null> {
+  private async bestCandidateWith(db: SqlExecutor, tournamentId: string, clubId: string, excludeMatchId: string | null = null, requestedMatchId: string | null = null): Promise<QueryResultRow | null> {
     const busyPlayers = await this.busyPlayerIdsWith(db, clubId);
     const progressRows = await db.query<QueryResultRow>(
       `SELECT m.tournament_group_id,
@@ -823,11 +905,16 @@ export class MySqlTournamentOperationsRepository {
          LEFT JOIN \`${this.prefix}tournament_players\` tpb ON tpb.tournament_id=m.tournament_id AND tpb.player_id=m.player_b_id
          LEFT JOIN \`${this.prefix}tournament_board_reservations\` r ON r.match_id=m.id
         WHERE m.tournament_id=? AND m.status='pending' AND m.kiosk_id IS NULL AND r.id IS NULL
-          AND tpa.status='checked_in' AND tpb.status='checked_in' ORDER BY m.id`,
+          AND tpa.status='checked_in' AND tpb.status='checked_in'
+          AND NOT EXISTS(SELECT 1 FROM \`${this.prefix}matches\` held
+            WHERE held.id=m.queue_deferred_until_match_id AND held.tournament_id=m.tournament_id
+              AND held.status IN ('assigned','in_progress')) ORDER BY m.id`,
       [tournamentId],
     );
     const nowSeconds = Math.floor(Date.now() / 1000);
     const eligible = rows.filter((row) => {
+      const id = requiredId(row.id,"match_id");
+      if (id === excludeMatchId || (requestedMatchId !== null && id !== requestedMatchId)) return false;
       const a = requiredId(row.player_a_id, "player_a_id");
       const b = requiredId(row.player_b_id, "player_b_id");
       return !busyPlayers.has(a) && !busyPlayers.has(b);
@@ -993,3 +1080,4 @@ function isDuplicateEntry(error: unknown): boolean {
   const candidate = error as { errno?: unknown; code?: unknown };
   return candidate.errno === 1062 || candidate.code === "ER_DUP_ENTRY";
 }
+

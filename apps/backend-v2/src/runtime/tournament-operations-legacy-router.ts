@@ -120,6 +120,20 @@ export class TournamentOperationsLegacyRouter {
       return ok(snapshot);
     }
 
+    const replaceMatch = /^\/v1\/tournaments\/([1-9][0-9]*)\/operations\/matches\/([1-9][0-9]*)\/replace$/.exec(path);
+    if (method === "POST" && replaceMatch) {
+      assertMutationAllowed(this.config);
+      const tournamentId = requiredCapture(replaceMatch, 1);
+      const matchId = requiredCapture(replaceMatch, 2);
+      const tournament = await this.requireTournament(tournamentId);
+      const clubId = requiredId(tournament.club_id,"club_id");
+      await this.requireAdmin(request,clubId);
+      const body = await readJsonObject(request);
+      const replacement = await this.operations.replaceAssignedMatch(tournamentId,matchId,body.kiosk_id,body.replacement_match_id);
+      await this.realtime.publishClubRefresh(clubId,"tournament_match_replaced");
+      return ok({ replacement });
+    }
+
     const moveMatch = /^\/v1\/tournaments\/([1-9][0-9]*)\/operations\/matches\/([1-9][0-9]*)\/move$/.exec(path);
     if (method === "POST" && moveMatch) {
       assertMutationAllowed(this.config);
@@ -249,3 +263,4 @@ async function readJsonObject(request: IncomingMessage): Promise<Record<string, 
   return parsed as Record<string, unknown>;
 }
 function ok(payload: Record<string, unknown>, statusCode = 200): TournamentOperationsRouteResult { return { statusCode, payload: { ok: true, ...payload } }; }
+

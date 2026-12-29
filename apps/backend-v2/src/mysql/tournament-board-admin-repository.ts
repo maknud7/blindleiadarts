@@ -119,6 +119,10 @@ export class MySqlTournamentBoardAdminRepository {
       for (const match of pending) {
         const playerAId = requiredId(match.player_a_id, "player_a_id");
         const playerBId = requiredId(match.player_b_id, "player_b_id");
+        if (match.queue_deferred === true) {
+          skipped.push({ ...match, skip_reason: "Kampen er utsatt til erstatningskampen er ferdig." });
+          continue;
+        }
         if (match.players_checked_in !== true) {
           skipped.push({ ...match, skip_reason: "En eller begge spillere er ikke checket inn på arenaen ennå." });
           continue;
@@ -135,7 +139,7 @@ export class MySqlTournamentBoardAdminRepository {
         const kioskId = requiredId(board.id, "kiosk_id");
         const matchId = requiredId(match.id, "match_id");
         const update = await db.execute(
-          `UPDATE \`${this.prefix}matches\` SET kiosk_id=?,status='assigned',starts_at=NULL,finished_at=NULL WHERE id=? AND status='pending'`,
+          `UPDATE \`${this.prefix}matches\` SET kiosk_id=?,status='assigned',starts_at=NULL,finished_at=NULL,queue_deferred_until_match_id=NULL WHERE id=? AND status='pending'`,
           [kioskId, matchId],
         );
         if (update.affectedRows !== 1) throw new DomainValidationError("match_assignment_conflict", "Match assignment changed concurrently.", 409);
@@ -255,7 +259,10 @@ export class MySqlTournamentBoardAdminRepository {
       `SELECT m.id,m.kiosk_id,m.round_label,m.bracket_label,m.status,m.best_of_legs,m.legs_to_win,
               m.player_a_id,pa.display_name AS player_a_name,m.player_b_id,pb.display_name AS player_b_name,
               m.winner_player_id,pw.display_name AS winner_name,m.starts_at,m.finished_at,
-              k.code AS kiosk_code,k.name AS kiosk_name,k.board_number
+              k.code AS kiosk_code,k.name AS kiosk_name,k.board_number,
+              EXISTS(SELECT 1 FROM \`${this.prefix}matches\` held
+                 WHERE held.id=m.queue_deferred_until_match_id AND held.tournament_id=m.tournament_id
+                 AND held.status IN ('assigned','in_progress')) AS queue_deferred
        FROM \`${this.prefix}matches\` m
        INNER JOIN \`${this.prefix}players\` pa ON pa.id=m.player_a_id
        INNER JOIN \`${this.prefix}players\` pb ON pb.id=m.player_b_id
@@ -275,7 +282,7 @@ export class MySqlTournamentBoardAdminRepository {
       const normalized = normalizeIds(row, ["id", "kiosk_id", "player_a_id", "player_b_id", "winner_player_id"]);
       const a = requiredId(normalized.player_a_id, "player_a_id");
       const b = requiredId(normalized.player_b_id, "player_b_id");
-      return { ...normalized, players_available: !busyPlayers.has(a) && !busyPlayers.has(b), players_checked_in: checked.has(a) && checked.has(b) };
+      return { ...normalized, queue_deferred: Number(row.queue_deferred) === 1, players_available: Number(row.queue_deferred) !== 1 && !busyPlayers.has(a) && !busyPlayers.has(b), players_checked_in: checked.has(a) && checked.has(b) };
     });
   }
 
@@ -372,3 +379,4 @@ function normalizeIds(row: QueryResultRow, fields: readonly string[]): Record<st
   for (const field of fields) result[field] = optionalId(row[field]);
   return result;
 }
+

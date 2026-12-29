@@ -62,6 +62,7 @@ $yes = [
     ['PUT', '/v1/tournaments/9/operations/boards'],
     ['POST', '/v1/tournaments/9/operations/reconcile'],
     ['POST', '/v1/tournaments/9/operations/matches/22/move'],
+    ['POST', '/v1/tournaments/9/operations/matches/22/replace'],
     ['DELETE', '/v1/tournaments/9/hard-delete'],
     ['GET', '/v1/kiosks/BOARD-1/post-match'],
     ['POST', '/v1/kiosks/BOARD-1/next-match'],
@@ -116,3 +117,4 @@ foreach ($no as [$method, $path]) {
 }
 
 echo "BackendV2TournamentProxy routing OK\n";
+

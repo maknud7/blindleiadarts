@@ -200,3 +200,22 @@ test("kiosk operation router ignores unsupported methods", async () => {
   );
   assert.deepEqual(calls, []);
 });
+
+
+test("match replacement is admin-only, not a kiosk pairing operation",async()=>{
+  const calls=[];
+  const operations={async findTournament(id){return {id,club_id:"7"}},async replaceAssignedMatch(...args){calls.push(args);return {replacement_match_id:"43"}}};
+  const identity={async findBySessionToken(token){return {role:token==="admin"?"club_admin":"player",admin_club_ids:"7"}}};
+  const router=new TournamentOperationsLegacyRouter(config(),identity,operations,{}, {},{async publishClubRefresh(){}},{});
+  const path="/v1/tournaments/10/operations/matches/42/replace";
+  const body={kiosk_id:"4",replacement_match_id:"43"};
+  await assert.rejects(()=>router.handle("POST",path,request("POST",path,"pair-token",body)));
+  assert.equal(calls.length,0);
+  const player=request("POST",path,"pair-token",body);player.headers.authorization="Bearer player";
+  await assert.rejects(()=>router.handle("POST",path,player));
+  assert.equal(calls.length,0);
+  const admin=request("POST",path,"pair-token",body);admin.headers.authorization="Bearer admin";
+  const result=await router.handle("POST",path,admin);
+  assert.equal(result.statusCode,200);
+  assert.deepEqual(calls,[["10","42","4","43"]]);
+});

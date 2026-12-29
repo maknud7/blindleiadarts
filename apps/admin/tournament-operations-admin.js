@@ -16,6 +16,12 @@ if (opsHost) {
     .ops-match-move label{display:grid;gap:4px;font-size:11px;color:var(--muted)}
     .ops-match-move select{width:100%}
     .ops-match-move .button{min-height:38px}
+    .ops-queue-override{display:grid;gap:8px;padding:10px;border:1px solid var(--border,#d6dbe4);border-radius:10px}
+    .ops-queue-override label{display:grid;gap:5px;font-size:12px;color:var(--muted)}
+    .ops-queue-override select{width:100%}
+    .ops-queue-override .button{min-height:40px}
+    .ops-queue-actions{display:flex;flex-wrap:wrap;gap:8px}
+    .ops-queue-actions .button{flex:1}
     @media(max-width:700px){.ops-match-move{grid-template-columns:1fr}.ops-match-move .button{width:100%}}
   `;
   document.head.appendChild(style);
@@ -46,6 +52,7 @@ if (opsHost) {
       .map((id) => [id, document.getElementById(id)])
   );
   const state = { tournaments: [], snapshot: null, boardSelection: null };
+  let snapshotEpoch = 0;
 
 
   function token() { return localStorage.getItem("bd:token") || ""; }
@@ -96,6 +103,7 @@ if (opsHost) {
   }
 
   async function loadSnapshot() {
+    const epoch = ++snapshotEpoch;
     const tournamentId = Number(el.opsTournament.value || 0);
     if (!tournamentId) {
       state.snapshot = null;
@@ -107,6 +115,7 @@ if (opsHost) {
       api(`/tournaments/${tournamentId}/operations`),
       api(`/tournaments/${tournamentId}/operations/boards`),
     ]);
+    if (epoch !== snapshotEpoch || Number(el.opsTournament.value || 0) !== tournamentId) return;
     state.snapshot = snapshot;
     state.boardSelection = boardSelection;
     render();
@@ -131,7 +140,9 @@ if (opsHost) {
   // Keep the operator's intended destination across the automatic 15-second
   // tournament refresh. Never silently default to the first available board.
   const selectedMoveTargets = new Map();
+  const selectedReplacementTargets = new Map();
   let moveInProgress = false;
+  let replaceInProgress = false;
   const exactId = (value) => String(value ?? "").trim();
   const boardLabel = (board) => `Skive ${Number(board?.board_number || 0)}`;
 
@@ -146,6 +157,7 @@ if (opsHost) {
   }
 
   function renderMove(match) {
+    if (match.queue_deferred === true) return '<p class="muted">Utsatt til erstatningskampen er ferdig.</p>';
     const id = exactId(match.id);
     const boards = movableBoards(match);
     const currentBoard = match.board_number ? `skive ${Number(match.board_number)}` : "køen";
@@ -170,6 +182,38 @@ if (opsHost) {
         <button type="button" class="button quiet" data-move-match="${esc(id)}" ${!selected || moveInProgress ? "disabled" : ""}>${verb}</button>
         <p class="ops-move-preview" role="status">${esc(preview)}</p>
       </div>`;
+  }
+
+  function replacementOptions(match) {
+    const ids = new Set((match.replacement_match_ids || []).map(exactId));
+    return (state.snapshot?.queue?.items || []).filter(candidate => ids.has(exactId(candidate.id)));
+  }
+
+  function renderReplacement(match) {
+    if (match.status !== "assigned" || !match.kiosk_id || !Array.isArray(match.replacement_match_ids)) return "";
+    const id = exactId(match.id);
+    const options = replacementOptions(match);
+    if (!options.length) {
+      selectedReplacementTargets.delete(id);
+      return '<p class="muted">Ingen annen kamp er spilleklar nå.</p>';
+    }
+    const selected = selectedReplacementTargets.get(id) || "";
+    const valid = options.some(candidate => exactId(candidate.id) === selected);
+    if (!valid) selectedReplacementTargets.delete(id);
+    return `
+      <section class="ops-queue-override" aria-label="Overstyr kamp på skive ${esc(match.board_number)}">
+        <strong>Utsett kamp på skive ${esc(match.board_number)}</strong>
+        <label><span>Velg annen spilleklar kamp</span>
+          <select data-replace-target="${esc(id)}" ${replaceInProgress || moveInProgress ? "disabled" : ""}>
+            <option value="">Velg kamp …</option>
+            ${options.map(candidate => `<option value="${esc(exactId(candidate.id))}" ${valid && exactId(candidate.id) === selected ? "selected" : ""}>${esc(candidate.player_a_name)} – ${esc(candidate.player_b_name)}</option>`).join("")}
+          </select>
+        </label>
+        <div class="ops-queue-actions">
+          <button type="button" class="button secondary" data-replace-match="${esc(id)}" data-replace-mode="auto" ${replaceInProgress || moveInProgress ? "disabled" : ""}>Utsett og hent neste</button>
+          <button type="button" class="button quiet" data-replace-match="${esc(id)}" data-replace-mode="manual" ${!valid || replaceInProgress || moveInProgress ? "disabled" : ""}>Bytt til valgt kamp</button>
+        </div>
+      </section>`;
   }
 
   function render() {
@@ -198,7 +242,7 @@ if (opsHost) {
       const reservation = board.reservation || null;
       const busy = Boolean(board.active_match_id);
       const cls = busy ? "busy" : reservation ? "reserved" : "available";
-      const status = busy ? "Pågår" : reservation ? "Reservert" : "Ledig";
+      const status = busy ? statusLabel(board.active_match_status) : reservation ? "Reservert" : "Ledig";
       const stateHtml = busy
         ? `<span>${esc(board.player_a_name)} – ${esc(board.player_b_name)}<small>${esc(statusLabel(board.active_match_status))}</small></span>`
         : reservation
@@ -212,13 +256,13 @@ if (opsHost) {
     );
     // Native tablet/desktop select can remain focused while the server polls.
     // Never destroy the control under the operator's finger mid-selection.
-    if (el.opsQueue.contains(document.activeElement) && document.activeElement?.matches?.("select[data-move-target]")) return;
+    if (el.opsQueue.contains(document.activeElement) && document.activeElement?.matches?.("select[data-move-target],select[data-replace-target]")) return;
     el.opsQueue.innerHTML = openMatches.length ? openMatches.map((match) => {
       const reservation = match.reservation || null;
       const location = match.status === "pending"
         ? reservation
           ? `reservert skive ${Number(reservation.board_number || 0)}`
-          : match.players_available ? "klar for skive" : "venter på spillere"
+          : match.queue_deferred ? "utsatt" : match.players_available && match.players_checked_in ? "klar for skive" : "venter på spillere"
         : match.board_number
           ? `skive ${Number(match.board_number)}`
           : "uten skive";
@@ -234,6 +278,7 @@ if (opsHost) {
             </div>
             <span class="ops-match-status">${esc(statusLabel(match.status))}</span>
           </div>
+          ${renderReplacement(match)}
           ${renderMove(match)}
         </div>`;
     }).join("") : `<div class="empty">Ingen åpne kamper.</div>`;
@@ -249,7 +294,7 @@ if (opsHost) {
     const target = row?.querySelector("[data-move-target]");
     const kioskId = exactId(target?.value);
     const targetBoard = match && movableBoards(match).find((board) => exactId(board.id) === kioskId);
-    if (moveInProgress) return;
+    if (moveInProgress || replaceInProgress) return;
     if (!tournamentId || !match || !kioskId || !targetBoard) {
       show("Den valgte skiva er ikke lenger ledig. Velg en ny skive og prøv igjen.", "warning");
       return;
@@ -303,7 +348,55 @@ if (opsHost) {
     }
   }
 
+  async function replaceMatch(matchId, mode, button) {
+    if (replaceInProgress || moveInProgress) return;
+    const tournamentId = exactId(el.opsTournament.value);
+    const match = (state.snapshot?.queue?.items || []).find(item => exactId(item.id) === matchId);
+    const row = button.closest(".ops-match-row");
+    const select = row?.querySelector("select[data-replace-target]");
+    const replacementId = mode === "manual" ? exactId(select?.value) : null;
+    if (!tournamentId || !match || match.status !== "assigned" || !match.kiosk_id ||
+        (mode === "manual" && (!replacementId || !replacementOptions(match).some(item => exactId(item.id) === replacementId)))) {
+      show("Tildelingen er endret. Oppdater oversikten og prøv igjen.", "warning");
+      return;
+    }
+    replaceInProgress = true;
+    snapshotEpoch++;
+    const previous = button.textContent;
+    button.textContent = "Bytter …";
+    row?.querySelectorAll("button,select").forEach(control => control.disabled = true);
+    let committed = false;
+    try {
+      const result = await api(`/tournaments/${encodeURIComponent(tournamentId)}/operations/matches/${encodeURIComponent(matchId)}/replace`, {
+        method:"POST",body:{kiosk_id:exactId(match.kiosk_id),replacement_match_id:replacementId},
+      });
+      committed = true;
+      selectedReplacementTargets.delete(matchId);
+      const replacement = result?.replacement?.replacement;
+      show(replacement
+        ? `Skive ${match.board_number}: ${replacement.player_a_name} – ${replacement.player_b_name} er tildelt. Opprinnelig kamp er utsatt.`
+        : "Kampen er utsatt og en ny kamp er tildelt.", "success");
+      window.dispatchEvent(new CustomEvent("bd:tournament-operations-changed", { detail:{tournamentId,kioskId:match.kiosk_id} }));
+    } catch (error) {
+      show(`Kunne ikke bekrefte byttet: ${error.message}`, "error");
+    } finally {
+      replaceInProgress = false;
+      if (button.isConnected) button.textContent = previous;
+      try { await loadSnapshot(); }
+      catch { if (committed) show("Byttet er lagret, men oversikten kunne ikke oppdateres. Trykk Oppdater.", "warning"); else render(); }
+    }
+  }
+
   el.opsQueue.addEventListener("change", (event) => {
+    const replacement = event.target instanceof Element ? event.target.closest("select[data-replace-target]") : null;
+    if (replacement) {
+      const matchId = exactId(replacement.dataset.replaceTarget);
+      const selected = exactId(replacement.value);
+      if (selected) selectedReplacementTargets.set(matchId,selected); else selectedReplacementTargets.delete(matchId);
+      const button = replacement.closest(".ops-match-row")?.querySelector('[data-replace-mode="manual"]');
+      if (button) button.disabled = !selected || replaceInProgress || moveInProgress;
+      return;
+    }
     const target = event.target instanceof Element ? event.target.closest("select[data-move-target]") : null;
     if (!target || moveInProgress) return;
     const matchId = exactId(target.dataset.moveTarget);
@@ -321,6 +414,11 @@ if (opsHost) {
   });
 
   el.opsQueue.addEventListener("click", (event) => {
+    const replacement = event.target instanceof Element ? event.target.closest("button[data-replace-match]") : null;
+    if (replacement && !replacement.disabled) {
+      void replaceMatch(exactId(replacement.dataset.replaceMatch),replacement.dataset.replaceMode,replacement);
+      return;
+    }
     const button = event.target instanceof Element ? event.target.closest("button[data-move-match]") : null;
     if (!button || button.disabled) return;
     void moveMatch(exactId(button.dataset.moveMatch), button);
@@ -358,3 +456,4 @@ if (opsHost) {
   hideMessage();
   loadBase().catch((e) => show(e.message, "error"));
 }
+

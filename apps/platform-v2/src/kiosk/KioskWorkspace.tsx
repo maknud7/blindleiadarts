@@ -692,7 +692,8 @@ export function KioskWorkspace() {
   }
 
   async function startMatch() {
-    await mutate(() => api<KioskSnapshot>(`/kiosks/${encodeURIComponent(kioskCode)}/start-match`, { method: "POST", kioskToken }));
+    if (!match?.id) return;
+    await mutate(() => api<KioskSnapshot>(`/kiosks/${encodeURIComponent(kioskCode)}/start-match`, { method: "POST", kioskToken, body: { expected_match_id: String(match.id) } }));
   }
 
   async function undo() {
@@ -1445,3 +1446,4 @@ function PlayerTile({ player, active, showLegScores }: { player: PlayerScore; ac
     {showLegScores && <p className="player-leg-score">{Number(player.legs_won || 0)} {Number(player.legs_won || 0) === 1 ? "leg" : "legs"}</p>}
   </article>;
 }
+

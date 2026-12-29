@@ -194,7 +194,7 @@ export class ScoliaEventProcessor {
 
   async startManualMatch(kioskIdInput: unknown, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
     const kioskId = requiredId(kioskIdInput, "kiosk_id");
-    const starter = payload.starting_player_id == null ? {} : { starting_player_id: asDbId(requiredId(payload.starting_player_id, "starting_player_id")), expected_match_id: asDbId(requiredId(payload.expected_match_id, "expected_match_id")) };
+    const starter = { ...(payload.starting_player_id == null ? {} : { starting_player_id: asDbId(requiredId(payload.starting_player_id, "starting_player_id")) }), ...(payload.expected_match_id == null && payload.starting_player_id == null ? {} : { expected_match_id: asDbId(requiredId(payload.expected_match_id, "expected_match_id")) }) };
     return await this.scoring.startMatch({ kiosk_id: asDbId(kioskId), source: "manual", ...starter }) as unknown as Record<string, unknown>;
   }
 
@@ -327,3 +327,4 @@ function clampInt(value: unknown, min: number, max: number, fallback: number): n
 function hashIds(ids: readonly string[]): string {
   return createHash("sha256").update(ids.join(","), "utf8").digest("hex");
 }
+
