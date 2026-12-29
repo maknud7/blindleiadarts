@@ -9,6 +9,7 @@ foreach (['DB_HOST', 'DB_NAME', 'DB_USERNAME', 'DB_PASSWORD'] as $name) {
         exit(2);
     }
 }
+$stage = 'connect';
 try {
     $db = new mysqli(
         (string) getenv('DB_HOST'),
@@ -27,9 +28,11 @@ try {
               JOIN bd_prod_scolia_board_settings s ON s.kiosk_id=k.id
               LEFT JOIN bd_prod_scolia_board_runtime r ON r.kiosk_id=k.id
              WHERE k.board_number=4 AND k.is_active=1";
+    $stage = 'boards';
     $boards = $db->query($sql)->fetch_all(MYSQLI_ASSOC);
     foreach ($boards as &$board) {
         $id = (int) $board['kiosk_id'];
+        $stage = 'matches';
         $q = $db->prepare("SELECT m.id AS match_id,m.status AS match_status,l.status AS leg_status
                             FROM bd_prod_matches m
                             LEFT JOIN bd_prod_legs l ON l.match_id=m.id AND l.status='in_progress'
@@ -40,11 +43,13 @@ try {
         $q->close();
         $board['active_matches'] = count($active);
         $board['active_scoring_legs'] = count(array_filter($active, fn($row) => $row['leg_status'] === 'in_progress'));
+        $stage = 'event_counts';
         $q = $db->prepare("SELECT processing_status,COUNT(*) AS count FROM bd_prod_scolia_events WHERE kiosk_id=? AND processing_status IN ('queued','processing','failed','dead_letter') GROUP BY processing_status");
         $q->bind_param('i', $id);
         $q->execute();
         $board['pending_event_counts'] = $q->get_result()->fetch_all(MYSQLI_ASSOC);
         $q->close();
+        $stage = 'recent_events';
         $q = $db->prepare("SELECT event_type,processing_status,created_at FROM bd_prod_scolia_events WHERE kiosk_id=? ORDER BY id DESC LIMIT 8");
         $q->bind_param('i', $id);
         $q->execute();
@@ -52,6 +57,7 @@ try {
         $q->close();
     }
     unset($board);
+    $stage = 'tournaments';
     $tournaments = $db->query("SELECT status,COUNT(*) AS count FROM bd_prod_tournaments WHERE status IN ('in_progress','ready','draft') GROUP BY status")->fetch_all(MYSQLI_ASSOC);
     echo json_encode(['checked_at' => gmdate('c'), 'boards' => $boards, 'tournaments' => $tournaments], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
     $db->close();
