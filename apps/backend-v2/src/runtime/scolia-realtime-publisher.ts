@@ -11,6 +11,7 @@ export class ScoliaRealtimePublisher {
   private readonly publishSecret: string | null;
   private readonly timeoutMs: number;
   private readonly tails = new Map<string, Promise<void>>();
+  private readonly publishedSequences = new Map<string, Set<string>>();
 
   constructor(
     options: ScoliaRealtimePublisherOptions,
@@ -28,7 +29,17 @@ export class ScoliaRealtimePublisher {
     const previous = this.tails.get(kioskCode) ?? Promise.resolve();
     const next = previous
       .catch(() => undefined)
-      .then(() => this.publish(kioskCode, payload))
+      .then(async () => {
+        const sequence = String(payload.bridge_sequence ?? "");
+        const sent = this.publishedSequences.get(kioskCode) ?? new Set<string>();
+        if (sequence && sent.has(sequence)) return;
+        await this.publish(kioskCode, payload);
+        if (sequence) {
+          sent.add(sequence);
+          if (sent.size > 128) sent.delete(sent.values().next().value!);
+          this.publishedSequences.set(kioskCode, sent);
+        }
+      })
       .catch((error) => {
         console.warn("scolia realtime publish failed", {
           kiosk_code: kioskCode,
