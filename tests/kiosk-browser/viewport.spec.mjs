@@ -289,8 +289,12 @@ test("assigned match uses the same shortened names and no duplicate board number
   });
   try {
     await expect(page.locator(".assigned-view .match-tools .pill.good")).toHaveText("Kamp klar");
-    await expect(page.locator(".assigned-view .player-tile").first().locator("h2")).toHaveText("Magnus Knudsen");
-    await expect(page.locator(".assigned-view .player-tile").last().locator("h2")).toHaveText("Kristian Mellestad");
+    const leftName = page.locator(".assigned-view .player-tile").first().locator(".starter-player-name-v2");
+    const rightName = page.locator(".assigned-view .player-tile").last().locator(".starter-player-name-v2");
+    await expect(leftName).toHaveText("Magnus Knudsen");
+    await expect(rightName).toHaveText("Kristian Mellestad");
+    await expect(leftName).toHaveAttribute("aria-label", first);
+    await expect(rightName).toHaveAttribute("aria-label", second);
     expect(await page.locator(".assigned-view .match-tools").innerText()).not.toContain("Skive 1");
     await expect(page.locator(".kiosk-topbar .v2-top-actions .pill")).toContainText("Skive 1");
     expect(errors).toEqual([]);
