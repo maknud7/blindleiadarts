@@ -54,6 +54,17 @@ final class BackendV2TournamentProxyApplication
 
             if ($status >= 200 && $status < 300 && ($payload['ok'] ?? null) === true) {
                 unset($payload['ok']);
+                // The same public projection must be safe during rolling backend
+                // deployments, including when an older Node image still responds.
+                if ($method === 'GET' && preg_match('#^/v1/tournaments/\d+$#', $path) === 1
+                    && is_array($payload['tournament']['registrations'] ?? null)) {
+                    foreach ($payload['tournament']['registrations'] as &$registration) {
+                        if (is_array($registration)) {
+                            unset($registration['contact_email'], $registration['contact_phone']);
+                        }
+                    }
+                    unset($registration);
+                }
                 JsonResponse::ok($payload, $status)->send();
                 return true;
             }
@@ -137,4 +148,5 @@ final class BackendV2TournamentProxyApplication
         return false;
     }
 }
+
 

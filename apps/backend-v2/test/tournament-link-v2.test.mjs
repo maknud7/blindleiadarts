@@ -75,5 +75,6 @@ test("public tournament detail queries registration state without selecting cont
   assert.match(node,/END AS registration_state/);
   const php=read("apps/api/src/Application.php");
   assert.match(php,/unset\(\$registration\['contact_email'\], \$registration\['contact_phone'\]\)/);
+  assert.match(read("apps/api/src/BackendV2TournamentProxyApplication.php"),/unset\(\$registration\['contact_email'\], \$registration\['contact_phone'\]\)/);
   assert.match(read("apps/api/src/Repository/TournamentRepository.php"),/END AS registration_state/);
 });

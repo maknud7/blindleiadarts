@@ -51,7 +51,12 @@ for(const width of [360,390,768,1440]){
   await expect(page.locator("#playerNowBody")).not.toContainText("Mine kamper");
   if(width<=760)await expect(page.locator(".portal-header")).toBeHidden();
   else await expect(page.locator(".portal-header")).toBeVisible();
-  await page.getByRole("button",{name:"Se turneringen",exact:true}).click();
+  // The older contextual card is intentionally hidden for future events.
+  // Follow the actual visible Home calendar row instead of its obsolete button.
+  const visibleEvent=page.locator('[data-home-list="upcoming"] [data-home-event="11"]');
+  await expect(visibleEvent).toBeVisible();
+  await expect(visibleEvent).toContainText("VM start");
+  await visibleEvent.click();
   await page.addScriptTag({url:base+"/player/tournament-discovery-ux.js",type:"module"});
   await expect(page.locator(".tdx-detail[open] .tdx-page-title h2")).toHaveText("VM start");
   expect(writes).toEqual([]);expect(errors).toEqual([]);

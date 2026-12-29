@@ -9,6 +9,7 @@ on:
       - 'apps/admin/tournament-loader.js'
       - 'apps/api/pwa-service-worker.php'
       - 'apps/api/src/Application.php'
+      - 'apps/api/src/BackendV2TournamentProxyApplication.php'
       - 'apps/api/src/Repository/TournamentRepository.php'
       - 'apps/backend-v2/src/mysql/tournament-catalog-read-repository.ts'
       - 'packages/ui-assets/tournament-link-v2.js'
@@ -33,6 +34,7 @@ jobs:
         run: |
           php -l apps/api/pwa-service-worker.php
           php -l apps/api/src/Application.php
+          php -l apps/api/src/BackendV2TournamentProxyApplication.php
           php -l apps/api/src/Repository/TournamentRepository.php
       - name: Install browser test dependencies
         run: |
