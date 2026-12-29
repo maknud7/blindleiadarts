@@ -1,4 +1,5 @@
-const VERSION = "20261229-full-runtime-01";
+const VERSION = "20261229-share-header-01";
+const ACCOUNT_VERSION = "20261229-full-runtime-01";
 const STATISTICS_HISTORY_VERSION = "20261229-statistics-history-01";
 const GEOFENCE_VERSION = "20261229-full-runtime-01";
 const loaded = new Map();
@@ -73,7 +74,7 @@ function currentTarget() {
 
 function moduleUrl(path) {
   const url = new URL(path, import.meta.url);
-  url.searchParams.set("v", path === "./checkin-runtime.js" ? GEOFENCE_VERSION : ["./statistics-desktop-match-cards.css", "./elo-history-exact.js"].includes(path) ? STATISTICS_HISTORY_VERSION : VERSION);
+  url.searchParams.set("v", path === "./checkin-runtime.js" ? GEOFENCE_VERSION : path === "./member-account.js" ? ACCOUNT_VERSION : ["./statistics-desktop-match-cards.css", "./elo-history-exact.js"].includes(path) ? STATISTICS_HISTORY_VERSION : VERSION);
   return url.href;
 }
 

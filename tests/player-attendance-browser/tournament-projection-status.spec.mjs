@@ -51,7 +51,7 @@ test("missing history is not complete and selecting a different tournament reset
  await page.evaluate(()=>{document.body.dataset.portalActive="players";window.dispatchEvent(new CustomEvent("bd:portal-view"));});
  await expect(page.locator("#tcProjectionStatus")).toBeHidden();
 });
-test("status hidden in production with no network calls",async({page})=>{
+test("status hidden on unknown hosts with no network calls",async({page})=>{
  const f=await fixture(page,{origin:"https://prod.projection.invalid",status:"completed"});
  await expect(page.locator("#tcProjectionStatus")).toHaveCount(0);
  expect(f.reads).toEqual([]);
@@ -60,8 +60,15 @@ test("canonical portal and direct admin use the same new loader and preserve ELO
  const root=await fs.readFile("index.html","utf8");
  const admin=await fs.readFile("apps/admin/index.html","utf8");
  const loader=await fs.readFile("apps/admin/tournament-loader.js","utf8");
- for(const asset of [root,admin])expect(asset).toContain("tournament-loader.js?v=20261229-projection-status-01");
+ for(const asset of [root,admin])expect(asset).toContain("tournament-loader.js?v=20261229-full-runtime-01");
  expect(loader).toContain("20261229-create-elo-01");
- expect(loader).toContain("20261229-geofence-sync-01");
- expect(loader).toContain("20261229-projection-status-01");
+ expect(loader).toContain("20261229-full-runtime-01");
+ expect(loader).toContain("20261229-full-runtime-01");
+});
+
+
+test("canonical production shows status without crossing environment boundaries",async({page})=>{
+ const f=await fixture(page,{origin:"https://blindleiadarts.ingenting.org",status:"completed",state:"completed"});
+ await expect(page.locator("#tcProjectionBadge")).toHaveText("Ferdig");
+ expect(f.reads).toEqual(["42"]);
 });

@@ -63,5 +63,10 @@ test("Admin asset versions expose updated attendance controller on browser cache
   const moduleVersion = read("apps/admin/tournament-loader.js").match(/MODULE_VERSION = "(\d{8}-[\w-]+)"/);
   assert.ok(htmlVersion && moduleVersion, "Both loader and imported modules must be versioned");
   assert.ok(Number(htmlVersion[2]) >= 20261130, "Loader must not predate the attendance update");
-  assert.equal(htmlVersion[1], moduleVersion[1], "HTML and dynamic imports must use the same version");
+  const loader = read("apps/admin/tournament-loader.js");
+  const root = read("index.html");
+  assert.ok(root.includes("tournament-loader.js?v=" + htmlVersion[1]), "Both entrypoints must use the same loader");
+  assert.ok(loader.includes('path === "./tournament-checkin-admin.js" ? "' + htmlVersion[1] + '"'), "Attendance module must match its loader release");
+  assert.ok(loader.includes('path === "./tournament-projection-status.js" ? "' + htmlVersion[1] + '"'), "Projection module must match its loader release");
 });
+
