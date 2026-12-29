@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createCoalescingRunner } from "./coalescing-runner.js";
+import { bindAsyncSocketEvents } from "./socket-events.js";
 import {
   hasScoliaPhysicalStatus,
   normalizeScoliaStatusPayload,
@@ -259,22 +260,21 @@ class BoardConnection {
     // EventEmitter does not await async listeners. Unhandled rejections here
     // previously could terminate the whole Railway bridge, stopping heartbeats
     // and leaving an active match in manual fallback.
-    const safely = (phase, operation) => {
-      Promise.resolve().then(operation).catch((error) => {
-        const code = String(error?.code || error?.name || "unexpected_error");
-        console.error(`Skive ${this.config.board_number}: Scolia ${phase} handler failed (${code})`);
-        if (socket !== this.ws || this.closedByConfig) return;
-        if (phase !== "close" && socket.readyState < WebSocket.CLOSING) {
-          // Fail closed, then let the existing close/reconnect path reconcile
-          // scoring. Never silently continue after failing to spool a throw.
-          socket.terminate();
-        }
-      });
-    };
-    socket.on("open", () => safely("open", () => this.onOpen()));
-    socket.on("message", (data) => safely("message", () => this.onMessage(data)));
-    socket.on("close", (code, reason) => safely("close", () => this.onClose(code, reason)));
-    socket.on("error", (error) => safely("error", () => this.onError(error)));
+    bindAsyncSocketEvents(socket, {
+      open: () => this.onOpen(),
+      message: (data) => this.onMessage(data),
+      close: (code, reason) => this.onClose(code, reason),
+      error: (error) => this.onError(error),
+    }, (phase, error) => {
+      const code = String(error?.code || error?.name || "unexpected_error");
+      console.error(`Skive ${this.config.board_number}: Scolia ${phase} handler failed (${code})`);
+      if (socket !== this.ws || this.closedByConfig) return;
+      if (phase !== "close" && socket.readyState < WebSocket.CLOSING) {
+        // Fail closed, then let the existing close/reconnect path reconcile
+        // scoring. Never silently continue after failing to spool a throw.
+        socket.terminate();
+      }
+    });
   }
 
   async onOpen() {
