@@ -1,3 +1,30 @@
+import { createHash } from "node:crypto";
+
+import type { CanonicalScoringPort } from "../contracts/canonical-scoring.js";
+import { asDbId, type VisitInput } from "../contracts/scoring.js";
+import { evaluateVisit } from "../domain/dart501.js";
+import { DomainValidationError } from "../domain/errors.js";
+import { boolValue, mapScoliaSector } from "../domain/scolia.js";
+import type {
+  MySqlScoliaBridgeRepository,
+  ScoliaEventRow,
+  ScoliaVisitBuffer,
+} from "../mysql/scolia-bridge-repository.js";
+
+interface ScoliaDisconnectPort {
+  markDisconnected(kioskIdInput: unknown, reasonInput: unknown): Promise<void>;
+}
+
+interface ScoliaCommandPort {
+  queueCommand(
+    clubIdInput: unknown,
+    kioskIdInput: unknown,
+    typeInput: unknown,
+    payloadInput: unknown,
+    userIdInput: unknown,
+  ): Promise<Record<string, unknown>>;
+}
+
 export class ScoliaEventProcessor {
   private readonly boardTails = new Map<string, Promise<void>>();
 
