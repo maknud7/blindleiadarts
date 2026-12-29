@@ -719,7 +719,7 @@ export class MySqlScoliaBridgeRepository {
     await this.sessions.withConnection((db) => db.execute(
       `UPDATE ${this.table(this.runtimePrefix, "scolia_events")}
           SET processing_status=?,processed_at=NOW(3),last_error=NULL,canonical_visit_id=?,processing_meta_json=?,processing_started_at=NULL
-        WHERE id=?`,
+        WHERE id=? AND processing_status='processing'`,
       [status, visitId, meta, eventId],
     ).then(() => undefined));
   }
@@ -730,13 +730,13 @@ export class MySqlScoliaBridgeRepository {
     const dead = event.attempt_count >= policy.maxAttempts;
     const delay = Math.min(900, policy.retryBaseSeconds * (2 ** Math.min(8, Math.max(0, event.attempt_count - 1))));
     await this.sessions.withConnection(async (db) => {
-      await db.execute(
+      const changed = await db.execute(
         `UPDATE ${this.table(this.runtimePrefix, "scolia_events")}
             SET processing_status=?,next_attempt_at=DATE_ADD(NOW(3),INTERVAL ? SECOND),last_error=?,processing_started_at=NULL
-          WHERE id=?`,
+          WHERE id=? AND processing_status='processing'`,
         [dead ? "dead_letter" : "failed", delay, message, event.id],
       );
-      if (dead) {
+      if (dead && changed.affectedRows > 0) {
         await db.execute(
           `INSERT INTO ${this.table(this.runtimePrefix, "scolia_incidents")}
             (club_id,kiosk_id,match_id,severity,category,summary,details,status,first_seen_at,last_seen_at)
