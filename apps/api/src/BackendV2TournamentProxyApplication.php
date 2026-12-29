@@ -31,6 +31,16 @@ final class BackendV2TournamentProxyApplication
         if (!$this->handles($method, $path)) return false;
 
         $config = Config::load($this->rootPath);
+        if (preg_match('#^/v1/tournaments/\d+/projection-status$#', $path) === 1) {
+            if ($config->appEnv() !== 'test' || $config->dbTablePrefix() !== 'bd_test_') {
+                JsonResponse::error(404, 'not_found', 'Etterberegning er foreløpig kun tilgjengelig i TEST.')->send();
+                return true;
+            }
+            if ($config->backendV2TournamentRoutingMode() !== 'node') {
+                JsonResponse::error(503, 'projection_status_unavailable', 'Status for etterberegning er utilgjengelig.')->send();
+                return true;
+            }
+        }
         if (preg_match('#^/v1/tournaments/\d+/geofence(?:/(settings|check-in))?$#', $path) === 1 && ($config->appEnv() !== 'test' || $config->dbTablePrefix() !== 'bd_test_')) {
             JsonResponse::error(404, 'not_found', 'GPS-innsjekk er kun tilgjengelig i TEST.')->send();
             return true;
@@ -107,6 +117,7 @@ final class BackendV2TournamentProxyApplication
     public function handles(string $method, string $path): bool
     {
         $method = strtoupper($method);
+        if ($method === 'GET' && preg_match('#^/v1/tournaments/\d+/projection-status$#', $path) === 1) return true;
         if ($method === 'GET' && preg_match('#^/v1/tournaments/\d+/geofence(?:/settings)?$#', $path) === 1) return true;
         if ($method === 'PUT' && preg_match('#^/v1/tournaments/\d+/geofence/settings$#', $path) === 1) return true;
         if ($method === 'POST' && preg_match('#^/v1/tournaments/\d+/geofence/check-in$#', $path) === 1) return true;

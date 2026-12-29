@@ -30,3 +30,25 @@ test("nightly maintenance is idempotent and records audit without rewriting hist
  assert.deepEqual(JSON.parse(writes[1].params[1]),{retried:1,elo_drift:2,season_drift:2,statistics_drift:2});
 });
 
+
+test("per-tournament status confirms completion only from committed jobs and never leaks another running job",async()=>{
+ let row={id:"42",club_id:"1",tournament_status:"completed",elo_enabled:1,total:3,pending:3,completed:0,failed:0,retrying:0,attempts:0,completed_at:null};
+ const calls=[];
+ const db={query:async(sql,params)=>{calls.push({sql,params});return row?[row]:[];},execute:async()=>{throw Error("Status must not write");}};
+ const worker=new MatchProjectionJobs({withConnection:async f=>f(db),withTransaction:async()=>{throw Error("Status must not use a transaction");}},"bd_test_");
+ const state=async()=> (await worker.statusForTournament("42")).state;
+ assert.equal(await state(),"pending");
+ worker.runningTournamentId="99";assert.equal(await state(),"pending");
+ worker.runningTournamentId="42";assert.equal(await state(),"running");
+ worker.runningTournamentId=null;row.retrying=1;row.attempts=2;assert.equal(await state(),"retrying");
+ row.failed=1;assert.equal(await state(),"failed");
+ row={...row,tournament_status:"archived",failed:0};assert.equal(await state(),"blocked");
+ row={...row,tournament_status:"completed",total:0,pending:0,completed:0};assert.equal(await state(),"not_scheduled");
+ row={...row,total:3,pending:0,completed:3,failed:0,elo_enabled:0,completed_at:1798531200};
+ const result=await worker.statusForTournament("42");
+ assert.equal(result.state,"completed");assert.equal(result.elo_enabled,false);
+ assert.equal(result.completed_at,new Date(1798531200000).toISOString());
+ row.tournament_status="in_progress";assert.equal(await state(),"waiting_for_finish");
+ assert.ok(calls.every(c=>c.params[0]==="42"&&c.sql.includes("WHERE t.id=?")&&!c.sql.includes("bd_prod_")));
+ row=null;assert.equal(await worker.statusForTournament("42"),null);
+});

@@ -12,13 +12,29 @@ export function maintenanceDay(now = new Date()): string | null {
   return Number(get("hour")) >= 4 ? [get("year"), get("month"), get("day")].join("-") : null;
 }
 
+export type TournamentProjectionState = "waiting_for_finish" | "not_scheduled" | "pending" | "running" | "retrying" | "completed" | "failed" | "blocked";
+export interface TournamentProjectionStatus {
+  tournament_id: string;
+  club_id: string;
+  tournament_status: string;
+  elo_enabled: boolean;
+  state: TournamentProjectionState;
+  total: number;
+  pending: number;
+  completed: number;
+  failed: number;
+  attempts: number;
+  worker_ready: boolean;
+  completed_at: string | null;
+}
+
 /** TEST-only transactional outbox. The worker uses the existing DB admission
  * queue; no separate connection pool. A rollback or restart leaves work pending. */
 export class MatchProjectionJobs {
   private ready = false;
   private timer: ReturnType<typeof setInterval> | undefined;
   private inFlight: Promise<void> | undefined;
-  private running = 0;
+  private runningTournamentId: DbId | null = null;
   private lastDay: string | null = null;
   constructor(private readonly sessions: MySqlSessionProvider, private readonly prefix: TablePrefix) {
     if (prefix !== "bd_test_") throw new Error("Projection worker is TEST-only");
@@ -80,7 +96,7 @@ export class MatchProjectionJobs {
         ORDER BY t.start_at,t.id,j.match_id LIMIT 1`))[0]);
     if (!candidate) return;
     const tournamentId = String(candidate.tournament_id) as DbId;
-    this.running = 1;
+    this.runningTournamentId = tournamentId;
     try {
       await this.sessions.withTransaction(async sql => {
         const bound: MySqlSessionProvider = {withConnection:work=>work(sql),withTransaction:work=>work(sql)};
@@ -98,7 +114,7 @@ export class MatchProjectionJobs {
           SET status='pending',next_attempt_at=TIMESTAMPADD(SECOND,LEAST(900,15*POW(2,LEAST(attempts,6))),CURRENT_TIMESTAMP(6)),attempts=LEAST(attempts+1,255),last_error=?
           WHERE tournament_id=? AND status='pending'`,[message,tournamentId]);
       });
-    } finally {this.running=0;}
+    } finally {this.runningTournamentId=null;}
   }
 
   private async maintenance(day: string): Promise<void> {
@@ -120,15 +136,51 @@ export class MatchProjectionJobs {
       await sql.execute(`INSERT INTO ${this.table("maintenance_runs")} (run_day,audit_json) VALUES (?,?)`,[day,JSON.stringify({ retried: retry.affectedRows, elo_drift: count(drift?.n), season_drift:count(seasonDrift?.n), statistics_drift:count(statsDrift?.n) })]);
     });
   }
+  /** Read-only snapshot scoped to one tournament. Only committed queue rows
+   * can prove completion; an empty queue is not evidence of completion. */
+  async statusForTournament(tournamentId: string): Promise<TournamentProjectionStatus | null> {
+    return withDbPriority("background", () => this.sessions.withConnection(async sql => {
+      const row = (await sql.query(`SELECT t.id,t.club_id,t.status AS tournament_status,t.elo_enabled,
+          COUNT(j.match_id) AS total,
+          COALESCE(SUM(j.status='pending'),0) AS pending,
+          COALESCE(SUM(j.status='completed'),0) AS completed,
+          COALESCE(SUM(j.status='failed'),0) AS failed,
+          COALESCE(SUM(j.status='pending' AND j.last_error IS NOT NULL),0) AS retrying,
+          COALESCE(MAX(CASE WHEN j.status='pending' THEN j.attempts END),0) AS attempts,
+          FLOOR(UNIX_TIMESTAMP(MAX(CASE WHEN j.status='completed' THEN j.updated_at END))) AS completed_at
+        FROM ${this.table("tournaments")} t
+        LEFT JOIN ${this.table("match_projection_jobs")} j ON j.tournament_id=t.id
+        WHERE t.id=? GROUP BY t.id,t.club_id,t.status,t.elo_enabled`, [tournamentId]))[0];
+      if (!row) return null;
+      const total=count(row.total), pending=count(row.pending), completed=count(row.completed), failed=count(row.failed);
+      const tournamentStatus=String(row.tournament_status);
+      let state: TournamentProjectionState;
+      if (!["completed","archived"].includes(tournamentStatus)) state="waiting_for_finish";
+      else if (total===0) state="not_scheduled";
+      else if (pending===0 && failed===0 && completed===total) state="completed";
+      else if (failed>0) state="failed";
+      else if (tournamentStatus==="archived") state="blocked";
+      else if (this.runningTournamentId===tournamentId && pending>0) state="running";
+      else if (count(row.retrying)>0) state="retrying";
+      else state="pending";
+      return {
+        tournament_id:String(row.id), club_id:String(row.club_id), tournament_status:tournamentStatus,
+        elo_enabled:count(row.elo_enabled)===1, state, total, pending, completed, failed,
+        attempts:count(row.attempts), worker_ready:this.ready,
+        completed_at:state==="completed" && row.completed_at!=null ? new Date(count(row.completed_at)*1000).toISOString() : null,
+      };
+    }));
+  }
+
   async status(): Promise<{ready:boolean;pending:number;running:number;completed:number;failed:number;lastMaintenance:string|null;lastAudit?:Record<string,unknown>|undefined}> {
-    const base = {ready:this.ready,pending:0,running:this.running,completed:0,failed:0,lastMaintenance:null as string|null};
+    const base = {ready:this.ready,pending:0,running:this.runningTournamentId===null?0:1,completed:0,failed:0,lastMaintenance:null as string|null};
     if (!this.ready) return base;
     try {
       return await withDbPriority("background", () => this.sessions.withConnection(async sql => {
         const rows = await sql.query(`SELECT status,COUNT(*) AS n FROM ${this.table("match_projection_jobs")} GROUP BY status`);
         const n = (s: string) => count(rows.find(r => r.status===s)?.n);
         const last = (await sql.query(`SELECT run_day,audit_json FROM ${this.table("maintenance_runs")} ORDER BY run_day DESC LIMIT 1`))[0];
-        return {...base,pending:Math.max(0,n("pending")-this.running),completed:n("completed"),failed:n("failed"),lastMaintenance:last ? String(last.run_day).slice(0,10) : null,lastAudit:typeof last?.audit_json==="string"?JSON.parse(last.audit_json):last?.audit_json as Record<string,unknown>|undefined};
+        return {...base,pending:Math.max(0,n("pending")-base.running),completed:n("completed"),failed:n("failed"),lastMaintenance:last ? String(last.run_day).slice(0,10) : null,lastAudit:typeof last?.audit_json==="string"?JSON.parse(last.audit_json):last?.audit_json as Record<string,unknown>|undefined};
       }));
     } catch { return {...base,ready:false}; }
   }

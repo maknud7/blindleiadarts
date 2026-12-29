@@ -17,6 +17,7 @@ export function requestDbPriority(method: string, path: string): DbPriority {
   )) return "critical";
   if (/\/(?:kiosks\/[^/]+\/(?:state|post-match|visit)|scoring\/visit)$/.test(path)) return "normal";
   if (method === "GET" && (
+    /\/tournaments\/\d+\/projection-status$/.test(path) ||
     /\/(?:players\/\d+(?:\/.*)?|seasons\/\d+\/standings|matches\/\d+\/detail|me\/dashboard)$/.test(path) ||
     /\/clubs\/\d+\/(?:players|elo|rankings|statistics)(?:\/.*)?$/.test(path)
   )) return "background";

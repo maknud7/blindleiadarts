@@ -29,7 +29,7 @@ function tournamentRouteRequested() {
 
 function moduleUrl(path) {
   const url = new URL(path, import.meta.url);
-  url.searchParams.set("v", path === "./tournament-checkin-admin.js" ? "20261229-geofence-sync-01" : path === "./tournament-wizard-v2.js" ? "20261229-create-elo-01" : MODULE_VERSION);
+  url.searchParams.set("v", path === "./tournament-checkin-admin.js" ? "20261229-geofence-sync-01" : path === "./tournament-wizard-v2.js" ? "20261229-create-elo-01" : path === "./tournament-projection-status.js" ? "20261229-projection-status-01" : MODULE_VERSION);
   return url.href;
 }
 
@@ -117,6 +117,7 @@ async function loadModules() {
       import(moduleUrl("./tournament-start-format.js")),
       import(moduleUrl("./tournament-format-guard.js")),
       import(moduleUrl("./tournament-elo-admin.js")),
+      ...(location.hostname.startsWith("test.") ? [import(moduleUrl("./tournament-projection-status.js"))] : []),
       import(moduleUrl("./tournament-season-admin.js")),
       import(moduleUrl("./admin-ux-bootstrap.js")),
     ]);

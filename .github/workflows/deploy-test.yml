@@ -362,6 +362,11 @@ jobs:
             check_contains "GPS player assets" "$base/player/checkin-runtime.js?v=20261229-geofence-sync-01" "ciGeoSubmit"
             check_contains "GPS admin assets" "$base/admin/tournament-checkin-admin.js?v=20261229-geofence-sync-01" "tcGeoSettings"
             check_status_contains "GPS route requires authentication" "$base/api/v1/tournaments/1/geofence" "401" "authentication_required"
+            check_contains "canonical tournament loader version" "$base/?cb=$RANDOM" "20261229-projection-status-01"
+            check_contains "ELO creation option" "$base/admin/tournament-wizard-v2.js?v=20261229-create-elo-01" "twEloEnabled"
+            check_contains "tournament projection status asset" "$base/admin/tournament-projection-status.js?v=20261229-projection-status-01" "tcProjectionStatus"
+            check_status_contains "projection status requires authentication" "$base/api/v1/tournaments/1/projection-status" "401" "authentication_required"
+
           fi
           echo "VERIFY: TEST push internal authentication and account authorization"
           push_response="$(mktemp)"

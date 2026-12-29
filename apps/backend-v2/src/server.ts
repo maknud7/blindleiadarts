@@ -216,6 +216,7 @@ const tournamentRuntime = new TournamentRuntimeRouter(
   accountProfiles,
   membership,
   tournaments,
+  projectionJobs,
 );
 const tournamentOperationsRuntime = new TournamentOperationsRouter(
   config,

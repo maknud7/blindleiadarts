@@ -1,5 +1,6 @@
 import type { IncomingMessage } from "node:http";
 
+import type { MatchProjectionJobs } from "../mysql/match-projection-jobs.js";
 import { DomainValidationError } from "../domain/errors.js";
 import type { MySqlAccountProfileRepository } from "../mysql/account-profile-repository.js";
 import type { MySqlIdentityAuthRepository, IdentityUser } from "../mysql/identity-auth-repository.js";
@@ -33,6 +34,7 @@ export class TournamentRuntimeRouter {
     private readonly accountProfiles: MySqlAccountProfileRepository,
     private readonly membership: MySqlMembershipEligibilityRepository,
     private readonly tournaments: MySqlTournamentRuntimeRepository,
+    private readonly projectionJobs?: Pick<MatchProjectionJobs,"statusForTournament">,
   ) {
     this.realtime = new TournamentRealtimePublisher({
       publishUrl: config.realtime.publishUrl,
@@ -42,6 +44,20 @@ export class TournamentRuntimeRouter {
   }
 
   async handle(method: string, path: string, request: IncomingMessage): Promise<TournamentRouteResult | null> {
+    const projectionMatch = /^\/v1\/tournaments\/([1-9][0-9]*)\/projection-status$/.exec(path);
+    if (method === "GET" && projectionMatch) {
+      if (this.config.environment !== "test" || this.config.prefixes.runtime !== "bd_test_" || !this.projectionJobs || !mutationsAllowed(this.config)) {
+        throw new RuntimeAccessError(404,"not_found","Etterberegning er foreløpig kun tilgjengelig i TEST.");
+      }
+      const tournamentId = requiredCapture(projectionMatch,1);
+      const user = await this.requireUser(request);
+      this.requireAnyAdmin(user);
+      const snapshot = await this.projectionJobs.statusForTournament(tournamentId);
+      if (!snapshot) throw new DomainValidationError("tournament_not_found","Turneringen ble ikke funnet.",404);
+      this.requireAdmin(user,snapshot.club_id);
+      const { club_id: _clubId, ...projection } = snapshot;
+      return ok({projection});
+    }
     const wizardPlanMatch = /^\/v1\/tournaments\/([1-9][0-9]*)\/wizard-plan$/.exec(path);
     if (["GET", "PUT", "PATCH", "DELETE"].includes(method) && wizardPlanMatch) {
       const tournamentId = requiredCapture(wizardPlanMatch, 1);
