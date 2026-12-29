@@ -184,6 +184,10 @@ try {
   assert.ok(Array.isArray(highlights.top_visits));
   assert.ok(Array.isArray(highlights.top_checkouts));
   assert.ok(Array.isArray(highlights.top_three_dart_averages));
+  for (const entries of [highlights.top_visits, highlights.top_checkouts, highlights.top_three_dart_averages]) {
+    assert.ok(entries.length <= 5);
+  }
+  assert.ok(highlights.top_three_dart_averages.every(row => row.match_id != null));
 
   const seasonList = await requestJson(`/v1/clubs/${seasonClubId}/seasons`);
   assert.equal(seasonList.ok, true);

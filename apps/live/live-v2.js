@@ -22,7 +22,7 @@
   }
 
   function renderRankList(title, rows, valueFor, emptyText) {
-    const items = Array.isArray(rows) ? rows.slice(0, 3) : [];
+    const items = Array.isArray(rows) ? rows.slice(0, 5) : [];
     return `<section class="live-top3-block">
       <h3>${esc(title)}</h3>
       <div class="live-top3-list">
@@ -44,9 +44,9 @@
     }
 
     el.highlights.innerHTML = [
-      renderRankList("Topp 3 visits", data.top_visits, (row) => String(Number(row.score || 0)), "Ingen visits ennå"),
-      renderRankList("Topp 3 checkout", data.top_checkouts, (row) => String(Number(row.checkout || 0)), "Ingen checkout ennå"),
-      renderRankList("Topp 3 3DA", data.top_three_dart_averages, (row) => fmtV2(row.three_dart_average), "Ingen 3DA ennå"),
+      renderRankList("Topp 5 visits", data.top_visits, (row) => String(Number(row.score || 0)), "Ingen visits ennå"),
+      renderRankList("Topp 5 checkout", data.top_checkouts, (row) => String(Number(row.checkout || 0)), "Ingen checkout ennå"),
+      renderRankList("Topp 5 3DA (kamp)", data.top_three_dart_averages, (row) => fmtV2(row.three_dart_average), "Ingen ferdige kamper ennå"),
     ].join("");
   }
 
