@@ -601,7 +601,7 @@ async function startRealtime() {
         // A complete legacy snapshot can be painted immediately, but never
         // race an older in-flight GET or bypass an active check-in screen.
         const live = message?.payload?.live || null;
-        if (!state.loading && state.phase === "live" && live && livePayloadIsRelevant(live)) {
+        if (!state.loading && state.phase === "live" && live && livePayloadIsRelevant(live) && state.scoreHighWater.size === 0) {
           render(live);
           return;
         }

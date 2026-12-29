@@ -659,7 +659,7 @@ export class MySqlCanonicalScoringRepository {
     }
   }
 
-  private table(name: "matches" | "legs" | "visits" | "match_statistics"): string {
+  private table(name: "matches" | "legs" | "visits" | "match_statistics" | "kiosks"): string {
     return `\`${this.runtimePrefix}${name}\``;
   }
 }
