@@ -15,7 +15,6 @@ test.use({serviceWorkers:"block"});
 async function setup(page,{missingFromCalendar=false,admin=false,failOnce=false,registered=false,active=false}={}){
   const requests=[];let failed=false;
   await page.addInitScript(({admin,active})=>{
-    window.addEventListener("bd:player-section-deferred-ready",event=>{if(event.detail?.target==="tournaments")window.tournamentEnhancementsReady=true;});
     Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async(value)=>{window.copiedTournamentUrl=value;}}});
     Object.defineProperty(navigator,"share",{configurable:true,value:undefined});
     localStorage.setItem("bd:playerClubId","1");
@@ -82,8 +81,9 @@ test("shared tournament header stays compact and readable at mobile and desktop 
   await expect(detail(page).getByRole("button",{name:"Grupper",exact:true})).toBeVisible();
   await expect(detail(page).getByRole("button",{name:"Sjekket inn",exact:true})).toBeVisible();
   // The actual canonical portal loads additional tournament CSS asynchronously.
-  await expect.poll(()=>page.evaluate(()=>window.tournamentEnhancementsReady)).toBe(true);
-  await expect(page.locator('link[href*="tournament-detail-desktop-ux.css"]')).toHaveCount(1);
+  const deferredStyles=page.locator('link[href*="tournament-detail-desktop-ux.css"]');
+  await expect(deferredStyles).toHaveCount(1);
+  await expect.poll(()=>deferredStyles.evaluate(link=>Boolean(link.sheet))).toBe(true);
   for(const width of [320,360,390,430,768,1440]){
     await page.setViewportSize({width,height:844});
     await expect.poll(async()=>detail(page).locator(".tdx-page-head").evaluate(header=>{
