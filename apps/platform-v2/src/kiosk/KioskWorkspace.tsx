@@ -697,9 +697,17 @@ export function KioskWorkspace() {
     } finally { setBusy(false); }
   }
 
-  async function startMatch() {
-    if (!match?.id) return;
-    await mutate(() => api<KioskSnapshot>(`/kiosks/${encodeURIComponent(kioskCode)}/start-match`, { method: "POST", kioskToken, body: { expected_match_id: String(match.id) } }));
+  async function startMatch(starterId: string, expectedMatchId: string) {
+    const current = snapshotRef.current?.match;
+    if (!current?.id || String(current.id) !== expectedMatchId || !matchIsAssigned(current) ||
+        ![String(current.player_a.id), String(current.player_b.id)].includes(starterId)) {
+      setError("Kampen er endret. Velg startspiller på nytt.");
+      return;
+    }
+    await mutate(() => api<KioskSnapshot>(`/kiosks/${encodeURIComponent(kioskCode)}/start-match`, {
+      method: "POST", kioskToken,
+      body: { starting_player_id: starterId, expected_match_id: expectedMatchId },
+    }));
   }
 
   async function undo() {
@@ -1221,7 +1229,7 @@ export function KioskWorkspace() {
       {view === "pairing" && <PairingView code={pairingCode} expires={pairingExpires} busy={busy} onNew={() => void createPairing(true)} />}
       {view === "idle" && kiosk && <div className="kiosk-hero"><span className="pill good"><span className="dot" />Klar</span><p>{kiosk.club?.name || "Blindleia Dartklubb"}</p><h1>Skive {kiosk.board_number}</h1>{snapshot?.active_tournament?.name ? <><span className="pill">{snapshot.active_tournament.name}</span><p>Venter på kamp i aktiv turnering</p></> : <><span className="pill">Ingen aktiv turnering</span><p>Skiva er klar, men er ikke med i en aktiv turnering akkurat nå.</p></>}</div>}
       {view === "completed" && completion && kiosk && <CompletionView completion={completion} board={kiosk.board_number} busy={busy || nextMatchBusy.current} onNext={() => void finishCompletion(true)} />}
-      {view === "assigned" && match && kiosk && <AssignedView match={match} board={kiosk.board_number} busy={busy} onStart={() => void startMatch()} />}
+      {view === "assigned" && match && kiosk && <AssignedView key={String(match.id)} match={match} board={kiosk.board_number} busy={busy} onStart={startMatch} />}
       {view === "match" && match && kiosk && <MatchView match={match} board={kiosk.board_number} scoringMode={effectiveScoringMode} scoliaBoard={scoliaRealtimeDarts.length > 0 ? { ...(scolia.board || {}), buffer: { ...(scolia.board?.buffer || {}), darts: scoliaRealtimeDarts } } as ScoliaRuntimeBoard : scolia.board} lastScoliaVisit={scoliaRealtimeLastVisit || scolia.lastVisit} inputMode={inputMode} multiplier={multiplier} darts={darts} score={score} busy={busy || Boolean(scolia.busy) || Boolean(manualQueueError)} manualQueueDepth={manualQueueDepth} onMode={setManualMode} onMultiplier={setMultiplier} onDart={addDart} onDartBack={() => setDarts((current) => current.slice(0, -1))} onDartSubmit={() => void submitDartVisit()} onScore={setScore} onSubmit={submitScore} onUndo={() => void undo()} onEditVisit={openVisitEditor} visitEditingAllowed={String(kiosk?.scoring_mode || "manual") !== "scolia"} />}
     </section></main>
 
@@ -1353,8 +1361,77 @@ function compactKioskPlayerName(value: string): string {
   return `${initial}. ${Array.from(last).slice(0, 20).join("")}…`;
 }
 
-function AssignedView({ match, board, busy, onStart }: { match: KioskMatch; board: number; busy: boolean; onStart: () => void }) {
-  return <div className="assigned-view"><div className="match-tools"><span className="pill good" title={`Skive ${board} · kamp klar`}>Kamp klar</span><span className="pill">{match.round_label || match.bracket_label || "Kamp"} · Best av {match.best_of_legs}</span></div><div className="versus assigned-versus"><div className="player-tile"><p>Spiller 1</p><h2 title={match.player_a.display_name} aria-label={match.player_a.display_name}>{compactKioskPlayerName(match.player_a.display_name)}</h2></div><div className="vs-mark">VS</div><div className="player-tile"><p>Spiller 2</p><h2 title={match.player_b.display_name} aria-label={match.player_b.display_name}>{compactKioskPlayerName(match.player_b.display_name)}</h2></div></div><button className="button start-match-button" disabled={busy} onClick={onStart}>{busy ? "Starter …" : "Start kamp"}</button></div>;
+function AssignedView({ match, board, busy, onStart }: {
+  match: KioskMatch; board: number; busy: boolean;
+  onStart: (starterId: string, expectedMatchId: string) => Promise<void>;
+}) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const [angle, setAngle] = useState(0);
+  const [spinning, setSpinning] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const locked = useRef(false);
+  const timer = useRef<number | null>(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      if (timer.current !== null) window.clearTimeout(timer.current);
+    };
+  }, []);
+
+  const blocked = busy || spinning || starting;
+  const selectedPlayer = [match.player_a, match.player_b].find(player => String(player.id) === selected);
+  const start = async (playerId: string) => {
+    setStarting(true);
+    try {
+      await onStart(playerId, String(match.id));
+    } finally {
+      locked.current = false;
+      if (alive.current) setStarting(false);
+    }
+  };
+  const spin = () => {
+    if (blocked || locked.current || !match.id) return;
+    locked.current = true;
+    const random = globalThis.crypto?.getRandomValues
+      ? globalThis.crypto.getRandomValues(new Uint32Array(1))[0]!
+      : Math.floor(Math.random() * 2 ** 32);
+    const chooseA = random % 2 === 0;
+    const player = chooseA ? match.player_a : match.player_b;
+    const target = chooseA ? 270 : 90;
+    setSelected(null);
+    setSpinning(true);
+    setAngle(previous => previous + 720 + ((target - previous % 360 + 360) % 360));
+    timer.current = window.setTimeout(() => {
+      timer.current = null;
+      if (!alive.current) return;
+      setSpinning(false);
+      setSelected(String(player.id));
+      void start(String(player.id));
+    }, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 400 : 2450);
+  };
+  return <div className="assigned-view">
+    <div className="match-tools"><span className="pill good" title={`Skive ${board} · kamp klar`}>Kamp klar</span><span className="pill">{match.round_label || match.bracket_label || "Kamp"} · Best av {match.best_of_legs}</span></div>
+    <div className="versus assigned-versus">
+      {[match.player_a, match.player_b].map((player, index) => <div key={player.id} className={`starter-player-slot-v2 starter-player-slot-${index + 1}`}><button type="button" className={`player-tile starter-player-v2 ${selected === String(player.id) ? "selected" : ""}`} disabled={blocked} aria-pressed={selected === String(player.id)} onClick={() => setSelected(String(player.id))}>
+        <span className="starter-player-label-v2">Spiller {index + 1}</span><span className="starter-player-name-v2" title={player.display_name} aria-label={player.display_name}>{compactKioskPlayerName(player.display_name)}</span>
+      </button></div>)}
+      <div className="vs-mark starter-vs-v2">VS</div>
+    </div>
+    <div className="starter-selection-v2">
+      <div className="starter-wheel-frame-v2" aria-hidden="true"><div className="starter-wheel-v2" style={{transform: `rotate(${angle}deg)`}}><span>2</span><span>1</span></div></div>
+      <div className="starter-controls-v2">
+        <button className="button starter-spin-v2" type="button" disabled={blocked} onClick={spin}>{spinning ? "Spinner …" : "Spin the wheel"}</button>
+        <p className="starter-result-v2" aria-live="polite">{spinning ? "Trekker startspiller …" : selectedPlayer ? `${selectedPlayer.display_name} starter` : "Eller velg startspilleren ovenfor, f.eks. etter bull-up."}</p>
+      </div>
+    </div>
+    <button className="button secondary start-match-button" disabled={blocked || !selected} onClick={() => {
+      if (!selected || blocked || locked.current) return;
+      locked.current = true;
+      void start(selected);
+    }}>{starting || busy ? "Starter …" : "Start kamp"}</button>
+  </div>;
 }
 
 function MatchView({ match, board, scoringMode, scoliaBoard, lastScoliaVisit, inputMode, multiplier, darts, score, busy, manualQueueDepth, onMode, onMultiplier, onDart, onDartBack, onDartSubmit, onScore, onSubmit, onUndo, onEditVisit, visitEditingAllowed }: {
@@ -1417,7 +1494,7 @@ function ManualScoreSurface({ inputMode, multiplier, darts, score, preview, busy
     : "";
   return <div className={`score-entry ${inputMode === "per_dart" ? "dart-entry-active" : ""}`}>
     <div className="panel-head scoring-head"><div><h3>Registrer kast</h3><p>{inputMode === "sum" ? "Sum for tre piler" : `Per pil · sum ${dartTotal}`}{previewText}</p></div><div className="manual-mode-switch"><button className={inputMode === "sum" ? "active" : ""} disabled={busy} onClick={() => onMode("sum")}>Sum</button><button className={inputMode === "per_dart" ? "active" : ""} disabled={busy} onClick={() => onMode("per_dart")}>Per pil</button></div></div>
-    {inputMode === "sum" ? <><div className="score-display">{score || "0"}</div><div className="keypad">{keys.map((key) => <button key={key} className={key === "ok" ? "primary" : ""} disabled={busy} onClick={() => { if (key === "del") onScore(score.slice(0, -1)); else if (key === "ok") onSubmit(); else if (score.length < 3) onScore(score + key); }}>{key === "del" ? "⌫" : key === "ok" ? "Lagre" : key}</button>)}</div></> : <PerDartEntry darts={darts} multiplier={multiplier} total={dartTotal} busy={busy} onMultiplier={onMultiplier} onDart={onDart} onBack={onDartBack} onSubmit={onDartSubmit} />}
+    {inputMode === "sum" ? <><div className="score-display">{score || "0"}</div><div className="keypad">{keys.map((key) => <button key={key} className={key === "ok" ? "primary" : key === "del" ? "" : "numeric-key-v2"} disabled={busy} onClick={() => { if (key === "del") onScore(score.slice(0, -1)); else if (key === "ok") onSubmit(); else if (score.length < 3) onScore(score + key); }}>{key === "del" ? "⌫" : key === "ok" ? "Lagre" : key}</button>)}</div></> : <PerDartEntry darts={darts} multiplier={multiplier} total={dartTotal} busy={busy} onMultiplier={onMultiplier} onDart={onDart} onBack={onDartBack} onSubmit={onDartSubmit} />}
   </div>;
 }
 
@@ -1431,7 +1508,7 @@ function PerDartEntry({ darts, multiplier, total, busy, onMultiplier, onDart, on
   onBack: () => void;
   onSubmit: () => void;
 }) {
-  return <div className="manual-dart-entry"><div className="dart-summary-v2">{[0, 1, 2].map((index) => <div key={index}><span>Pil {index + 1}</span><strong>{manualDartLabel(darts[index])}</strong></div>)}<div className="dart-total-v2"><span>Sum</span><strong>{total}</strong></div></div><div className="dart-pick-area"><div className="multiplier-column">{(["S", "D", "T"] as Multiplier[]).map((value) => <button key={value} className={multiplier === value ? "active" : ""} disabled={busy} onClick={() => onMultiplier(value)}>{value}</button>)}</div><div className="number-grid-v2">{Array.from({ length: 20 }, (_, index) => index + 1).map((value) => <button key={value} disabled={busy || darts.length >= 3} onClick={() => onDart(value)}>{value}</button>)}<button disabled={busy || darts.length >= 3} onClick={() => onDart("BULL", "S")}>25</button><button disabled={busy || darts.length >= 3} onClick={() => onDart("BULL", "D")}>Bull</button><button disabled={busy || darts.length >= 3} onClick={() => onDart(0, "S")}>Miss</button></div></div><div className="dart-entry-actions"><button className="button secondary" disabled={busy || !darts.length} onClick={onBack}>⌫ Siste pil</button><button className="button save-visit-button" disabled={busy || !darts.length} onClick={onSubmit}>Lagre kast · {total}</button></div></div>;
+  return <div className="manual-dart-entry"><div className="dart-summary-v2">{[0, 1, 2].map((index) => <div key={index}><span>Pil {index + 1}</span><strong>{manualDartLabel(darts[index])}</strong></div>)}<div className="dart-total-v2"><span>Sum</span><strong>{total}</strong></div></div><div className="dart-pick-area"><div className="multiplier-column">{(["S", "D", "T"] as Multiplier[]).map((value) => <button key={value} className={multiplier === value ? "active" : ""} disabled={busy} onClick={() => onMultiplier(value)}>{value}</button>)}</div><div className="number-grid-v2">{Array.from({ length: 20 }, (_, index) => index + 1).map((value) => <button className="numeric-key-v2" key={value} disabled={busy || darts.length >= 3} onClick={() => onDart(value)}>{value}</button>)}<button className="numeric-key-v2" disabled={busy || darts.length >= 3} onClick={() => onDart("BULL", "S")}>25</button><button disabled={busy || darts.length >= 3} onClick={() => onDart("BULL", "D")}>Bull</button><button disabled={busy || darts.length >= 3} onClick={() => onDart(0, "S")}>Miss</button></div></div><div className="dart-entry-actions"><button className="button secondary" disabled={busy || !darts.length} onClick={onBack}>⌫ Siste pil</button><button className="button save-visit-button" disabled={busy || !darts.length} onClick={onSubmit}>Lagre kast · {total}</button></div></div>;
 }
 
 function dartLabel(dart?: ScoliaDart | null): string {
@@ -1465,11 +1542,9 @@ function ScoliaScoreSurface({ pending, board, lastVisit, throwing }: { pending: 
 
 function PlayerTile({ player, active, showLegScores }: { player: PlayerScore; active: boolean; showLegScores: boolean }) {
   return <article className={`player-tile ${active ? "active" : ""}`} aria-current={active ? "true" : undefined}>
-    <p className={`turn-indicator ${active ? "" : "turn-indicator-idle"}`} aria-hidden={!active}><span className="turn-indicator-dot" aria-hidden="true" />{active ? "Kaster" : "\u00a0"}</p>
+    <p className={`turn-indicator ${active ? "" : "turn-indicator-idle"}`} aria-hidden={!active}><span className="turn-indicator-dot" aria-hidden="true" />{active ? "Din tur" : "\u00a0"}</p>
     <h2 title={player.display_name} aria-label={player.display_name}>{compactKioskPlayerName(player.display_name)}</h2>
     <div className="remaining">{player.remaining}</div>
     {showLegScores && <p className="player-leg-score">{Number(player.legs_won || 0)} {Number(player.legs_won || 0) === 1 ? "leg" : "legs"}</p>}
   </article>;
 }
-
-

@@ -202,8 +202,8 @@
 
 .kiosk-shell[data-kiosk-layout="scroll"] .versus {
   flex: 0 0 auto;
-  height: clamp(115px, 18dvh, 150px);
-  min-height: 115px;
+  height: clamp(145px, 20dvh, 170px);
+  min-height: 145px;
 }
 
 .kiosk-shell[data-kiosk-layout="scroll"] .score-entry {

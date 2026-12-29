@@ -26,7 +26,7 @@
   <link rel="stylesheet" href="./kiosk-state-actions.css?v=20261105-ui-cleanup-01">
   <link rel="stylesheet" href="./prod-test-entry.css?v=20260907-test-runtime-03">
   <link rel="stylesheet" href="./scolia-live-ux.css?v=20260907-test-runtime-03">
-  <link rel="stylesheet" href="./kiosk-fine-polish.css?v=20261212-touch-fast-08">
+  <link rel="stylesheet" href="./kiosk-fine-polish.css?v=20261229-turn-wheel-01">
   <link rel="stylesheet" href="../packages/ui-assets/blindleia-palette.css?v=20261212-blindleia-palette-01">
 </head>
 <body data-bd-theme="light">
@@ -95,7 +95,7 @@
         <div class="starting-player-picker" role="group" aria-label="Velg startspiller">
           <strong>Hvem starter?</strong>
           <div class="starter-methods" role="group" aria-label="Metode"><button type="button" data-starter-method="manual" aria-pressed="true">Velg selv</button><button type="button" data-starter-method="bull" aria-pressed="false">Bull-up</button><button type="button" data-starter-method="wheel" aria-pressed="false">Spin the wheel</button></div>
-          <div id="starterWheelPanel" class="starter-wheel-panel hidden"><div class="starter-wheel-frame"><i aria-hidden="true"></i><div id="starterWheel" class="starter-wheel" aria-hidden="true"><span>1</span><span>2</span></div></div><button id="spinStarterWheel" type="button">Spinn hjulet</button></div>
+          <div id="starterWheelPanel" class="starter-wheel-panel hidden"><div class="starter-wheel-frame"><i aria-hidden="true"></i><div id="starterWheel" class="starter-wheel" aria-hidden="true"><span>1</span><span>2</span></div></div></div>
           <div class="starter-players"><button type="button" data-starting-player="a" aria-pressed="false">Spiller 1</button><button type="button" data-starting-player="b" aria-pressed="false">Spiller 2</button></div>
           <small id="starterHelp" aria-live="polite">Velg hvem som starter.</small>
         </div>
@@ -105,7 +105,7 @@
       <section id="matchState" class="match-layout hidden">
         <section class="scoreboard">
           <div id="playerABox" class="player-card">
-            <span id="playerATurn" class="throw-marker">Kaster</span>
+            <span id="playerATurn" class="throw-marker">Din tur</span>
             <h2 id="playerAName">—</h2>
             <div id="playerARemaining" class="remaining">501</div>
             <div id="playerALegs" class="legs">0 legs</div>
@@ -117,7 +117,7 @@
             <button id="undoButton" class="ghost-button" type="button">Angre siste kast</button>
           </div>
           <div id="playerBBox" class="player-card">
-            <span id="playerBTurn" class="throw-marker">Kaster</span>
+            <span id="playerBTurn" class="throw-marker">Din tur</span>
             <h2 id="playerBName">—</h2>
             <div id="playerBRemaining" class="remaining">501</div>
             <div id="playerBLegs" class="legs">0 legs</div>
@@ -183,7 +183,7 @@
   <script src="../packages/ui-assets/player-avatar.js?v=20261221-player-photos-01"></script>
   <script src="./realtime-refresh-compat.js?v=20260913-node-polling-01"></script>
   <script src="./direct-test-handoff.js?v=20260907-test-runtime-03"></script>
-  <script src="./app.js?v=20261212-touch-fast-08"></script>
+  <script src="./app.js?v=20261229-turn-wheel-01"></script>
   <script src="./pairing-runtime.js?v=20260907-test-runtime-03"></script>
   <script src="./pairing-canonical-link.js?v=20260907-test-runtime-03"></script>
   <script src="./operations-runtime.js?v=20261211-start-advance-04"></script>

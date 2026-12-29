@@ -239,10 +239,8 @@ function renderAssigned() {
   document.querySelectorAll("[data-starter-method]").forEach(button => { button.setAttribute("aria-pressed", String(button.dataset.starterMethod === state.starterMethod)); button.disabled = state.mutating || state.starterSpinning; button.classList.toggle("hidden", button.dataset.starterMethod === "bull" && !isManual()); });
   const wheel = document.getElementById("starterWheelPanel");
   if (wheel) wheel.classList.toggle("hidden", state.starterMethod !== "wheel");
-  const wheelButton = document.getElementById("spinStarterWheel");
-  if (wheelButton) wheelButton.disabled = state.starterSpinning || state.mutating;
   const help = document.getElementById("starterHelp");
-  if (help) help.textContent = state.starterSpinning ? "Hjulet spinner …" : state.selectedStarter ? `${String(match.player_a.id) === state.selectedStarter ? match.player_a.display_name : match.player_b.display_name} starter` : state.starterMethod === "bull" ? "Kast mot bull, og velg spilleren som kommer nærmest." : state.starterMethod === "wheel" ? "Spinn hjulet for å trekke startspilleren." : "Velg hvem som starter.";
+  if (help) help.textContent = state.starterSpinning ? "Hjulet spinner …" : state.selectedStarter ? `${String(match.player_a.id) === state.selectedStarter ? match.player_a.display_name : match.player_b.display_name} starter` : state.starterMethod === "bull" ? "Kast mot bull, og velg spilleren som kommer nærmest." : state.starterMethod === "wheel" ? "Trykk på Spin the wheel for å trekke startspilleren." : "Velg hvem som starter.";
   el.startMatchButton.disabled = state.mutating || state.starterSpinning || !state.selectedStarter; renderSettings();
 }
 function renderVisits() {
@@ -387,11 +385,13 @@ function chooseStarterMethod(method) {
   state.starterMethod = method;
   state.selectedStarter = null;
   renderAssigned();
+  if (method === "wheel") spinStarterWheel();
 }
 function spinStarterWheel() {
   const match = currentMatch();
-  if (!match || state.mutating || state.starterSpinning || state.starterMethod !== "wheel") return;
+  if (!match || match.status !== "assigned" || state.mutating || state.starterSpinning || state.starterMethod !== "wheel") return;
   const matchId = String(match.id);
+  const kioskCode = state.kioskCode;
   const wheel = document.getElementById("starterWheel");
   if (!wheel) return;
   const random = globalThis.crypto?.getRandomValues ? globalThis.crypto.getRandomValues(new Uint32Array(1))[0] : Math.floor(Math.random() * 2 ** 32);
@@ -400,15 +400,22 @@ function spinStarterWheel() {
   state.starterSpinning = true;
   const target = chooseA ? 270 : 90;
   const previousAngle = state.starterSpinAngle || 0;
-  state.starterSpinAngle = previousAngle + 1440 + ((target - previousAngle % 360 + 360) % 360);
-  wheel.style.transform = `rotate(${state.starterSpinAngle}deg)`;
+  state.starterSpinAngle = previousAngle + 720 + ((target - previousAngle % 360 + 360) % 360);
+  // The wheel can be hidden before choosing the method. Paint the starting angle
+  // first so the first press visibly animates instead of jumping to the winner.
+  wheel.style.transition = "none";
+  wheel.style.transform = `rotate(${previousAngle}deg)`;
   renderAssigned();
+  void wheel.offsetWidth;
+  wheel.style.transition = "";
+  wheel.style.transform = `rotate(${state.starterSpinAngle}deg)`;
   window.setTimeout(() => {
-    if (String(currentMatch()?.id) !== matchId || currentMatch()?.status !== "assigned") return;
+    if (state.kioskCode !== kioskCode || String(currentMatch()?.id) !== matchId || currentMatch()?.status !== "assigned") return;
     state.starterSpinning = false;
     state.selectedStarter = String((chooseA ? match.player_a : match.player_b).id);
     renderAssigned();
-  }, 1250);
+    void startMatch().catch(error => showToast(error.message));
+  }, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 400 : 2450);
 }
 async function startMatch() {
   if (hasPendingVisits() || state.mutating || state.starterSpinning) return;
@@ -865,7 +872,6 @@ function bindEvents() {
   el.newPairingButton.addEventListener("click", () => ensurePairingRequest({ forceNew: true }).then(() => startPolling()).catch((error) => showToast(error.message)));
   document.querySelectorAll("[data-starting-player]").forEach(button => button.addEventListener("click", () => { const match = currentMatch(); if (!match || state.mutating || state.starterSpinning) return; state.selectedStarter = String((button.dataset.startingPlayer === "a" ? match.player_a : match.player_b).id); renderAssigned(); }));
   document.querySelectorAll("[data-starter-method]").forEach(button => button.addEventListener("click", () => chooseStarterMethod(button.dataset.starterMethod)));
-  document.getElementById("spinStarterWheel")?.addEventListener("click", spinStarterWheel);
   el.startMatchButton.addEventListener("click", () => startMatch().catch((error) => showToast(error.message)));
   el.undoButton.addEventListener("click", () => undo().catch((error) => showToast(error.message)));
   el.sumModeButton.addEventListener("click", () => { state.inputMode = "sum"; localStorage.setItem("bd:kioskInputMode", state.inputMode); renderInput(); });

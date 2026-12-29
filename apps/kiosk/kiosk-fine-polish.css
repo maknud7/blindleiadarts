@@ -41,34 +41,46 @@ body.kiosk-fine-polish.kiosk-ux-v2 .player-card.active::after {
 }
 
 body.kiosk-fine-polish.kiosk-ux-v2 .player-card.active {
-  border-color: #16a34a !important;
-  background: #f3fcf6 !important;
-  box-shadow: inset 0 0 0 1px rgba(22, 163, 74, .22), 0 0 0 2px rgba(22, 163, 74, .10) !important;
+  border-color: #075333 !important;
+  background: #08643e !important;
+  box-shadow: inset 0 0 0 2px #34c985 !important;
+  color: #fff !important;
 }
 
-body.kiosk-fine-polish.kiosk-ux-v2 .player-card .throw-marker {
-  display: none !important;
+/* A full-width turn label replaces the little corner badge. The reserved row
+ * stays the same on both cards, including when the hidden DOM marker changes. */
+body.kiosk-fine-polish.kiosk-ux-v2 #matchState .player-card {
+  grid-template-rows: 24px minmax(0, auto) minmax(0, 1fr);
 }
-
-body.kiosk-fine-polish.kiosk-ux-v2 .player-card.active .throw-marker:not(.hidden) {
-  position: absolute;
-  top: 8px;
-  right: 9px;
-  z-index: 2;
-  display: inline-flex !important;
-  align-items: center;
+body.kiosk-fine-polish.kiosk-ux-v2 #matchState .player-card .throw-marker {
+  position: static;
+  display: flex !important;
+  width: 100%;
   min-height: 24px;
-  padding: 4px 9px;
-  border: 1px solid rgba(22, 163, 74, .34);
-  border-radius: 999px;
-  background: #16a34a;
-  color: #fff;
-  font-size: clamp(9px, 1.55vw, 11px);
+  padding: 2px 4px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: #fff;
+  color: #075333;
+  font-size: clamp(14px, 2.5vw, 19px);
   line-height: 1;
   font-weight: 950;
-  letter-spacing: .03em;
+  letter-spacing: .06em;
   text-transform: uppercase;
-  white-space: nowrap;
+  visibility: hidden;
+}
+body.kiosk-fine-polish.kiosk-ux-v2 #matchState .player-card.active .throw-marker:not(.hidden) {
+  visibility: visible;
+}
+body.kiosk-fine-polish.kiosk-ux-v2 #matchState .player-card.active h2,
+body.kiosk-fine-polish.kiosk-ux-v2 #matchState .player-card.active .remaining,
+body.kiosk-fine-polish.kiosk-ux-v2 #matchState .player-card.active .legs {
+  color: #fff !important;
+}
+body.kiosk-fine-polish.kiosk-ux-v2 #matchState .player-card h2 {
+  padding-inline: 0 !important;
 }
 
 body.kiosk-fine-polish.kiosk-ux-v2 .player-card h2 {
@@ -244,4 +256,29 @@ body.kiosk-ux-v2 :is(#manualScoring,#assignedState,#checkoutDialog,#kioskMatchCo
 body.kiosk-ux-v2 :is(#manualScoring,#assignedState,#checkoutDialog,#kioskMatchCompletionOverlay) button:not(:disabled):active {
   filter: brightness(.87);
   transform: translateY(1px);
+}
+
+/* Distance readability: enlarge only digits, leaving button sizes and actions intact. */
+body.kiosk-fine-polish.kiosk-ux-v2 #matchState .keypad button[data-key]:not([data-key="del"]):not([data-key="ok"]) {
+  font-size: clamp(26px, 5vw, 36px) !important;
+}
+body.kiosk-fine-polish.kiosk-ux-v2 #matchState .number-grid button {
+  font-size: clamp(22px, 4.4vw, 30px) !important;
+}
+body.kiosk-fine-polish.kiosk-ux-v2 #matchState .special-grid button[data-special="bull"] {
+  font-size: clamp(22px, 4.4vw, 30px) !important;
+}
+body.kiosk-fine-polish .starter-wheel {
+  transition: transform 2.4s cubic-bezier(.15,.65,.13,1);
+}
+@media (prefers-reduced-motion: reduce) {
+  body.kiosk-fine-polish .starter-wheel { transition-duration: .1s; }
+}
+@media (max-height: 790px) {
+  body.kiosk-fine-polish.kiosk-ux-v2 #matchState .player-card {
+    padding-block: 4px !important;
+  }
+  body.kiosk-fine-polish.kiosk-ux-v2 #matchState .player-card .remaining {
+    font-size: clamp(44px, 9vw, 60px) !important;
+  }
 }
