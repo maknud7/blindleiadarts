@@ -386,3 +386,94 @@
 .scolia-darts-v2>button{display:grid;justify-items:center;align-content:center;gap:4px;min-height:80px;border:2px solid #94a3b8;border-radius:12px;background:var(--panel,#fff);color:inherit;font:inherit;cursor:pointer}
 .scolia-darts-v2>button strong{font-size:clamp(24px,4vw,48px);font-weight:900}
 .scolia-sector-select{display:block;width:100%;padding:12px;border:1px solid #94a3b8;border-radius:10px;font-size:26px}
+
+
+/* Checkout is a presentation state, never a scoring mutation. It starts on
+ * the winning realtime dart and ends only after the canonical result catches up.
+ * The button remains reachable on narrow portrait kiosk screens. */
+.scolia-game-shot-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: max(14px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    max(14px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  background: rgba(3, 25, 45, .88);
+  color: #fff;
+}
+.scolia-game-shot-card {
+  position: relative;
+  width: min(620px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  border: 2px solid #9cf3ba;
+  border-radius: 24px;
+  background: linear-gradient(160deg, #087348 0%, #04402c 70%, #072f34 100%);
+  text-align: center;
+  box-shadow: 0 20px 75px rgba(0, 0, 0, .35);
+  padding: clamp(16px, 3vw, 30px);
+}
+.scolia-game-shot-kicker {
+  display: block;
+  color: #caf7d8;
+  font-size: clamp(13px, 2vw, 19px);
+  font-weight: 900;
+  letter-spacing: .2em;
+}
+.scolia-game-shot-card h1 {
+  margin: 7px 0 4px;
+  color: #fff;
+  font-size: clamp(40px, 10vw, 88px);
+  font-weight: 1000;
+  line-height: 1;
+  letter-spacing: -.05em;
+}
+.scolia-game-shot-card h2 {
+  margin: 10px 0 6px;
+  color: #fff;
+  font-size: clamp(21px, 4.5vw, 36px);
+  line-height: 1.2;
+}
+.scolia-game-shot-card p {
+  margin: 10px auto;
+  color: #e8fff1;
+  font-size: clamp(13px, 2.3vw, 17px);
+  line-height: 1.35;
+}
+.scolia-game-shot-actions {
+  display: grid;
+  justify-content: center;
+  gap: 7px;
+  margin: 16px auto 8px;
+}
+.scolia-game-shot-actions .button {
+  min-width: min(260px, 78vw);
+  min-height: 52px;
+  background: #fff;
+  color: #063b2a;
+}
+.scolia-game-shot-actions .button:disabled {
+  opacity: .6;
+}
+.scolia-game-shot-pending {
+  font-size: 12px;
+  color: #e7f4e8;
+}
+.scolia-game-shot-progress {
+  display: block;
+  height: 4px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, .35);
+  margin: 12px auto 0;
+  width: 70%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .scolia-game-shot-card {
+    animation: scolia-game-shot-appear .24s ease-out both;
+  }
+  @keyframes scolia-game-shot-appear {
+    from { opacity: 0; transform: scale(.96); }
+    to { opacity: 1; transform: scale(1); }
+  }
+}

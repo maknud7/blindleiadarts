@@ -251,6 +251,9 @@ export class MySqlCanonicalScoringRepository {
       if (match === null) {
         return { kind: "no_visit" };
       }
+      if (command.expected_match_id && match.id !== command.expected_match_id) {
+        throw new DomainValidationError("match_changed", "En annen kamp er startet. Oppdater terminalen før du angrer.", 409);
+      }
 
       const reopening = match.status === "completed";
       if (reopening && this.results) await this.results.beforeUndo(transaction,command.kiosk_id);

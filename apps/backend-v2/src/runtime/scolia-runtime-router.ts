@@ -191,7 +191,12 @@ export class ScoliaRuntimeRouter {
       return ok(await this.processor.recordScoliaVisit(paired.kiosk_id, await readJsonObject(request)));
     }
     if (action === "undo") {
+      const body = await readJsonObject(request);
+      const expectedMatchId = optionalId(body.expected_match_id);
       const state = await this.kioskUiState(paired.club_id, paired.kiosk_id);
+      if (state.match_id !== null && expectedMatchId !== null && state.match_id !== expectedMatchId) {
+        throw new DomainValidationError("match_changed", "Kampen er endret. Oppdater terminalen før du angrer.", 409);
+      }
       const buffer = objectValue(state.board.buffer);
       const darts = Array.isArray(buffer.darts) ? buffer.darts : [];
       if (darts.length > 0) {
@@ -205,16 +210,24 @@ export class ScoliaRuntimeRouter {
         });
       }
       if (state.match_id === null) {
-        throw new DomainValidationError("active_match_required", "Det finnes ingen aktiv kamp å angre i.", 409);
+        // Checkout completed the whole match. Permit a short, explicitly
+        // identified reversal before a different match starts on this kiosk.
+        if (!expectedMatchId || !await this.commands.canUndoRecentCompletedCheckout(
+          paired.club_id, paired.kiosk_id, expectedMatchId,
+        )) {
+          throw new DomainValidationError("completed_checkout_undo_unavailable",
+            "Kampen kan ikke lenger gjenåpnes fra denne terminalen.", 409);
+        }
+      } else {
+        const latest = state.latest_canonical_visit;
+        if (latest === null) {
+          throw new DomainValidationError("visit_not_found", "Det finnes ikke noe kast å angre.", 409);
+        }
+        if (latest.source !== "scolia") {
+          throw new DomainValidationError("latest_visit_not_scolia", "Siste kast ble ikke registrert av Scolia og kan ikke angres fra Scolia-knappen.", 409);
+        }
       }
-      const latest = state.latest_canonical_visit;
-      if (latest === null) {
-        throw new DomainValidationError("visit_not_found", "Det finnes ikke noe kast å angre.", 409);
-      }
-      if (latest.source !== "scolia") {
-        throw new DomainValidationError("latest_visit_not_scolia", "Siste kast ble ikke registrert av Scolia og kan ikke angres fra Scolia-knappen.", 409);
-      }
-      await this.processor.undoCanonicalVisit(paired.kiosk_id);
+      await this.processor.undoCanonicalVisit(paired.kiosk_id, expectedMatchId ?? state.match_id);
       await this.kioskRuntime.resetPhase(paired.club_id, paired.kiosk_id);
       const reset = await this.commands.queueCommand(paired.club_id, paired.kiosk_id, "RESET_PHASE", {}, null);
       const fresh = await this.kioskUiState(paired.club_id, paired.kiosk_id);

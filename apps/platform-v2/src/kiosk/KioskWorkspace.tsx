@@ -6,6 +6,7 @@ import { useScoliaRuntime, type ScoliaDart, type ScoliaLastVisit, type ScoliaRun
 import { useScoliaRealtimeInput, type ScoliaRealtimeMessage } from "./useScoliaRealtimeInput";
 import { useKioskViewportSafety } from "./useKioskViewportSafety";
 import { scoliaCheckoutSuggestion } from "./scoliaCheckout";
+import { gameShotCanRevealResult, remainingGameShotHoldMs } from "./scoliaGameShot";
 
 type PairingCreateResponse = { request: { request_code: string; expires_at?: string | null } };
 type PairingStatusResponse = { status: string; kiosk?: { code?: string; name?: string }; snapshot?: KioskSnapshot | null };
@@ -73,6 +74,21 @@ type CompletionState = {
   reservation: MatchReservation | null;
   remainingSeconds: number;
   confirmed: boolean;
+};
+
+// Immediate Scolia checkout is a PREVIEW. Canonical scoring only advances after
+// TAKEOUT_FINISHED, in event order. Keep the celebration visible for at least
+// three seconds AND until the server has confirmed the leg/match result.
+type ScoliaGameShot = {
+  matchId: number;
+  legNumber: number;
+  playerId: number;
+  playerName: string;
+  isMatchShot: boolean;
+  startedAt: number;
+  takeoutSeen: boolean;
+  canonicalConfirmed: boolean;
+  holdElapsed: boolean;
 };
 
 function text(error: unknown): string { return error instanceof Error ? error.message : "Ukjent feil"; }
@@ -309,6 +325,8 @@ export function KioskWorkspace() {
   const [scoliaTurnActive, setScoliaTurnActive] = useState(false);
   const [scoliaRealtimeDarts, setScoliaRealtimeDarts] = useState<ManualDart[]>([]);
   const [scoliaRealtimeSeen, setScoliaRealtimeSeen] = useState(false);
+  const [gameShot, setGameShot] = useState<ScoliaGameShot | null>(null);
+  const [gameShotUndoBusy, setGameShotUndoBusy] = useState(false);
   const mounted = useRef(true);
   const snapshotRef = useRef<KioskSnapshot | null>(null);
   const scoliaTurnRef = useRef<ScoliaRealtimeTurn | null>(null);
@@ -402,6 +420,28 @@ export function KioskWorkspace() {
       setScoliaRealtimeSeen(true);
       setScoliaTurnActive(true);
       setScoliaRealtimeDarts(nextTurn.darts);
+      const preview = manualRemainingPreview(
+        { ...player, remaining: nextTurn.startedRemaining },
+        "per_dart", "", nextTurn.darts,
+      );
+      if (preview?.state === "checkout") {
+        const legsToWin = Math.floor(Number(activeMatch.best_of_legs || 1) / 2) + 1;
+        setGameShot({
+          matchId: nextTurn.matchId,
+          legNumber: Number(activeMatch.current_leg || 1),
+          playerId: nextTurn.playerId,
+          playerName: nextTurn.playerName,
+          isMatchShot: Number(player.legs_won || 0) + 1 >= legsToWin,
+          startedAt: Date.now(),
+          takeoutSeen: false,
+          canonicalConfirmed: false,
+          holdElapsed: false,
+        });
+      } else {
+        // A corrected throw may remove the checkout: do not celebrate stale state.
+        setGameShot(current => current?.matchId === nextTurn.matchId
+          && current.playerId === nextTurn.playerId && !current.takeoutSeen ? null : current);
+      }
       return;
     }
 
@@ -425,6 +465,24 @@ export function KioskWorkspace() {
     const total = turn.darts.reduce((sum, dart) => sum + manualDartScore(dart), 0);
     stateMutationEpochRef.current += 1;
     const optimistic = optimisticManualSnapshot(current, "per_dart", total, turn.darts);
+    const wasCheckout = manualRemainingPreview(
+      { ...player, remaining: turn.startedRemaining }, "per_dart", "", turn.darts,
+    )?.state === "checkout";
+    if (wasCheckout) {
+      const legsToWin = Math.floor(Number(activeMatch.best_of_legs || 1) / 2) + 1;
+      setGameShot(previous => ({
+        matchId: turn.matchId,
+        legNumber: Number(activeMatch.current_leg || 1),
+        playerId: turn.playerId,
+        playerName: turn.playerName,
+        isMatchShot: Number(player.legs_won || 0) + 1 >= legsToWin,
+        startedAt: previous?.matchId === turn.matchId && previous.playerId === turn.playerId
+          ? previous.startedAt : Date.now(),
+        takeoutSeen: true,
+        canonicalConfirmed: false,
+        holdElapsed: false,
+      }));
+    }
     snapshotRef.current = optimistic;
     skipNextThrowingReset.current = true;
     setSnapshot(optimistic);
@@ -482,7 +540,22 @@ export function KioskWorkspace() {
           for (let i = pending.length - 1; i >= 0; i--) {
             if (scoliaSnapshotMatches(data, pending[i]!.snapshot)) { confirmed = i; break; }
           }
-          if (confirmed >= 0) pending.splice(0,confirmed+1);
+          if (confirmed >= 0) {
+            // This is a *real GET /state* matching the optimistic post-takeout
+            // result. Never treat the locally advanced snapshot as confirmation.
+            setGameShot(shot => {
+              if (!shot?.takeoutSeen || shot.canonicalConfirmed) return shot;
+              const canonical = data.match;
+              const legAdvanced = canonical && Number(canonical.id) === shot.matchId
+                && Number(canonical.current_leg || 1) > shot.legNumber
+                && Number((Number(canonical.player_a.id) === shot.playerId
+                  ? canonical.player_a : canonical.player_b).legs_won || 0) > 0;
+              const matchFinished = shot.isMatchShot &&
+                (!canonical || (Number(canonical.id) === shot.matchId && canonical.status === "completed"));
+              return legAdvanced || matchFinished ? { ...shot, canonicalConfirmed: true } : shot;
+            });
+            pending.splice(0,confirmed+1);
+          }
           if (pending.length && Date.now()-pending[0]!.at < 30000) { setScoliaPendingCount(pending.length); return; }
           if (pending.length) { pending.length=0; setScoliaRealtimeSeen(false); if(data.match?.status==="in_progress") setCompletion(null); }
           setScoliaPendingCount(0);
@@ -531,6 +604,28 @@ export function KioskWorkspace() {
     setScoliaRealtimeDarts([]);
     setScoliaRealtimeSeen(false);
   }, [kioskCode, match?.id, effectiveScoringMode]);
+
+  useEffect(() => {
+    setGameShot(null);
+  }, [kioskCode, effectiveScoringMode]);
+  useEffect(() => {
+    if (match?.id) setGameShot(shot => shot && shot.matchId !== Number(match.id) ? null : shot);
+  }, [match?.id]);
+
+  // The animation never drives a score mutation. The canonical event processor
+  // advances the leg, then the GET /state confirmation allows this view to leave.
+  useEffect(() => {
+    if (!gameShot || gameShot.holdElapsed) return;
+    const remainingMs = remainingGameShotHoldMs(gameShot.startedAt, Date.now());
+    const timer = window.setTimeout(() => setGameShot(current =>
+      current?.matchId === gameShot.matchId
+      && current.legNumber === gameShot.legNumber
+      && current.startedAt === gameShot.startedAt
+        ? { ...current, holdElapsed: true } : current), remainingMs);
+    return () => window.clearTimeout(timer);
+  }, [gameShot?.matchId, gameShot?.legNumber, gameShot?.startedAt, gameShot?.holdElapsed]);
+
+
   useEffect(() => {
     if (!scolia.fallbackActive || !kioskCode) return;
     let cancelled = false;
@@ -757,6 +852,74 @@ export function KioskWorkspace() {
       method: "POST", kioskToken,
       body: { starting_player_id: starterId, expected_match_id: expectedMatchId },
     }));
+  }
+
+  async function undoGameShot() {
+    const shot = gameShot;
+    if (!shot || !kioskCode || busy || gameShotUndoBusy || scoliaControlBusy.current) return;
+    if (shot.takeoutSeen && (!shot.canonicalConfirmed || scoliaPendingRef.current.length)) {
+      setError("Checkout-kastet må bekreftes av serveren før det kan angres.");
+      return;
+    }
+    if (!shot.takeoutSeen) {
+      const liveTurn = scoliaTurnRef.current;
+      if (!liveTurn || liveTurn.matchId !== shot.matchId || liveTurn.playerId !== shot.playerId || !liveTurn.darts.length) {
+        setError("Kastserien har endret seg. Oppdater status før du angrer.");
+        return;
+      }
+    } else if (!window.confirm("Angre checkout? Siste Scolia-kast fjernes fra kampresultatet, og samme leg gjenåpnes.")) {
+      return;
+    }
+
+    setGameShotUndoBusy(true);
+    scoliaControlBusy.current = true;
+    stateMutationEpochRef.current += 1;
+    try {
+      // The backend routes a non-finalized visit to DELETE_THROW, whereas a
+      // confirmed checkout must be undone in the canonical scoring transaction.
+      const undoRequest = () => api<{ action: string }>(
+        `/kiosks/${encodeURIComponent(kioskCode)}/scolia/undo`,
+        { method: "POST", kioskToken, body: { expected_match_id: shot.matchId } },
+      );
+      if (!shot.takeoutSeen) {
+        for (let attempt = 0; ; attempt += 1) {
+          try { await undoRequest(); break; }
+          catch (cause) {
+            if (attempt >= 5 || !(cause instanceof ApiError) || cause.status !== 409
+              || !["scolia_no_buffered_throw", "scolia_buffer_not_ready"].includes(cause.code)) throw cause;
+            await new Promise(resolve => window.setTimeout(resolve, 300));
+          }
+        }
+        const live = scoliaTurnRef.current;
+        if (live && live.matchId === shot.matchId && live.playerId === shot.playerId) {
+          const next = { ...live, darts: live.darts.slice(0, -1),
+            sourceTokens: live.sourceTokens.slice(0, -1), bridgeSequences: live.bridgeSequences.slice(0, -1) };
+          scoliaTurnRef.current = next;
+          setScoliaRealtimeDarts(next.darts);
+          setScoliaTurnActive(next.darts.length > 0);
+        }
+      } else {
+        await undoRequest();
+        scoliaTurnRef.current = null;
+        scoliaPendingRef.current = [];
+        setScoliaPendingCount(0);
+        setScoliaRealtimeSeen(false);
+        setScoliaRealtimeDarts([]);
+        setScoliaTurnActive(false);
+        setCompletion(null);
+        const fresh = await api<KioskSnapshot>(`/kiosks/${encodeURIComponent(kioskCode)}/state`, { kioskToken });
+        snapshotRef.current = fresh;
+        setSnapshot(fresh);
+        resetInput();
+      }
+      setGameShot(null);
+      setError("");
+    } catch (cause) {
+      setError(`Kunne ikke angre Game Shot: ${text(cause)}`);
+    } finally {
+      scoliaControlBusy.current = false;
+      setGameShotUndoBusy(false);
+    }
   }
 
   async function undo() {
@@ -1329,12 +1492,21 @@ export function KioskWorkspace() {
       {view === "test-chooser" && <TestChooser boards={testBoards} busy={busy} onChoose={selectTestBoard} onExit={() => void leaveTestMode()} />}
       {view === "pairing" && <PairingView code={pairingCode} expires={pairingExpires} busy={busy} onNew={() => void createPairing(true)} />}
       {view === "idle" && kiosk && <div className="kiosk-hero"><span className="pill good"><span className="dot" />Klar</span><p>{kiosk.club?.name || "Blindleia Dartklubb"}</p><h1>Skive {kiosk.board_number}</h1>{snapshot?.active_tournament?.name ? <><span className="pill">{snapshot.active_tournament.name}</span><p>Venter på kamp i aktiv turnering</p></> : <><span className="pill">Ingen aktiv turnering</span><p>Skiva er klar, men er ikke med i en aktiv turnering akkurat nå.</p></>}</div>}
-      {view === "completed" && completion && kiosk && <CompletionView completion={completion} board={kiosk.board_number} busy={busy || nextMatchBusy.current} onNext={() => void finishCompletion(true)} />}
+      {view === "completed" && completion && kiosk && <CompletionView completion={completion} board={kiosk.board_number} busy={busy || nextMatchBusy.current}
+        onNext={() => void finishCompletion(true)}
+        onUndo={gameShot?.matchId === completion.matchId && gameShot.canonicalConfirmed ? () => void undoGameShot() : undefined} />}
       {view === "assigned" && match && kiosk && <AssignedView key={String(match.id)} match={match} board={kiosk.board_number} busy={busy} onStart={startMatch} />}
       {view === "match" && match && kiosk && <MatchView match={match} board={kiosk.board_number} scoringMode={effectiveScoringMode} scoliaConnected={Boolean(scolia.automatic && scolia.available)} scoliaBoard={scoliaRealtimeSeen ? { ...(scolia.board || {}), buffer: { match_id: Number(match.id), player_id: Number(match.current_player_id), darts: scoliaRealtimeDarts } } as ScoliaRuntimeBoard : scolia.board} lastScoliaVisit={null} inputMode={inputMode} multiplier={multiplier} darts={darts} score={score} busy={busy || Boolean(scolia.busy) || Boolean(manualQueueError)} manualQueueDepth={manualQueueDepth+scoliaPendingCount} onMode={setManualMode} onMultiplier={setMultiplier} onDart={addDart} onDartBack={() => setDarts((current) => current.slice(0, -1))} onDartSubmit={() => void submitDartVisit()} onScore={setScore} onSubmit={submitScore} onUndo={() => void undo()} onEditVisit={openVisitEditor} visitEditingAllowed={!scoliaTurnActive && !scoliaPendingCount} onCorrectDart={openDartEditor} />}
     </section></main>
 
     {settingsOpen && <SettingsDialog onChangeScoliaMode={scoliaConfigured && !scolia.leasePending ? () => void changeScoliaMode() : undefined} fallbackActive={scolia.fallbackActive} scoliaAvailable={scolia.available} onResetScoliaPhase={view === "match" && scolia.automatic && scolia.available ? () => void scolia.resetPhase() : undefined} scoliaBusy={Boolean(scolia.busy)} scoliaStatus={scoliaConfigured ? (scolia.available ? (scolia.board?.physical_board_status || scolia.board?.board_status || "Online") : "Ikke tilkoblet") : undefined} isTest={effectiveTestMode} hasKiosk={Boolean(kioskCode)} busy={busy} safeLayout={safeLayout} onToggleSafeLayout={() => { const next = !safeLayout; setSafeLayout(next); write("kioskSafeLayout", next ? "1" : null); }} manualQueueDepth={manualQueueDepth} manualQueueError={manualQueueError} onRefreshStatus={() => void refreshManualStatus()} onClose={() => setSettingsOpen(false)} onReload={() => window.location.reload()} onReset={() => void resetTerminal()} onExitTest={() => void leaveTestMode()} />}
+
+    {gameShot && !gameShotCanRevealResult(gameShot)
+      && !dartEdit && (view === "match" || view === "completed") && !scolia.fallbackActive && <GameShotOverlay
+      shot={gameShot}
+      busy={gameShotUndoBusy || busy}
+      onUndo={() => void undoGameShot()}
+    />}
 
     {checkoutScore !== null && <div className="login-shell kiosk-dialog-overlay"><div className="login-card kiosk-dialog-card" role="dialog" aria-modal="true" aria-label="Antall checkout-piler"><span className="pill good">Checkout · {checkoutScore}</span><h1>Hvor mange piler?</h1><p>Velg antall piler som faktisk ble kastet. Denne summen krever minst {minimumCheckoutDarts(checkoutScore)} {minimumCheckoutDarts(checkoutScore) === 1 ? "pil" : "piler"}. Ved «Per pil» registreres antallet automatisk.</p><div className="grid three">{[1, 2, 3].map((used) => <button key={used} className="button" disabled={busy || used < minimumCheckoutDarts(checkoutScore)} title={used < minimumCheckoutDarts(checkoutScore) ? "Umulig checkout med så få piler" : undefined} onClick={() => submitSumVisit(checkoutScore, used)}>{used} pil{used > 1 ? "er" : ""}</button>)}</div><button className="button secondary" onClick={() => setCheckoutScore(null)}>Avbryt</button></div></div>}
 
@@ -1423,11 +1595,12 @@ function PairingView({ code, expires, busy, onNew }: { code: string; expires: st
   return <div className="kiosk-hero pairing-view"><span className="pill">Førstegangsoppsett</span><h2>Koble nettbrettet til riktig skive</h2>{code ? <><img src={qrUrl(code)} width="230" height="230" alt="QR-kode til Utstyr" /><div className="pair-code">{code}</div><p>Scan QR-koden med adminmobilen, eller skriv koden inne på skiva i Utstyr. Terminalen går videre automatisk.{expires ? ` Koden utløper ${new Date(String(expires).replace(" ", "T")).toLocaleTimeString("nb-NO", { hour: "2-digit", minute: "2-digit" })}.` : ""}</p></> : <p>Lager pairingkode …</p>}<button className="button secondary" disabled={busy} onClick={onNew}>Lag ny kode</button></div>;
 }
 
-function CompletionView({ completion, board, busy, onNext }: {
+function CompletionView({ completion, board, busy, onNext, onUndo }: {
   completion: CompletionState;
   board: number;
   busy: boolean;
   onNext: () => void;
+  onUndo?: () => void;
 }) {
   const local = completion.localMatch;
   const server = completion.serverMatch;
@@ -1449,6 +1622,7 @@ function CompletionView({ completion, board, busy, onNext }: {
       </div>
       {next ? <div className="notice"><strong>Neste kamp</strong><span>{next.player_a_name || "Spiller"} – {next.player_b_name || "Spiller"} · {next.round_label || next.bracket_label || "Kamp"}</span></div> : <p>Skiva følger kampkøen og klargjør neste kvalifiserte kamp.</p>}
       <p role="status" aria-live="polite">{completion.confirmed ? `Neste kamp vises om ${completion.remainingSeconds} sek` : "Resultatet er ikke bekreftet av serveren. Skiva blir på denne kampen til lagringen er kontrollert."}</p>
+      {onUndo && <button className="button secondary" disabled={busy || !completion.confirmed} onClick={onUndo}>Angre Game Shot · gjenåpne kampen</button>}
       <button className="button start-match-button" disabled={busy || !completion.confirmed} onClick={onNext}>Vis neste kamp nå</button>
     </div>
   </div>;
@@ -1545,6 +1719,38 @@ function AssignedView({ match, board, busy, onStart }: {
       locked.current = true;
       void start(selected);
     }}>{starting || busy ? "Starter …" : "Start kamp"}</button>
+  </div>;
+}
+
+function GameShotOverlay({ shot, busy, onUndo }: {
+  shot: ScoliaGameShot;
+  busy: boolean;
+  onUndo: () => void;
+}) {
+  const confirmed = shot.takeoutSeen && shot.canonicalConfirmed;
+  const isPending = shot.takeoutSeen && !shot.canonicalConfirmed;
+  const detail = !shot.takeoutSeen
+    ? "Checkout registrert · ta ut pilene for å bekrefte"
+    : isPending
+      ? "Pilene er tatt ut · venter på bekreftelse fra serveren"
+      : shot.isMatchShot
+        ? "Kampen er avgjort · viser sluttresultatet"
+        : "Leg vunnet · neste leg starter automatisk";
+  return <div className="scolia-game-shot-overlay" role="status" aria-live="assertive">
+    <section className="scolia-game-shot-card">
+      <span className="scolia-game-shot-kicker">{shot.isMatchShot ? "MATCH SHOT" : `LEG ${shot.legNumber}`}</span>
+      <h1>GAME SHOT</h1>
+      <h2>{compactKioskPlayerName(shot.playerName)}</h2>
+      <p>{detail}</p>
+      <div className="scolia-game-shot-actions">
+        <button type="button" className="button secondary" onClick={onUndo}
+          disabled={busy || isPending}>
+          {shot.takeoutSeen ? "Angre Game Shot" : "Angre siste pil"}
+        </button>
+        {isPending && <span className="scolia-game-shot-pending">Angre åpnes når kastet er bekreftet.</span>}
+      </div>
+      <span className="scolia-game-shot-progress" aria-hidden="true" />
+    </section>
   </div>;
 }
 
