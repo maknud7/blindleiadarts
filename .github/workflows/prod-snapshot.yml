@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - develop
+      - ops/prod-snapshot-full-runtime-20261229
     paths:
       - '.github/prod-snapshot-request'
 

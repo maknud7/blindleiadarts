@@ -1,2 +1,3 @@
 create_fresh_prod_snapshot=YES
-purpose=emergency_prod_rollback_share_button_20261228
+purpose=full-runtime-rollout-20261229
+candidate_sha=bc74d51448d709c251dcf8851aced989047e2eeb
