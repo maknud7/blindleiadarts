@@ -1891,7 +1891,7 @@ function ScoliaScoreSurface({ pending, matchId, board, lastVisit, throwing, star
 function PlayerTile({ player, active, showLegScores, bust=false }: { player: PlayerScore; active: boolean; showLegScores: boolean; bust?:boolean }) {
   return <article className={`player-tile ${active ? "active" : ""}${bust?" scolia-bust":""}`} aria-current={active ? "true" : undefined}>
     <h2 title={player.display_name} aria-label={player.display_name}>{compactKioskPlayerName(player.display_name)}</h2>
-    <div className="remaining" aria-live="polite" aria-atomic="true">{player.remaining}</div>
+    <div className="remaining">{player.remaining}</div>
     {showLegScores && <p className="player-leg-score">{Number(player.legs_won || 0)} {Number(player.legs_won || 0) === 1 ? "leg" : "legs"}</p>}
   </article>;
 }
