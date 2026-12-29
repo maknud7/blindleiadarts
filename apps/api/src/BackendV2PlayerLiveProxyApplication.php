@@ -91,6 +91,7 @@ final class BackendV2PlayerLiveProxyApplication
         if ($path === '/v1/clubs') return true;
         if ($path === '/v1/public/check-in-display') return true;
         if (preg_match('#^/v1/public/clubs/[^/]+/live$#', $path) === 1) return true;
+        if (preg_match('#^/v1/public/clubs/[^/]+/live/score$#', $path) === 1) return true;
         if (preg_match('#^/v1/public/tournaments/\d+/live$#', $path) === 1) return true;
         if (preg_match('#^/v1/clubs/\d+/(?:dashboard|players|player-directory|elo|seasons|summaries)$#', $path) === 1) return true;
         if (preg_match('#^/v1/players/\d+/(?:profile|matches|elo-tournaments)$#', $path) === 1) return true;
