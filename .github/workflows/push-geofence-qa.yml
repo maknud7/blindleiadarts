@@ -38,7 +38,7 @@ jobs:
           php infra/sql/tests/test_geofence_migrations.php
       - name: Compile and test GPS, code attendance and push
         run: |
-          npm ci
+          npm install --no-package-lock --ignore-scripts
           npm run backend-v2:typecheck
           npm run backend-v2:build
           node --test apps/backend-v2/test/test-geofence.test.mjs apps/backend-v2/test/test-push.test.mjs apps/backend-v2/test/tournament-attendance.test.mjs apps/backend-v2/test/tournament-attendance-router.test.mjs apps/backend-v2/test/tournament-attendance-window.test.mjs apps/backend-v2/test/tournament-attendance-start-guard.test.mjs apps/backend-v2/test/tournament-link-v2.test.mjs
