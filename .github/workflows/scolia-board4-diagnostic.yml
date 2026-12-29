@@ -1,7 +1,7 @@
-name: Read-only Scolia board diagnostic
+name: Read-only Scolia event diagnostic
 on:
   push:
-    branches: [ops/scolia-board4-diagnostic-20261229]
+    branches: [ops/scolia-board4-events-20261229]
     paths: ['.github/workflows/scolia-board4-diagnostic.yml','scripts/scolia-board4-diagnostic.php']
 permissions:
   contents: read
