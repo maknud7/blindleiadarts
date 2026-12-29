@@ -21,7 +21,7 @@ try {
     $db->set_charset('utf8mb4');
     $sql = "SELECT k.id AS kiosk_id,k.board_number,k.scoring_mode,s.mode AS scolia_mode,
                    r.connection_state,r.board_status,r.board_phase,r.fallback_active,r.needs_reconciliation,
-                   r.last_bridge_heartbeat_at,r.last_event_at,r.last_disconnect_at,
+                   r.last_bridge_heartbeat_at,r.last_event_at,r.last_disconnect_at,r.last_disconnect_reason,
                    TIMESTAMPDIFF(SECOND,r.last_bridge_heartbeat_at,NOW(3)) AS heartbeat_age_seconds,
                    TIMESTAMPDIFF(SECOND,r.last_event_at,NOW(3)) AS event_age_seconds
               FROM bd_prod_kiosks k
@@ -41,6 +41,10 @@ try {
         $q->execute();
         $active = $q->get_result()->fetch_all(MYSQLI_ASSOC);
         $q->close();
+        $reason = (string)($board['last_disconnect_reason'] ?? '');
+        $board['disconnect_cause'] = str_contains($reason, 'board-terminal') ? 'kiosk_manual_fallback'
+            : (preg_match('/\\b(1000|1001|1006|1008|1011)\\b/', $reason, $match) ? 'websocket_'.$match[1] : 'other_or_unknown');
+        unset($board['last_disconnect_reason']);
         $board['active_matches'] = count($active);
         $board['active_scoring_legs'] = count(array_filter($active, fn($row) => $row['leg_status'] === 'in_progress'));
         $stage = 'event_counts';
@@ -48,6 +52,15 @@ try {
         $q->bind_param('i', $id);
         $q->execute();
         $board['pending_event_counts'] = $q->get_result()->fetch_all(MYSQLI_ASSOC);
+        $q->close();
+        $stage = 'commands';
+        $q = $db->prepare("SELECT id,command_type,status,attempt_count,
+                TIMESTAMPDIFF(SECOND,created_at,NOW(3)) AS age_seconds
+              FROM bd_prod_scolia_commands WHERE kiosk_id=? AND command_type='GET_SBC_STATUS'
+              ORDER BY id DESC LIMIT 8");
+        $q->bind_param('i', $id);
+        $q->execute();
+        $board['status_probe_commands'] = $q->get_result()->fetch_all(MYSQLI_ASSOC);
         $q->close();
         $stage = 'recent_events';
         $q = $db->prepare("SELECT id,event_type,processing_status FROM bd_prod_scolia_events WHERE kiosk_id=? ORDER BY id DESC LIMIT 8");
