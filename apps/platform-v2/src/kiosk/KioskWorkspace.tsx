@@ -1502,6 +1502,12 @@ export function KioskWorkspace() {
 
     {settingsOpen && <SettingsDialog onChangeScoliaMode={scoliaConfigured && !scolia.leasePending ? () => void changeScoliaMode() : undefined} fallbackActive={scolia.fallbackActive} scoliaAvailable={scolia.available} onResetScoliaPhase={view === "match" && scolia.automatic && scolia.available ? () => void scolia.resetPhase() : undefined} scoliaBusy={Boolean(scolia.busy)} scoliaStatus={scoliaConfigured ? (scolia.available ? (scolia.board?.physical_board_status || scolia.board?.board_status || "Online") : "Ikke tilkoblet") : undefined} isTest={effectiveTestMode} hasKiosk={Boolean(kioskCode)} busy={busy} safeLayout={safeLayout} onToggleSafeLayout={() => { const next = !safeLayout; setSafeLayout(next); write("kioskSafeLayout", next ? "1" : null); }} manualQueueDepth={manualQueueDepth} manualQueueError={manualQueueError} onRefreshStatus={() => void refreshManualStatus()} onClose={() => setSettingsOpen(false)} onReload={() => window.location.reload()} onReset={() => void resetTerminal()} onExitTest={() => void leaveTestMode()} />}
 
+    {gameShot && !dartEdit && (view === "match" || view === "completed") && !scolia.fallbackActive && <GameShotOverlay
+      shot={gameShot}
+      busy={gameShotUndoBusy || busy}
+      onUndo={() => void undoGameShot()}
+    />}
+
     {checkoutScore !== null && <div className="login-shell kiosk-dialog-overlay"><div className="login-card kiosk-dialog-card" role="dialog" aria-modal="true" aria-label="Antall checkout-piler"><span className="pill good">Checkout · {checkoutScore}</span><h1>Hvor mange piler?</h1><p>Velg antall piler som faktisk ble kastet. Denne summen krever minst {minimumCheckoutDarts(checkoutScore)} {minimumCheckoutDarts(checkoutScore) === 1 ? "pil" : "piler"}. Ved «Per pil» registreres antallet automatisk.</p><div className="grid three">{[1, 2, 3].map((used) => <button key={used} className="button" disabled={busy || used < minimumCheckoutDarts(checkoutScore)} title={used < minimumCheckoutDarts(checkoutScore) ? "Umulig checkout med så få piler" : undefined} onClick={() => submitSumVisit(checkoutScore, used)}>{used} pil{used > 1 ? "er" : ""}</button>)}</div><button className="button secondary" onClick={() => setCheckoutScore(null)}>Avbryt</button></div></div>}
 
     {dartEdit && <div className="visit-edit-overlay-v2"><section className="visit-edit-dialog-v2" role="dialog" aria-modal="true" aria-label="Korriger pil"><h2>Korriger pil {dartEdit.index+1}</h2><p>Ikke ta ut pilene før korrigeringen er lagret.</p><label>Riktig felt <select className="scolia-sector-select" disabled={dartEditBusy} value={dartEdit.sector} onChange={event=>setDartEdit({...dartEdit,sector:event.target.value})}>{["None","25","Bull",...["S","D","T"].flatMap(m=>Array.from({length:20},(_,i)=>m+(i+1)))].map(value=><option key={value} value={value}>{value==="None"?"Bom (0)":value==="Bull"?"Bull (50)":value}</option>)}</select></label><p aria-live="polite">{dartEditError}</p><div className="row-actions"><button className="button secondary" disabled={dartEditBusy} onClick={()=>setDartEdit(null)}>Avbryt</button><button className="button" disabled={dartEditBusy} onClick={()=>void saveDartEdit()}>Lagre</button></div></section></div>}
@@ -1711,6 +1717,38 @@ function AssignedView({ match, board, busy, onStart }: {
       locked.current = true;
       void start(selected);
     }}>{starting || busy ? "Starter …" : "Start kamp"}</button>
+  </div>;
+}
+
+function GameShotOverlay({ shot, busy, onUndo }: {
+  shot: ScoliaGameShot;
+  busy: boolean;
+  onUndo: () => void;
+}) {
+  const confirmed = shot.takeoutSeen && shot.canonicalConfirmed;
+  const isPending = shot.takeoutSeen && !shot.canonicalConfirmed;
+  const detail = !shot.takeoutSeen
+    ? "Checkout registrert · ta ut pilene for å bekrefte"
+    : isPending
+      ? "Pilene er tatt ut · venter på bekreftelse fra serveren"
+      : shot.isMatchShot
+        ? "Kampen er avgjort · viser sluttresultatet"
+        : "Leg vunnet · neste leg starter automatisk";
+  return <div className="scolia-game-shot-overlay" role="status" aria-live="assertive">
+    <section className="scolia-game-shot-card">
+      <span className="scolia-game-shot-kicker">{shot.isMatchShot ? "MATCH SHOT" : `LEG ${shot.legNumber}`}</span>
+      <h1>GAME SHOT</h1>
+      <h2>{compactKioskPlayerName(shot.playerName)}</h2>
+      <p>{detail}</p>
+      <div className="scolia-game-shot-actions">
+        <button type="button" className="button secondary" onClick={onUndo}
+          disabled={busy || isPending}>
+          {shot.takeoutSeen ? "Angre Game Shot" : "Angre siste pil"}
+        </button>
+        {isPending && <span className="scolia-game-shot-pending">Angre åpnes når kastet er bekreftet.</span>}
+      </div>
+      <span className="scolia-game-shot-progress" aria-hidden="true" />
+    </section>
   </div>;
 }
 
