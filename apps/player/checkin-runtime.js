@@ -284,9 +284,10 @@ function ensureDialog() {
   const dialog = document.createElement("dialog");
   dialog.id = "checkinCodeDialog";
   dialog.className = "ci-dialog";
-  dialog.innerHTML = `<form method="dialog" class="ci-body" id="checkinCodeForm"><div><p class="eyebrow">Turneringsinnsjekk</p><h3>Sjekk inn</h3></div><p id="ciHelp" class="muted"></p><input id="ciCode" class="ci-code" inputmode="text" autocomplete="one-time-code" maxlength="12" placeholder="KODE"><div id="ciMessage" class="muted ci-message"></div><div class="ci-actions"><button id="ciCancel" type="button" class="ghost">Avbryt</button><button id="ciSubmit" type="submit">Sjekk inn</button></div></form>`;
+  dialog.innerHTML = `<form method="dialog" class="ci-body" id="checkinCodeForm"><div><p class="eyebrow">Turneringsinnsjekk</p><h3>Sjekk inn</h3></div><p id="ciHelp" class="muted"></p><div id="ciGeoPanel" hidden><p class="muted">Er du på spillestedet? Bruk posisjonen din til innsjekk. Vi lagrer bare innsjekkmetoden, ikke GPS-posisjonen.</p><button id="ciGeoSubmit" type="button">Sjekk inn med GPS</button><p class="muted">Eller bruk koden fra Live-skjermen:</p></div><input id="ciCode" class="ci-code" inputmode="text" autocomplete="one-time-code" maxlength="12" placeholder="KODE"><div id="ciMessage" class="muted ci-message"></div><div class="ci-actions"><button id="ciCancel" type="button" class="ghost">Avbryt</button><button id="ciSubmit" type="submit">Sjekk inn</button></div></form>`;
   document.body.appendChild(dialog);
   document.getElementById("ciCancel").addEventListener("click", () => dialog.close());
+  document.getElementById("ciGeoSubmit").addEventListener("click", submitGeo);
 }
 
 let activeTournamentId = 0;
@@ -312,8 +313,31 @@ async function openCheckin(tournamentId) {
   document.getElementById("ciMessage").textContent = "";
   codeInput.value = "";
   document.getElementById("ciHelp").textContent = "Tast koden som vises på Live-skjermen i lokalet. Turneringsleder kan også sjekke deg inn fra admin.";
+  const geoPanel=document.getElementById("ciGeoPanel");
+  geoPanel.hidden=true;
+  const geoAccountToken=token();
   dialog.showModal();
   window.setTimeout(() => codeInput.focus(), 50);
+  if(location.hostname.startsWith("test.")&&navigator.geolocation){
+    api(`/tournaments/${tournamentId}/geofence`).then(geo=>{
+      if(dialog.open&&activeTournamentId===tournamentId&&token()===geoAccountToken&&geo.enabled===true){geoPanel.hidden=false;document.getElementById("ciHelp").textContent=geo.address?`Sjekk inn med posisjon på ${geo.address}, eller bruk innsjekk-koden.`:"Velg posisjon eller innsjekk-kode.";}
+    }).catch(()=>{});
+  }
+}
+
+async function submitGeo(){
+  if(checkinSubmitting||!activeTournamentId||document.getElementById("ciGeoPanel").hidden)return;
+  const id=activeTournamentId,accountToken=token();
+  const button=document.getElementById("ciGeoSubmit");
+  checkinSubmitting=true;button.disabled=true;document.getElementById("ciSubmit").disabled=true;
+  button.textContent="Kontrollerer posisjon …";
+  try{
+    const position=await new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,()=>reject(new Error("Fikk ikke en GPS-posisjon. Prøv på nytt eller bruk innsjekk-koden.")),{enableHighAccuracy:true,maximumAge:0,timeout:12000}));
+    if(activeTournamentId!==id||token()!==accountToken||!document.getElementById("checkinCodeDialog").open)return;
+    const {latitude,longitude,accuracy}=position.coords;
+    await api(`/tournaments/${id}/geofence/check-in`,{method:"POST",body:{location:{latitude,longitude,accuracy}}});
+    if(activeTournamentId===id&&token()===accountToken)await completeCheckin(id);
+  }catch(error){if(activeTournamentId===id&&token()===accountToken)document.getElementById("ciMessage").textContent=error.message||"GPS-innsjekk feilet. Bruk koden.";}finally{checkinSubmitting=false;button.disabled=false;button.textContent="Sjekk inn med GPS";document.getElementById("ciSubmit").disabled=false;}
 }
 
 async function submitCode(event) {
@@ -332,6 +356,17 @@ async function submitCode(event) {
   try {
     const completedTournamentId = activeTournamentId;
     await api(`/tournaments/${completedTournamentId}/check-in`, { method: "POST", body: { code } });
+    await completeCheckin(completedTournamentId);
+  } catch (error) {
+    document.getElementById("ciMessage").textContent = error.message;
+  } finally {
+    checkinSubmitting = false;
+    button.disabled = false;
+    button.textContent = "Sjekk inn";
+  }
+}
+
+async function completeCheckin(completedTournamentId){
     checkinStatusCache.delete(completedTournamentId);
     activeTournamentId = 0;
     activeStatus = null;
@@ -347,13 +382,6 @@ async function submitCode(event) {
     }
     window.dispatchEvent(new CustomEvent("bd:player-state-changed"));
     refreshCheckinGates(true).catch(() => undefined);
-  } catch (error) {
-    document.getElementById("ciMessage").textContent = error.message;
-  } finally {
-    checkinSubmitting = false;
-    button.disabled = false;
-    button.textContent = "Sjekk inn";
-  }
 }
 
 ensureGateStyles();

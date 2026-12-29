@@ -31,7 +31,17 @@ final class BackendV2TournamentProxyApplication
         if (!$this->handles($method, $path)) return false;
 
         $config = Config::load($this->rootPath);
-        if ($config->backendV2TournamentRoutingMode() !== 'node') return false;
+        if (preg_match('#^/v1/tournaments/\d+/geofence(?:/(settings|check-in))?$#', $path) === 1 && ($config->appEnv() !== 'test' || $config->dbTablePrefix() !== 'bd_test_')) {
+            JsonResponse::error(404, 'not_found', 'GPS-innsjekk er kun tilgjengelig i TEST.')->send();
+            return true;
+        }
+        if ($config->backendV2TournamentRoutingMode() !== 'node') {
+            if (preg_match('#^/v1/tournaments/\d+/geofence(?:/(settings|check-in))?$#', $path) === 1) {
+                JsonResponse::error(503, 'geofence_unavailable', 'GPS-innsjekk er utilgjengelig. Bruk innsjekk-kode.')->send();
+                return true;
+            }
+            return false;
+        }
 
         try {
             $client = new BackendV2ApiClient(
@@ -97,6 +107,9 @@ final class BackendV2TournamentProxyApplication
     public function handles(string $method, string $path): bool
     {
         $method = strtoupper($method);
+        if ($method === 'GET' && preg_match('#^/v1/tournaments/\d+/geofence(?:/settings)?$#', $path) === 1) return true;
+        if ($method === 'PUT' && preg_match('#^/v1/tournaments/\d+/geofence/settings$#', $path) === 1) return true;
+        if ($method === 'POST' && preg_match('#^/v1/tournaments/\d+/geofence/check-in$#', $path) === 1) return true;
 
         if (in_array($method, ['GET', 'POST'], true) && preg_match('#^/v1/clubs/\d+/tournaments$#', $path) === 1) return true;
         if ($method === 'GET' && preg_match('#^/v1/tournaments/\d+$#', $path) === 1) return true;

@@ -133,6 +133,8 @@ try {
         '0059_reconcile_test_elo_for_prod_readiness.php',
         '0068_cleanup_test_champion_player_labels.php',
         '0073_cleanup_test_legacy_board_materialization.php',
+        '0095_test_geofence.php',
+        '0096_test_venues.php',
     ];
 
     // These migrations are meaningful only in the deployed TEST topology where

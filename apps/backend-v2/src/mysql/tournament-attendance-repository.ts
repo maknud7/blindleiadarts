@@ -1,4 +1,5 @@
 import { DomainValidationError } from "../domain/errors.js";
+import { getGeofence, verifyGeofence } from "./test-geofence.js";
 import { MySqlTournamentAttendanceAdminRepository } from "./tournament-attendance-admin-repository.js";
 import { MySqlTournamentWizardRepository } from "./tournament-wizard-repository.js";
 import type { MySqlSessionProvider, QueryResultRow, SqlExecutor, TablePrefix } from "./contracts.js";
@@ -122,7 +123,9 @@ export class MySqlTournamentAttendanceRepository {
     tournamentIdInput: unknown,
     playerIdInput: unknown,
     codeInput: unknown,
+    location?: unknown,
   ): Promise<Record<string, unknown>> {
+    if (location !== undefined && this.prefix !== "bd_test_") throw new DomainValidationError("geofence_unavailable", "GPS-innsjekk er kun tilgjengelig i TEST.", 409);
     const tournamentId = requiredId(tournamentIdInput, "tournament_id");
     const playerId = requiredId(playerIdInput, "player_id");
 
@@ -176,34 +179,42 @@ export class MySqlTournamentAttendanceRepository {
         );
       }
 
-      const code = normalizeCode(codeInput);
-      if (code === null) {
-        throw new DomainValidationError(
-          "checkin_code_required",
-          "Tast inn innsjekk-koden som vises i lokalet.",
-        );
-      }
-      const expectedCode = normalizeCode(tournament.checkin_code);
-      if (expectedCode === null || expectedCode !== code) {
-        throw new DomainValidationError(
-          "checkin_code_invalid",
-          "Innsjekk-koden stemmer ikke. Se koden på Live-skjermen eller kontakt turneringsleder.",
-          409,
-        );
-      }
+      let source = "player_code";
+      if (location !== undefined) {
+        const fence=await getGeofence(db,tournamentId);
+        verifyGeofence(fence,location);
+        source="player_geolocation";
+      }else{
+        const code = normalizeCode(codeInput);
+        if (code === null) {
+          throw new DomainValidationError(
+            "checkin_code_required",
+            "Tast inn innsjekk-koden som vises i lokalet.",
+          );
+        }
+        const expectedCode = normalizeCode(tournament.checkin_code);
+        if (expectedCode === null || expectedCode !== code) {
+          throw new DomainValidationError(
+            "checkin_code_invalid",
+            "Innsjekk-koden stemmer ikke. Se koden på Live-skjermen eller kontakt turneringsleder.",
+            409,
+          );
+        }
 
+      }
       const registrationId = requiredId(registration.id, "registration_id");
-      await db.execute(
+      const changed=await db.execute(
         `UPDATE \`${this.prefix}tournament_players\`
-            SET status='checked_in', checked_in_at=NOW(3), checkin_source='player_code'
-          WHERE id=?`,
-        [registrationId],
+            SET status='checked_in', checked_in_at=NOW(3), checkin_source=?
+          WHERE id=? AND status='registered' AND EXISTS (SELECT 1 FROM \`${this.prefix}tournaments\` t WHERE t.id=? AND t.status='draft')`,
+        [source,registrationId,tournamentId],
       );
       const fresh = await this.registrationWith(db, tournamentId, playerId);
       if (fresh === null) {
         throw new DomainValidationError("registration_not_found", "Påmeldingen ble ikke funnet.", 404);
       }
-      return formatCheckinResult(tournamentId, playerId, fresh, false);
+      if(changed.affectedRows!==1 && String(fresh.status??"")!=="checked_in")throw new DomainValidationError("checkin_changed","Innsjekkstatus ble endret. Oppdater og prøv igjen.",409);
+      return formatCheckinResult(tournamentId, playerId, fresh, changed.affectedRows!==1);
     });
   }
 
