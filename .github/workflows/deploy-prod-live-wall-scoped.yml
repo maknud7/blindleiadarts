@@ -29,6 +29,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
+          extensions: mysqli
           coverage: none
       - name: Validate and build exact live candidate
         run: |
@@ -68,6 +69,12 @@ jobs:
           done </tmp/live-files
           echo "TEST_LIVE_ASSETS_EXACT=yes"
       - name: Wait for targeted backend promotion and verify tournament highlights
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT || '3306' }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
         run: |
           set -Eeuo pipefail
           for attempt in $(seq 1 100); do
@@ -78,7 +85,20 @@ jobs:
             test "$attempt" -lt 100
             sleep 7
           done
-          curl -fsS --max-time 30 "$PROD_URL/api/v1/tournaments/7568/live-highlights?cb=$RANDOM" >/tmp/live-highlight-probe
+          club="$(curl -fsS --max-time 30 "$PROD_URL/api/club-live.php?code=7568")"
+          jq -e '.ok == true and .data.club.slug == "blindleia-dartklubb"' <<<"$club" >/dev/null
+          # A four-digit screen route is a club code, not a tournament ID.
+          # Use one recent recorded tournament for a strictly read-only probe.
+          tid="$(php -r '
+            mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+            $db = new mysqli(getenv("DB_HOST"), getenv("DB_USERNAME"), getenv("DB_PASSWORD"), getenv("DB_NAME"), (int)getenv("DB_PORT"));
+            $query = "SELECT t.id FROM bd_prod_tournaments t JOIN bd_prod_clubs c ON c.id=t.club_id WHERE c.slug=? AND EXISTS (SELECT 1 FROM bd_prod_matches m JOIN bd_prod_match_statistics ms ON ms.match_id=m.id WHERE m.tournament_id=t.id AND m.status=? AND ms.average IS NOT NULL) ORDER BY t.id DESC LIMIT 1";
+            $slug="blindleia-dartklubb"; $status="completed"; $stmt=$db->prepare($query); $stmt->bind_param("ss",$slug,$status); $stmt->execute();
+            $row=$stmt->get_result()->fetch_assoc(); if (!$row) exit(1); echo (int)$row["id"]; $stmt->close(); $db->close();
+          ')"
+          [[ "$tid" =~ ^[1-9][0-9]*$ ]]
+          printf '%s\n' "$tid" >/tmp/live-probe-tournament-id
+          curl -fsS --max-time 30 "$PROD_URL/api/v1/tournaments/$tid/live-highlights?cb=$RANDOM" >/tmp/live-highlight-probe
           jq -e '.ok == true and (.data.top_visits | length <= 5) and (.data.top_checkouts | length <= 5) and (.data.top_three_dart_averages | length > 0 and length <= 5 and all(.match_id != null))' /tmp/live-highlight-probe >/dev/null
           echo "PROD_HIGHLIGHTS_MATCH_AVERAGES=yes"
       - name: Snapshot only affected production files
@@ -125,7 +145,8 @@ jobs:
           done </tmp/live-files
           curl -fsS --max-time 30 "$PROD_URL/live/7568?cb=$RANDOM" -o /tmp/public-live-route
           grep -Fq 'route-bootstrap.js?v=20261229-live-top5-01' /tmp/public-live-route
-          curl -fsS --max-time 30 "$PROD_URL/api/v1/tournaments/7568/live-highlights?cb=$RANDOM" | jq -e '.ok == true and (.data.top_three_dart_averages | length > 0 and length <= 5 and all(.match_id != null))' >/dev/null
+          tid="$(cat /tmp/live-probe-tournament-id)"
+          curl -fsS --max-time 30 "$PROD_URL/api/v1/tournaments/$tid/live-highlights?cb=$RANDOM" | jq -e '.ok == true and (.data.top_three_dart_averages | length > 0 and length <= 5 and all(.match_id != null))' >/dev/null
           trap - ERR
           echo "PROD_LIVE_EXACT=yes"
           echo "Live-only release: $CANDIDATE; backend: $BACKEND_RELEASE" >> "$GITHUB_STEP_SUMMARY"
