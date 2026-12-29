@@ -539,7 +539,22 @@ export function KioskWorkspace() {
           for (let i = pending.length - 1; i >= 0; i--) {
             if (scoliaSnapshotMatches(data, pending[i]!.snapshot)) { confirmed = i; break; }
           }
-          if (confirmed >= 0) pending.splice(0,confirmed+1);
+          if (confirmed >= 0) {
+            // This is a *real GET /state* matching the optimistic post-takeout
+            // result. Never treat the locally advanced snapshot as confirmation.
+            setGameShot(shot => {
+              if (!shot?.takeoutSeen || shot.canonicalConfirmed) return shot;
+              const canonical = data.match;
+              const legAdvanced = canonical && Number(canonical.id) === shot.matchId
+                && Number(canonical.current_leg || 1) > shot.legNumber
+                && Number((Number(canonical.player_a.id) === shot.playerId
+                  ? canonical.player_a : canonical.player_b).legs_won || 0) > 0;
+              const matchFinished = shot.isMatchShot &&
+                (!canonical || (Number(canonical.id) === shot.matchId && canonical.status === "completed"));
+              return legAdvanced || matchFinished ? { ...shot, canonicalConfirmed: true } : shot;
+            });
+            pending.splice(0,confirmed+1);
+          }
           if (pending.length && Date.now()-pending[0]!.at < 30000) { setScoliaPendingCount(pending.length); return; }
           if (pending.length) { pending.length=0; setScoliaRealtimeSeen(false); if(data.match?.status==="in_progress") setCompletion(null); }
           setScoliaPendingCount(0);
@@ -587,7 +602,27 @@ export function KioskWorkspace() {
     setScoliaTurnActive(false);
     setScoliaRealtimeDarts([]);
     setScoliaRealtimeSeen(false);
+    setGameShot(null);
   }, [kioskCode, match?.id, effectiveScoringMode]);
+
+  // The animation never drives a score mutation. The canonical event processor
+  // advances the leg, then the GET /state confirmation allows this view to leave.
+  useEffect(() => {
+    if (!gameShot || gameShot.holdElapsed) return;
+    const remainingMs = Math.max(0, gameShot.startedAt + 3000 - Date.now());
+    const timer = window.setTimeout(() => setGameShot(current =>
+      current?.matchId === gameShot.matchId
+      && current.legNumber === gameShot.legNumber
+      && current.startedAt === gameShot.startedAt
+        ? { ...current, holdElapsed: true } : current), remainingMs);
+    return () => window.clearTimeout(timer);
+  }, [gameShot?.matchId, gameShot?.legNumber, gameShot?.startedAt, gameShot?.holdElapsed]);
+
+  useEffect(() => {
+    if (gameShot?.holdElapsed && gameShot.takeoutSeen && gameShot.canonicalConfirmed) {
+      setGameShot(null);
+    }
+  }, [gameShot?.holdElapsed, gameShot?.takeoutSeen, gameShot?.canonicalConfirmed]);
   useEffect(() => {
     if (!scolia.fallbackActive || !kioskCode) return;
     let cancelled = false;
