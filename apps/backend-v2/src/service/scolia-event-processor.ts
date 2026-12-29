@@ -236,13 +236,20 @@ export class ScoliaEventProcessor {
     if (!this.scoring.correctVisit) throw new DomainValidationError("correction_unavailable","Korrigering er ikke tilgjengelig.",503);
     const score=payload.score, expected=payload.expected_score;
     if (typeof score!=="number" || typeof expected!=="number" || !Number.isInteger(score) || !Number.isInteger(expected) || score<0 || score>180 || expected<0 || expected>180) throw new DomainValidationError("invalid_visit_score","Ugyldig score.",422);
-    return await this.scoring.correctVisit({
-      kiosk_id:asDbId(requiredId(kioskIdInput,"kiosk_id")),
+    const kioskId=requiredId(kioskIdInput,"kiosk_id");
+    return this.withBoardOperation(kioskId, async () => {
+    const board=await this.bridge.boardContext(kioskId);
+    if(board?.mode==="live" && board.fallback_active!==1 && board.needs_reconciliation!==1 && (await this.bridge.getVisitBuffer(kioskId))?.darts.length) {
+      throw new DomainValidationError("scolia_turn_active","Avslutt den pågående kastserien før du korrigerer historikken.",409);
+    }
+    return await this.scoring.correctVisit!({
+      kiosk_id:asDbId(kioskId),
       match_id:asDbId(requiredId(payload.match_id,"match_id")),
       visit_id:asDbId(requiredId(payload.visit_id,"visit_id")),
       expected_latest_visit_id:asDbId(requiredId(payload.expected_latest_visit_id,"expected_latest_visit_id")),
       expected_score:expected,score,
     }) as unknown as Record<string,unknown>;
+    });
   }
 
   async recordScoliaVisit(kioskIdInput: unknown, payloadInput: unknown): Promise<Record<string, unknown>> {

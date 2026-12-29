@@ -59,7 +59,7 @@ test("each physical terminal can force safe mode without changing any backend or
 
 test("kiosk cannot advance to another match until canonical post-match result confirmed", () => {
   const workspace = read("apps/platform-v2/src/kiosk/KioskWorkspace.tsx");
-  assert.match(workspace, /if \(!completion\?\.confirmed \|\| manualQueueDepth > 0 \|\| manualQueueError\) return/);
+  assert.match(workspace, /if \(!completion\?\.confirmed \|\| manualQueueDepth > 0 \|\| scoliaPendingRef\.current\.length \|\| manualQueueError\) return/);
   assert.match(workspace, /if \(!kioskCode \|\| !completion\?\.confirmed \|\| manualQueueDepth > 0/);
   // A prior match must not unlock the next-match action for this checkout.
   assert.match(workspace, /String\(data\.last_completed_match\.id \?\? ""\) === String\(current\.matchId\)/);
