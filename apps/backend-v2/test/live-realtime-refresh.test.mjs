@@ -9,7 +9,7 @@ const runtimeSource = source.slice(source.indexOf("// Decimal strings preserve e
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 function harness({ clubId = 7, active = false, boards = [] } = {}) {
-  const reads = [], sockets = [], renderings = [], timers = [], paints = [];
+  const reads = [], sockets = [], renderings = [], timers = [], paints = [], polls = [];
   const live = { club: { id: 7 }, tournament: { id: 99, status: "in_progress" }, boards };
   let isActive = active;
   class Socket {
@@ -23,7 +23,7 @@ function harness({ clubId = 7, active = false, boards = [] } = {}) {
     window: { __BD_LIVE_CLUB__: { id: clubId } },
     clubSlug: "blindleia-dartklubb",
     WebSocket: Socket,
-    setInterval: () => 1,
+    setInterval: (fn) => { polls.push(fn); return polls.length; },
     setTimeout: (fn) => { timers.push(fn); return timers.length; },
     api: (path) => {
       if (path === "/realtime/config") return Promise.resolve({ enabled: true, websocket_url: "wss://test.example/ws" });
@@ -38,7 +38,7 @@ function harness({ clubId = 7, active = false, boards = [] } = {}) {
     livePayloadIsRelevant: (payload) => Boolean(payload?.tournament),
   });
   const runtime = vm.runInContext(stateSource + runtimeSource + "\n({ state, load, startRealtime });", context);
-  return { ...runtime, reads, live, sockets, renderings, timers, paints, activate: () => { isActive = true; } };
+  return { ...runtime, reads, live, sockets, renderings, timers, paints, polls, activate: () => { isActive = true; } };
 }
 
 const scoreEvent = { data: JSON.stringify({ type: "event", event: "snapshot", payload: { refresh: true } }) };
@@ -144,5 +144,26 @@ test("a missed visit or changed leg falls back to the canonical snapshot", async
   h.sockets[0].emit("message",packet(1,302,301,441,421));
   assert.equal(h.reads.length,1);
   assert.equal(h.state.payload.boards[0].live_match.player_a.remaining,501);
+  h.reads.shift()(); await flush();
+});
+
+test("healthy subscribed socket reduces full reads, while disconnected and check-in retain 3s polling", async () => {
+  const h=harness({active:true,boards:[makeBoard(1)]});
+  await h.startRealtime();
+  const first=h.load(); h.reads.shift()(); await first;
+  h.sockets[0].emit("message",{data:JSON.stringify({type:"subscribed",channels:["club:7"]})});
+  h.polls[0]();
+  assert.equal(h.reads.length,0);
+  h.state.lastFullRefreshAt-=12000;
+  h.polls[0]();
+  assert.equal(h.reads.length,1);
+  h.reads.shift()(); await flush();
+  h.state.phase="checkin";
+  h.polls[0]();
+  assert.equal(h.reads.length,1);
+  h.reads.shift()(); await flush();
+  h.sockets[0].emit("close");
+  h.polls[0]();
+  assert.equal(h.reads.length,1);
   h.reads.shift()(); await flush();
 });

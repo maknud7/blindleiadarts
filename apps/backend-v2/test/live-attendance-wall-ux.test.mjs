@@ -159,7 +159,7 @@ test("Leader UX requires explicit closure preflight and auto-refreshes draft att
   assert.match(room, /setInterval\(\(\) => refreshAttendanceSilently\(\)\.catch\(\(\) => undefined\), 8000\)/);
   assert.match(room, /state\.view !== "checkin"/);
   assert.match(room, /attendanceRevision\(next\) === attendanceRevision\(state\.tournament\)/);
-  assert.match(display, /setInterval\(\(\) => load\(\)\.catch\(\(\) => undefined\), 3000\)/);
+  assert.match(display, /state\.poll = setInterval\(\(\) => \{[\s\S]*?load\(\)\.catch\(\(\) => undefined\);\s*\}, 3000\)/);
   assert.match(wizard, /stenger når du trykker «Avslutt innsjekk»/);
   assert.match(discovery, /eligibility\?\.can_register === false/);
   assert.match(discovery, /data-action="payments"/);

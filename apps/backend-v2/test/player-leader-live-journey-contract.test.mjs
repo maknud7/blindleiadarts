@@ -46,7 +46,7 @@ test("Live wall reads canonical check-in roster every 3s with visible stale indi
   const wall = read("apps/live/app.js");
   const db = read("apps/backend-v2/src/mysql/public-live-read-repository.ts");
   const page = read("apps/live/index.html");
-  assert.match(wall, /setInterval\(\(\) => load\(\)\.catch\(\(\) => undefined\), 3000\)/);
+  assert.match(wall, /state\.poll = setInterval\(\(\) => \{[\s\S]*?load\(\)\.catch\(\(\) => undefined\);\s*\}, 3000\)/);
   assert.match(wall, /checkinResult\.status === "rejected"/);
   assert.match(wall, /markCheckinRefreshProblem\(\)/);
   assert.match(wall, /state\.phase === "checkin"/);
