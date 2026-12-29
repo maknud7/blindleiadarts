@@ -77,8 +77,8 @@ jobs:
           grep -Fq './elo-tournament-history.css' <<<"$elo_history_js"
 
           member_account_js="$(curl -fsS --connect-timeout 5 --max-time 15 "$base/player/member-account.js?cb=$RANDOM")"
-          grep -Fq 'Start fast betaling via Stripe' <<<"$member_account_js"
-          grep -Fq 'Enkeltbetaling med Vipps' <<<"$member_account_js"
+          grep -Fq 'Start fast betaling' <<<"$member_account_js"
+          grep -Fq 'Betal én gang med Vipps' <<<"$member_account_js"
 
           admin_html="$(curl -fsS --connect-timeout 5 --max-time 15 "$base/admin/?cb=$RANDOM")"
           grep -Eq 'admin-section-loader\.js(\?v=[^"[:space:]]+)?' <<<"$admin_html"
