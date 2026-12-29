@@ -63,7 +63,7 @@ try {
         $board['status_probe_commands'] = $q->get_result()->fetch_all(MYSQLI_ASSOC);
         $q->close();
         $stage = 'failed_events';
-        $q = $db->prepare("SELECT id,event_type,processing_status,attempt_count,
+        $q = $db->prepare("SELECT id,event_type,processing_status,attempt_count,last_error,
                 CASE
                   WHEN last_error LIKE '%Unknown column%' THEN 'schema_unknown_column'
                   WHEN last_error LIKE '%Lock wait timeout%' THEN 'mysql_lock_timeout'
@@ -82,6 +82,13 @@ try {
         $q->bind_param('i', $id);
         $q->execute();
         $board['failed_event_details'] = $q->get_result()->fetch_all(MYSQLI_ASSOC);
+        foreach ($board['failed_event_details'] as &$failed) {
+            $errorText = (string)($failed['last_error'] ?? '');
+            $failed['missing_column'] = preg_match("/Unknown column ['"]([a-zA-Z0-9_.]+)['"]/", $errorText, $parts)
+                ? $parts[1] : null;
+            unset($failed['last_error']);
+        }
+        unset($failed);
         $q->close();
         $stage = 'nonterminal_commands';
         $q = $db->prepare("SELECT id,command_type,status,attempt_count,
