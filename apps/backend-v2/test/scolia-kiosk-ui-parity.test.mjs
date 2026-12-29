@@ -86,8 +86,11 @@ function routerWith({ uiSnapshot = snapshot(), board = {}, queueCommand } = {}) 
   );
 }
 
-function request() {
-  return { headers: { "x-kiosk-pairing-token": "paired" } };
+function request(body = {}) {
+  return {
+    headers: { "x-kiosk-pairing-token": "paired" },
+    async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(body)); },
+  };
 }
 
 test("Scolia kiosk snapshot accepts MySQL JSON values that are already parsed", async () => {
