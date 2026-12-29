@@ -857,6 +857,74 @@ export function KioskWorkspace() {
     }));
   }
 
+  async function undoGameShot() {
+    const shot = gameShot;
+    if (!shot || !kioskCode || busy || gameShotUndoBusy || scoliaControlBusy.current) return;
+    if (shot.takeoutSeen && (!shot.canonicalConfirmed || scoliaPendingRef.current.length)) {
+      setError("Checkout-kastet må bekreftes av serveren før det kan angres.");
+      return;
+    }
+    if (!shot.takeoutSeen) {
+      const liveTurn = scoliaTurnRef.current;
+      if (!liveTurn || liveTurn.matchId !== shot.matchId || liveTurn.playerId !== shot.playerId || !liveTurn.darts.length) {
+        setError("Kastserien har endret seg. Oppdater status før du angrer.");
+        return;
+      }
+    } else if (!window.confirm("Angre checkout? Siste Scolia-kast fjernes fra kampresultatet, og samme leg gjenåpnes.")) {
+      return;
+    }
+
+    setGameShotUndoBusy(true);
+    scoliaControlBusy.current = true;
+    stateMutationEpochRef.current += 1;
+    try {
+      // The backend routes a non-finalized visit to DELETE_THROW, whereas a
+      // confirmed checkout must be undone in the canonical scoring transaction.
+      const undoRequest = () => api<{ action: string }>(
+        `/kiosks/${encodeURIComponent(kioskCode)}/scolia/undo`,
+        { method: "POST", kioskToken, body: { expected_match_id: shot.matchId } },
+      );
+      if (!shot.takeoutSeen) {
+        for (let attempt = 0; ; attempt += 1) {
+          try { await undoRequest(); break; }
+          catch (cause) {
+            if (attempt >= 5 || !(cause instanceof ApiError) || cause.status !== 409
+              || !["scolia_no_buffered_throw", "scolia_buffer_not_ready"].includes(cause.code)) throw cause;
+            await new Promise(resolve => window.setTimeout(resolve, 300));
+          }
+        }
+        const live = scoliaTurnRef.current;
+        if (live && live.matchId === shot.matchId && live.playerId === shot.playerId) {
+          const next = { ...live, darts: live.darts.slice(0, -1),
+            sourceTokens: live.sourceTokens.slice(0, -1), bridgeSequences: live.bridgeSequences.slice(0, -1) };
+          scoliaTurnRef.current = next;
+          setScoliaRealtimeDarts(next.darts);
+          setScoliaTurnActive(next.darts.length > 0);
+        }
+      } else {
+        await undoRequest();
+        scoliaTurnRef.current = null;
+        scoliaPendingRef.current = [];
+        setScoliaPendingCount(0);
+        setScoliaRealtimeSeen(false);
+        setScoliaRealtimeDarts([]);
+        setScoliaTurnActive(false);
+        setCompletion(null);
+        const fresh = await api<KioskSnapshot>(`/kiosks/${encodeURIComponent(kioskCode)}/state`, { kioskToken });
+        snapshotRef.current = fresh;
+        setSnapshot(fresh);
+        resetInput();
+      }
+      setGameShot(null);
+      setError("");
+    } catch (cause) {
+      setError(`Kunne ikke angre Game Shot: ${text(cause)}`);
+    } finally {
+      scoliaControlBusy.current = false;
+      setGameShotUndoBusy(false);
+    }
+  }
+
   async function undo() {
     if (manualQueueDepth > 0 || scoliaPendingRef.current.length || scoliaTurnRef.current) return;
     if (scolia.automatic && !scolia.fallbackActive) {
