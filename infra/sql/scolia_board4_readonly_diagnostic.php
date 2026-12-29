@@ -50,7 +50,7 @@ try {
         $board['pending_event_counts'] = $q->get_result()->fetch_all(MYSQLI_ASSOC);
         $q->close();
         $stage = 'recent_events';
-        $q = $db->prepare("SELECT event_type,processing_status,created_at FROM bd_prod_scolia_events WHERE kiosk_id=? ORDER BY id DESC LIMIT 8");
+        $q = $db->prepare("SELECT id,event_type,processing_status FROM bd_prod_scolia_events WHERE kiosk_id=? ORDER BY id DESC LIMIT 8");
         $q->bind_param('i', $id);
         $q->execute();
         $board['recent_event_types'] = $q->get_result()->fetch_all(MYSQLI_ASSOC);
