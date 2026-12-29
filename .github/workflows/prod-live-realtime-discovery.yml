@@ -1,0 +1,38 @@
+name: Discover existing PROD realtime service
+on:
+  push:
+    branches: [release/live-websocket-prod-20261229]
+    paths: [.github/workflows/prod-live-realtime-discovery.yml]
+permissions:
+  contents: read
+jobs:
+  read-only-discovery:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Find existing relay within the workspace of the known PROD backend
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          HOST_URL: https://blindleia-backend-v2-readonly.onrender.com
+          PROD_URL: https://blindleiadarts.ingenting.org
+          RENDER_SERVICE_ID: srv-dahq6o142hec73a1dr10
+        run: |
+          set -Eeuo pipefail
+          node --input-type=module <<'NODE'
+          const headers={Authorization:'Bearer '+process.env.RENDER_API_KEY,Accept:'application/json'};
+          const get=async(path)=>{const r=await fetch('https://api.render.com/v1'+path,{headers});if(!r.ok)throw Error('Render GET: HTTP '+r.status);return r.json()};
+          const backend=await get('/services/'+process.env.RENDER_SERVICE_ID);
+          if (backend.id!==process.env.RENDER_SERVICE_ID || !backend.ownerId || !backend.repo) throw Error('Unexpected production service identity');
+          const qs=new URLSearchParams({ownerId:backend.ownerId,includePreviews:'false',limit:'100'});
+          const page=await get('/services?'+qs);
+          const services=page.map(x=>x.service??x).filter(x=>x.repo===backend.repo && /realtime/i.test(x.name));
+          for(const s of services){
+            const keys=await get('/services/'+s.id+'/env-vars?limit=100');
+            console.log(JSON.stringify({id:s.id,name:s.name,rootDir:s.rootDir??'',url:s.serviceDetails?.url??s.url??'',suspended:s.suspended,hasPublishSecret:keys.some(x=>(x.envVar??x).key==='REALTIME_PUBLISH_SECRET')}));
+          }
+          if(!services.length) console.log('No matching realtime relay in the existing production backend workspace.');
+          for(const url of [process.env.HOST_URL+'/health',process.env.HOST_URL+'/v1/realtime/config',process.env.PROD_URL+'/api/v1/realtime/config']){
+            const r=await fetch(url,{signal:AbortSignal.timeout(25000)});
+            const data=await r.json(), c=data.data??data;
+            console.log(JSON.stringify({url,status:r.status,enabled:c.enabled,transport:c.transport,websocket_url:c.websocket_url,realtime_publish_enabled:c.realtime_publish_enabled}));
+          }
+          NODE
