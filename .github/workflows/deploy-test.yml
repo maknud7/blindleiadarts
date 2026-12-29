@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - develop
+      - feat/push-geofence-refresh-20261229
     paths-ignore:
       - '.github/prod-release-request'
       - '.github/prod-snapshot-request'
@@ -50,6 +51,14 @@ jobs:
           test -n "$SFTP_USERNAME"
           test -n "$SFTP_PASSWORD"
 
+          if [[ "$GITHUB_REF_NAME" == "feat/push-geofence-refresh-20261229" ]]; then
+            for attempt in {1..90}; do
+              candidate="$(curl -fsS --max-time 20 "${TEST_BACKEND_V2_BASE_URL%/}/health" || true)"
+              if jq -e --arg sha "$GITHUB_SHA" '.release_sha == $sha and .environment=="test" and .writes_armed==true' <<<"$candidate" >/dev/null 2>&1; then break; fi
+              if [[ "$attempt" == 90 ]]; then echo 'Feature backend release not verified; stopping frontend deployment'; exit 1; fi
+              sleep 5
+            done
+          fi
           health="$(curl -fsS --max-time 20 "${TEST_BACKEND_V2_BASE_URL%/}/health")"
           jq -e '.ok == true and .environment == "test" and .mode == "test-write" and .writes_armed == true and .runtime_prefix == "bd_test_" and .identity_prefix == "bd_prod_" and .hardware_prefix == "bd_prod_" and .max_connections == 1 and .connection_mode == "idle-reuse"' <<<"$health" >/dev/null
 
@@ -348,6 +357,11 @@ jobs:
           if [[ "$activity_ok" != "yes" ]]; then
             echo "Verification failed: activity endpoint did not accept a test event." >&2
             exit 1
+          fi
+          if [[ "$GITHUB_REF_NAME" == "feat/push-geofence-refresh-20261229" ]]; then
+            check_contains "GPS player assets" "$base/player/checkin-runtime.js?v=20261229-geofence-sync-01" "ciGeoSubmit"
+            check_contains "GPS admin assets" "$base/admin/tournament-checkin-admin.js?v=20261229-geofence-sync-01" "tcGeoSettings"
+            check_status_contains "GPS route requires authentication" "$base/api/v1/tournaments/1/geofence" "401" "authentication_required"
           fi
           echo "VERIFY: TEST push internal authentication and account authorization"
           push_response="$(mktemp)"

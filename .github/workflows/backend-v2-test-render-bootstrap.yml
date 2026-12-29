@@ -3,8 +3,8 @@ name: Backend v2 TEST Render Bootstrap
 on:
   workflow_dispatch:
   push:
-    branches: [develop]
-    # TEST backend must match canonical develop source. Frontend SFTP releases
+    branches: [develop, feat/push-geofence-refresh-20261229]
+    # TEST backend must match develop or the isolated GPS/push feature branch. Frontend SFTP releases
     # alone cannot deploy changes to scoring or next-match on Render.
     paths:
       - 'apps/backend-v2/src/**'
