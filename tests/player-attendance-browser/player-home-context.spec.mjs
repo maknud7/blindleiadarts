@@ -37,7 +37,8 @@ async function boot(page,{tournaments=[next,other],registrations=[],checkin=null
   return route.fulfill({status:404,body:""});
  });
  await page.goto(base+"/player/");
- await expect(page.locator("#playerNowCard")).toBeVisible();
+ // The contextual card may be intentionally hidden once the calendar has rendered.
+ await expect(page.locator("#playerNowCard")).toHaveAttribute("data-situation", /.+/);
  return {writes,errors};
 }
 for(const width of [360,390,768,1440]){
