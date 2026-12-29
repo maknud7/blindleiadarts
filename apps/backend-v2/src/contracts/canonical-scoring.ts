@@ -29,6 +29,8 @@ export interface CorrectVisitResult { readonly kind: "corrected"; readonly match
 export interface UndoVisitCommand {
   kiosk_id: DbId;
   source: ScoringSource;
+  /** Guard against undoing another match after the kiosk has advanced. */
+  expected_match_id?: DbId;
 }
 
 export type StartMatchResult =
