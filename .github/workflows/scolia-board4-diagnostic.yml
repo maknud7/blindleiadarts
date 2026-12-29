@@ -1,0 +1,26 @@
+name: Read-only Scolia board diagnostic
+on:
+  push:
+    branches: [ops/scolia-board4-diagnostic-20261229]
+    paths: ['.github/workflows/scolia-board4-diagnostic.yml','scripts/scolia-board4-diagnostic.php']
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mysqli
+          coverage: none
+      - name: Read-only queries
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: php scripts/scolia-board4-diagnostic.php
