@@ -760,7 +760,7 @@ export function KioskWorkspace() {
   }
 
   async function undo() {
-    if (manualQueueDepth > 0) return;
+    if (manualQueueDepth > 0 || scoliaPendingRef.current.length || scoliaTurnRef.current) return;
     if (scolia.automatic && !scolia.fallbackActive) {
       await scolia.undo();
       await loadState();
@@ -799,7 +799,7 @@ export function KioskWorkspace() {
   }
 
   async function refreshPostMatchState() {
-    if (!kioskCode || !completion || postMatchBusy.current || manualQueueDepth > 0 || manualQueueError) return;
+    if (!kioskCode || !completion || postMatchBusy.current || manualQueueDepth > 0 || scoliaPendingRef.current.length || manualQueueError) return;
     postMatchBusy.current = true;
     const requestedMatchId = completion.matchId;
     try {
@@ -836,7 +836,7 @@ export function KioskWorkspace() {
   }
 
   async function finishCompletion(advanceNow = false) {
-    if (!kioskCode || !completion?.confirmed || manualQueueDepth > 0 || manualQueueError || nextMatchBusy.current) return;
+    if (!kioskCode || !completion?.confirmed || manualQueueDepth > 0 || scoliaPendingRef.current.length || manualQueueError || nextMatchBusy.current) return;
     nextMatchBusy.current = true;
     setBusy(true);
     // Fence already-started polling responses while this canonical mutation
@@ -1083,7 +1083,7 @@ export function KioskWorkspace() {
     if (!window.confirm(resume ? "Er score kontrollert og skiva tom? Scolia overtar automatisk." : "Bytte til manuell scoring? Bekreftede kast beholdes. Kontroller og registrer eventuell uferdig kastserie manuelt. Ta ut pilene.")) return;
     setBusy(true);scoliaControlBusy.current=true;stateMutationEpochRef.current++;
     try {
-      if(resume) await scolia.resume(); else await scolia.forceFallback();
+      if(resume) await scolia.forceResume(); else await scolia.forceFallback();
       const data=await api<KioskSnapshot>(`/kiosks/${encodeURIComponent(kioskCode)}/state`,{kioskToken});
       scoliaTurnRef.current=null;scoliaPendingRef.current=[];setScoliaPendingCount(0);
       snapshotRef.current=data;setSnapshot(data);setScoliaRealtimeDarts([]);setScoliaRealtimeSeen(false);setScoliaTurnActive(false);
@@ -1275,7 +1275,7 @@ export function KioskWorkspace() {
       {/* The optimistic visit queue persists in the background. Its depth remains in Settings,
           but never inserts a status row that displaces the keypad while a throw is saved. */}
       {manualQueueError && <div className="notice bad" role="alert"><span>{manualQueueError}</span><button className="button secondary small" disabled={busy} onClick={() => void refreshManualStatus()}>Oppdater status</button></div>}
-      {kioskCode && scoliaConfigured && <ScoliaRuntimePanel hideHealthy={view === "match"} snapshotMode={kiosk?.scoring_mode || "manual"} board={scolia.board} leasePending={scolia.leasePending} leaseFallback={scolia.leaseFallback} leaseError={scolia.leaseError} runtimeError={scolia.runtimeError} available={scolia.available} fallbackActive={scolia.fallbackActive} automatic={scolia.automatic} remaining={scolia.fallbackRemainingSeconds} awaitingConfirmation={scolia.fallbackAwaitingConfirmation} busy={scolia.busy} onRetryLease={scolia.retryLease} onFallback={scolia.fallback} onResume={scolia.resume} onResetPhase={scolia.resetPhase} />}
+      {kioskCode && scoliaConfigured && <ScoliaRuntimePanel hideHealthy={view === "match"} snapshotMode={kiosk?.scoring_mode || "manual"} board={scolia.board} leasePending={scolia.leasePending} leaseFallback={scolia.leaseFallback} leaseError={scolia.leaseError} runtimeError={scolia.runtimeError} available={scolia.available} fallbackActive={scolia.fallbackActive} automatic={scolia.automatic} remaining={scolia.fallbackRemainingSeconds} awaitingConfirmation={scolia.fallbackAwaitingConfirmation} busy={scolia.busy} onRetryLease={scolia.retryLease} onFallback={changeScoliaMode} onResume={changeScoliaMode} onResetPhase={scolia.resetPhase} />}
 
       {view === "loading" && <div className="kiosk-hero"><span className="pill">Skiveterminal</span><h2>Starter terminalen …</h2><p>Henter skive og kampstatus.</p></div>}
       {view === "test-chooser" && <TestChooser boards={testBoards} busy={busy} onChoose={selectTestBoard} onExit={() => void leaveTestMode()} />}

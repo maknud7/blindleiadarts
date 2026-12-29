@@ -342,6 +342,16 @@ export function useScoliaRuntime({ environment, kioskCode, kioskToken, testMode,
         setBoard(data.board!);
       } finally {runtimeBusy.current=false;setBusy("");}
     },
+    forceResume: async () => {
+      if (!enabled || !kioskCode || !kioskToken || runtimeBusy.current) throw Error("Scolia-handlingen pågår allerede.");
+      runtimeBusy.current=true;setBusy("resume");
+      try {
+        await api<RuntimeResponse>(`/kiosks/${encodeURIComponent(kioskCode)}/scolia/resume`,{method:"POST",kioskToken,body:{reconciled:true}});
+        const fresh=await api<UiResponse>(`/kiosks/${encodeURIComponent(kioskCode)}/scolia/status`,{kioskToken});
+        if(!fresh.board || yes(fresh.board.fallback_active)||yes(fresh.board.needs_reconciliation))throw Error("Scolia er ikke bekreftet aktiv.");
+        setBoard(fresh.board);
+      }finally{runtimeBusy.current=false;setBusy("");}
+    },
     resume: () => runtimeAction("resume", { reconciled: true }),
     resetPhase: () => runtimeAction("reset-phase"),
     undo: undoScolia,
