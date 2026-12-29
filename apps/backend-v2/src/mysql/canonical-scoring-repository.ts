@@ -1,4 +1,5 @@
 import type {
+  LiveScoreDelivery,
   RecordVisitCommand,
   StartMatchCommand,
   UndoVisitCommand,
@@ -22,6 +23,7 @@ export type RecordVisitWriteResult =
       readonly player_id: DbId;
       readonly evaluation: EvaluatedVisit;
       readonly match_completed: boolean;
+      readonly live_score?: LiveScoreDelivery;
     };
 
 export type StartMatchWriteResult =
@@ -43,6 +45,8 @@ interface MatchDbRow extends QueryResultRow {
   readonly legs_to_win: unknown;
   readonly player_a_id: unknown;
   readonly player_b_id: unknown;
+  readonly realtime_club_id?: unknown;
+  readonly realtime_kiosk_code?: unknown;
 }
 
 interface LegDbRow extends QueryResultRow {
@@ -71,6 +75,7 @@ interface CurrentPlayerDbRow extends QueryResultRow {
 }
 
 interface VisitScoreDbRow extends QueryResultRow {
+  readonly id?: unknown;
   readonly player_id: unknown;
   readonly score: unknown;
   readonly is_bust: unknown;
@@ -172,12 +177,12 @@ export class MySqlCanonicalScoringRepository {
 
       const leg = await this.ensureCurrentLeg(transaction, match);
       const currentPlayerId = await this.determineCurrentPlayerId(transaction, match, leg.id);
-      const remaining = await this.calculateRemainingScores(transaction, match, leg);
+      const { remaining, lastVisitId, previousKnown } = await this.calculateRemainingScores(transaction, match, leg);
       const remainingBefore = remaining.get(currentPlayerId) ?? leg.start_score;
       const evaluation = evaluateVisit(remainingBefore, command.payload);
       const visitNumber = await this.nextVisitNumberForPlayer(transaction, leg.id, currentPlayerId);
 
-      await this.insertVisit(
+      const insertedVisitId = await this.insertVisit(
         transaction,
         match.id,
         leg.id,
@@ -194,6 +199,27 @@ export class MySqlCanonicalScoringRepository {
 
       await this.rebuildMatchStatistics(transaction, match.id);
 
+      // All values are already authoritative inside this write transaction.
+      // This never opens a new connection or queries scores again after commit.
+      remaining.set(currentPlayerId, evaluation.remaining_after);
+      const liveScore: LiveScoreDelivery | undefined =
+        !evaluation.is_checkout && insertedVisitId && previousKnown && match.realtime_club_id && match.realtime_kiosk_code
+          ? {
+              club_id: match.realtime_club_id,
+              kiosk_code: match.realtime_kiosk_code,
+              score: {
+                match_id: match.id,
+                leg_id: leg.id,
+                visit_id: insertedVisitId,
+                previous_visit_id: lastVisitId,
+                player_a_id: match.player_a_id,
+                player_b_id: match.player_b_id,
+                remaining_a: remaining.get(match.player_a_id) ?? leg.start_score,
+                remaining_b: remaining.get(match.player_b_id) ?? leg.start_score,
+                current_player_id: currentPlayerId === match.player_a_id ? match.player_b_id : match.player_a_id,
+              },
+            }
+          : undefined;
       return {
         kind: "recorded",
         match_id: match.id,
@@ -201,6 +227,7 @@ export class MySqlCanonicalScoringRepository {
         player_id: currentPlayerId,
         evaluation,
         match_completed: matchCompleted,
+        ...(liveScore ? { live_score: liveScore } : {}),
       };
     });
   }
@@ -263,7 +290,9 @@ export class MySqlCanonicalScoringRepository {
       : '("in_progress","assigned")';
     const rows = await sql.query<MatchDbRow>(
       `SELECT id, tournament_id, kiosk_id, status, best_of_legs, legs_to_win,
-              player_a_id, player_b_id, winner_player_id, starts_at, finished_at
+              player_a_id, player_b_id, winner_player_id, starts_at, finished_at,
+              (SELECT k.club_id FROM ${this.table("kiosks")} k WHERE k.id=? LIMIT 1) AS realtime_club_id,
+              (SELECT k.code FROM ${this.table("kiosks")} k WHERE k.id=? LIMIT 1) AS realtime_kiosk_code
        FROM ${this.table("matches")}
        WHERE kiosk_id=? AND status IN ${statuses}
        ORDER BY
@@ -271,7 +300,7 @@ export class MySqlCanonicalScoringRepository {
           CASE WHEN status="completed" THEN id END DESC,
           CASE WHEN status<>"completed" THEN id END ASC
        LIMIT 1 FOR UPDATE`,
-      [kioskId],
+      [kioskId, kioskId, kioskId],
     );
     const row = rows[0];
     if (!row) return null;
@@ -290,6 +319,8 @@ export class MySqlCanonicalScoringRepository {
       legs_to_win: dbInt(row.legs_to_win, "matches.legs_to_win"),
       player_a_id: dbId(row.player_a_id, "matches.player_a_id"),
       player_b_id: dbId(row.player_b_id, "matches.player_b_id"),
+      realtime_club_id: optionalDbId(row.realtime_club_id),
+      realtime_kiosk_code: dbString(row.realtime_kiosk_code).trim(),
     };
   }
 
@@ -400,13 +431,13 @@ export class MySqlCanonicalScoringRepository {
     sql: SqlExecutor,
     match: MutableMatch,
     leg: CanonicalLeg,
-  ): Promise<Map<DbId, number>> {
+  ): Promise<{ remaining: Map<DbId, number>; lastVisitId: DbId | null; previousKnown: boolean }> {
     const remaining = new Map<DbId, number>([
       [match.player_a_id, leg.start_score],
       [match.player_b_id, leg.start_score],
     ]);
     const rows = await sql.query<VisitScoreDbRow>(
-      `SELECT player_id, score, is_bust FROM ${this.table("visits")} WHERE leg_id=? ORDER BY id ASC`,
+      `SELECT player_id, score, is_bust, id FROM ${this.table("visits")} WHERE leg_id=? ORDER BY id ASC`,
       [leg.id],
     );
 
@@ -416,7 +447,8 @@ export class MySqlCanonicalScoringRepository {
       const current = remaining.get(playerId) ?? leg.start_score;
       remaining.set(playerId, current - dbInt(row.score, "visits.score"));
     }
-    return remaining;
+    const lastVisitId = optionalDbId(rows.at(-1)?.id);
+    return { remaining, lastVisitId, previousKnown: rows.length === 0 || lastVisitId !== null };
   }
 
   private async nextVisitNumberForPlayer(
@@ -439,9 +471,9 @@ export class MySqlCanonicalScoringRepository {
     visitNumber: number,
     visit: EvaluatedVisit,
     requestKey: string | null,
-  ): Promise<void> {
+  ): Promise<DbId | undefined> {
     const dartsJson = visit.darts.length > 0 ? JSON.stringify(visit.darts) : null;
-    await sql.execute(
+    const insert = await sql.execute(
       `INSERT INTO ${this.table("visits")}
        (match_id, leg_id, player_id, visit_number, score, darts_used, input_mode, darts_json, is_bust, remaining_after, request_key)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -459,6 +491,7 @@ export class MySqlCanonicalScoringRepository {
         requestKey,
       ],
     );
+    return insert.insertId;
   }
 
   private async completeLeg(
@@ -584,7 +617,7 @@ export class MySqlCanonicalScoringRepository {
     }
   }
 
-  private table(name: "matches" | "legs" | "visits" | "match_statistics"): string {
+  private table(name: "matches" | "legs" | "visits" | "match_statistics" | "kiosks"): string {
     return `\`${this.runtimePrefix}${name}\``;
   }
 }
@@ -595,6 +628,8 @@ interface MutableMatch {
   readonly legs_to_win: number;
   readonly player_a_id: DbId;
   readonly player_b_id: DbId;
+  readonly realtime_club_id: DbId | null;
+  readonly realtime_kiosk_code: string;
 }
 
 interface CanonicalLeg {
@@ -638,6 +673,10 @@ function dbId(value: unknown, field: string): DbId {
     throw new TypeError(`${field} must be returned from MySQL as a decimal string.`);
   }
   return asDbId(value);
+}
+
+function optionalDbId(value: unknown): DbId | null {
+  return typeof value === "string" && /^[1-9][0-9]*$/.test(value) ? asDbId(value) : null;
 }
 
 function dbInt(value: unknown, field: string): number {

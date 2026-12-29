@@ -184,3 +184,23 @@ test("ordinary visits keep live scoring and ELO baseline without rebuilding the 
   await service.recordVisit({kiosk_id:ids.kiosk,source:"manual",payload:{score:60}});
   assert.deepEqual(calls,["state.targetMatchIdForKiosk","repository.recordVisit","tournamentElo.syncTournamentElo","realtime.publishRefresh:visit_recorded"]);
 });
+
+test("ordinary committed score is forwarded to the realtime publisher without changing ELO order", async () => {
+  const score = { club_id: "7", kiosk_code: "TEST", score: {
+    match_id: ids.match, leg_id: ids.leg, visit_id: ids.visit,
+    previous_visit_id: null, player_a_id: ids.player, player_b_id: "2",
+    remaining_a: 441, remaining_b: 501, current_player_id: "2"
+  }};
+  let delivered;
+  const { service, calls } = fixture({
+    repository: { recordVisit: async () => {
+      calls.push("repository.recordVisit");
+      return { kind: "recorded", match_id: ids.match, leg_id: ids.leg, player_id: ids.player,
+        evaluation: {score: 60, remaining_after: 441}, match_completed: false, live_score: score };
+    }},
+    realtime: { publishRefresh: async input => { calls.push("realtime.publishRefresh:visit_recorded"); delivered = input; }}
+  });
+  await service.recordVisit({kiosk_id: ids.kiosk, source:"manual", payload:{score:60}});
+  assert.deepEqual(delivered.live_score, score);
+  assert.deepEqual(calls, ["state.targetMatchIdForKiosk","repository.recordVisit","tournamentElo.syncTournamentElo","realtime.publishRefresh:visit_recorded"]);
+});

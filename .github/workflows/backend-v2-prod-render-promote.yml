@@ -59,6 +59,7 @@ jobs:
             apps/backend-v2/test/tournament-operations-repository.test.mjs \
             apps/backend-v2/test/canonical-elo-ledger.test.mjs \
             apps/backend-v2/test/canonical-scoring-service.test.mjs \
+            apps/backend-v2/test/canonical-realtime-publisher.test.mjs \
             apps/backend-v2/test/db-priority.test.mjs \
             apps/backend-v2/test/prod-admission.test.mjs \
             apps/backend-v2/test/runtime-config.test.mjs
@@ -290,6 +291,12 @@ jobs:
 
           scolia="$(curl -fsS --max-time 30 "$HOST_URL/v1/scolia/health")"
           jq -e '.ok == true and .service == "scolia-bridge"' <<<"$scolia" >/dev/null
+
+      - name: Verify realtime publisher and client configuration
+        run: |
+          set -Eeuo pipefail
+          jq -e '.realtime_publish_enabled == true' /tmp/render-health.json >/dev/null
+          curl -fsS --max-time 30 "$HOST_URL/v1/realtime/config" | jq -e '.ok == true and .enabled == true and .transport == "websocket" and (.websocket_url | startswith("wss://"))' >/dev/null
 
       - name: Record promotion
         env:

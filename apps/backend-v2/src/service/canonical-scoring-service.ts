@@ -1,5 +1,6 @@
 import type {
   CanonicalScoringPort,
+  LiveScoreDelivery,
   RecordVisitCommand,
   RecordVisitResult,
   StartMatchCommand,
@@ -46,6 +47,7 @@ export interface CanonicalRealtimePort {
     match_id: DbId | null;
     source: StartMatchCommand["source"];
     reason: "match_started" | "visit_recorded" | "visit_undone";
+    readonly live_score?: LiveScoreDelivery;
   }): Promise<void>;
 }
 
@@ -113,6 +115,7 @@ export class CanonicalScoringService implements CanonicalScoringPort {
       match_id: matchId,
       source: command.source,
       reason: "visit_recorded",
+      ...(result.kind === "recorded" && result.live_score ? { live_score: result.live_score } : {}),
     });
     return result;
   }

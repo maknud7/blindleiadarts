@@ -52,7 +52,9 @@ export class CanonicalRealtimePublisher implements CanonicalRealtimePort {
     if (this.publishUrl === null || this.publishSecret === null) return;
 
     try {
-      const channels = await this.channelsForKiosk(input.kiosk_id);
+      const channels = input.live_score
+        ? [`kiosk:${input.live_score.kiosk_code}`, `club:${input.live_score.club_id}`]
+        : await this.channelsForKiosk(input.kiosk_id);
       if (channels.length === 0) return;
 
       await this.publish(channels, {
@@ -61,6 +63,7 @@ export class CanonicalRealtimePublisher implements CanonicalRealtimePort {
         source: input.source,
         kiosk_id: input.kiosk_id,
         match_id: input.match_id,
+        ...(input.live_score ? { score_patch: input.live_score.score } : {}),
       });
     } catch (error) {
       // Canonical scoring is already committed when this port runs. Realtime is
@@ -112,6 +115,7 @@ export class CanonicalRealtimePublisher implements CanonicalRealtimePort {
       // Drain the response so the timeout covers the whole relay exchange and
       // the underlying HTTP connection can be released deterministically.
       await response.arrayBuffer();
+      if (!response.ok) throw new Error(`Realtime relay returned HTTP ${response.status}`);
     } finally {
       clearTimeout(timer);
     }
