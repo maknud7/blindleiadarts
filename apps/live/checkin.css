@@ -1,21 +1,20 @@
-/* Public check-in: designed for a television at viewing distance, with a
- * scrollable, fully expanded roster on smaller screens. All rules are scoped
- * to the check-in phase so match, standby and playoff layouts stay untouched. */
+/* One alphabetical attendance list, not separate panels for each status.
+ * The only prominent controls are the code, start time and attendance count. */
 body.phase-checkin {
-  --ci-ink: #0b2b50;
-  --ci-muted: #52677f;
-  --ci-surface: #fff;
-  --ci-line: #d7e2ee;
-  --ci-neutral: #f1f5f9;
-  --ci-pending: #8b5010;
-  --ci-pending-bg: #fff3dd;
-  --ci-checked: #176b47;
-  --ci-checked-bg: #e6f6ed;
-  --ci-wait: #52677f;
-  --ci-wait-bg: #e9eff6;
-  --ci-gap: clamp(12px, 1.1vw, 22px);
-  --ci-row: clamp(42px, 5.2vh, 58px);
-  --ci-row-gap: 6px;
+  --ci-ink:#0b2b50;
+  --ci-muted:#52677f;
+  --ci-surface:#fff;
+  --ci-line:#d7e2ee;
+  --ci-neutral:#edf2f7;
+  --ci-pending:#82490b;
+  --ci-pending-bg:#fff0d4;
+  --ci-checked:#176b47;
+  --ci-checked-bg:#ddf4e8;
+  --ci-wait:#52677f;
+  --ci-wait-bg:#e5edf5;
+  --ci-gap:clamp(9px,1vw,16px);
+  --ci-row:clamp(43px,5.2vh,58px);
+  color:var(--ci-ink);
 }
 body.phase-checkin[data-live-profile="broadcast-dark"] {
   --ci-ink:#eef6ff;
@@ -31,333 +30,194 @@ body.phase-checkin[data-live-profile="broadcast-dark"] {
   --ci-wait-bg:#1b3045;
 }
 body.phase-checkin .live-shell {
-  width: min(1760px, calc(100% - 28px));
-  padding: 14px 0 28px;
+  width:min(1760px,calc(100% - 28px));
+  padding:14px 0 28px;
 }
 body.phase-checkin .hero {
-  position: static;
-  gap: 12px;
-  padding: 12px 18px;
-  background: linear-gradient(115deg,#174f91,#0b2b50 80%);
-  border-radius: 16px;
+  position:static;
+  gap:12px;
+  padding:10px 16px;
+  border-radius:13px;
+  background:linear-gradient(115deg,#174f91,#0b2b50 80%);
 }
-body.phase-checkin .hero .live-brand { gap: 14px; }
-body.phase-checkin .live-logo { width: 54px; height: 54px; }
-body.phase-checkin .hero h1 {
-  font-size: clamp(1.65rem, 2.65vw, 3rem);
-  line-height: 1.1;
-  overflow-wrap: anywhere;
-}
-body.phase-checkin .hero .eyebrow { font-size: clamp(.69rem,.9vw,.9rem); }
-body.phase-checkin .hero .muted { display: none; }
-body.phase-checkin .live-status { flex-shrink: 0; font-size: clamp(.75rem,1.05vw,1rem); }
+body.phase-checkin .hero .live-brand { gap:12px; }
+body.phase-checkin .live-logo { width:48px;height:48px; }
+body.phase-checkin .hero h1 { font-size:clamp(1.5rem,2.45vw,2.7rem);line-height:1.08;overflow-wrap:anywhere; }
+body.phase-checkin .hero .eyebrow { font-size:clamp(.68rem,.85vw,.9rem); }
+body.phase-checkin .hero .muted { display:none; }
+body.phase-checkin .live-status { flex-shrink:0;font-size:clamp(.69rem,1vw,1rem); }
 body.phase-checkin:has(#checkinUpdatedAt[data-stale="1"]) .pulse {
-  background: #ffd18d;
-  box-shadow: 0 0 0 5px rgba(255,209,141,.15);
+  background:#ffd18d;box-shadow:0 0 0 5px rgba(255,209,141,.15);
 }
 .checkin-stage {
-  display: grid;
-  grid-template-columns: minmax(275px,.31fr) minmax(0,.69fr);
-  align-items: stretch;
-  gap: var(--ci-gap);
-  margin-top: var(--ci-gap);
-  min-width: 0;
-}
-.checkin-stage-main, .checkin-roster-panel {
-  min-width: 0;
-  border-radius: 18px;
-  border: 1px solid var(--ci-line);
-  box-shadow: 0 6px 20px rgba(11,43,80,.07);
-}
-.checkin-stage-main {
-  display: flex;
-  flex-direction: column;
-  gap: clamp(16px,2.5vh,30px);
-  padding: clamp(18px,2vw,38px);
-  background: linear-gradient(155deg,#164f91 0%,#0b2b50 58%,#081f38 100%);
-  border-color:#174f91;
-  color:#fff;
-}
-.checkin-stage-main h2 {
-  margin: 0;
-  font-size: clamp(1.9rem,3vw,3.6rem);
-  font-weight: 800;
-  line-height: 1.06;
-  letter-spacing: -.035em;
-  color: #fff;
-}
-.checkin-lead {
-  margin: 10px 0 clamp(14px,2vh,24px);
-  color: #dce8f6;
-  font-size: clamp(1rem,1.25vw,1.45rem);
-  font-weight: 550;
-  line-height: 1.35;
-}
-.checkin-code-card {
-  display: grid;
-  place-items: center;
-  gap: clamp(8px,1.2vh,15px);
-  padding: clamp(20px,3vh,40px) clamp(10px,1.3vw,24px);
-  text-align: center;
-  background: #fff;
-  color: #0b2b50;
-  border-radius: 13px;
-  min-width: 0;
-  min-height: 0;
-  container-type: inline-size;
-}
-.checkin-code-card span {
-  color: #174f91;
-  font-size: clamp(.72rem,1.1vw,1.05rem);
-  font-weight: 800;
-  letter-spacing: .065em;
-  text-transform: uppercase;
-}
-.checkin-code-card strong {
-  display: block;
-  max-width: 100%;
-  color: #0b2b50;
-  font-size: clamp(2.7rem, 19cqw, 6.5rem);
-  font-weight: 880;
-  letter-spacing: .075em;
-  line-height: 1.08;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-.checkin-code-card.admin-only strong {
-  font-size: clamp(1.65rem, 8.6cqw, 3.25rem);
-  letter-spacing: -.02em;
-  line-height: 1.15;
-}
-.checkin-window {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 5px 12px;
-  padding: 0 0 clamp(12px,2vh,25px);
-  border-bottom: 1px solid #ffffff38;
-}
-.checkin-window span { color: #cfdded; font-size: clamp(.9rem,1.12vw,1.25rem); font-weight: 650; }
-.checkin-window strong { color:#fff; font-size: clamp(1.65rem,2.4vw,2.8rem); font-variant-numeric:tabular-nums; line-height: 1.1; }
-.checkin-progress { display: grid; gap: clamp(10px,1.6vh,18px); }
-.checkin-progress-summary { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 12px; }
-.checkin-progress-summary strong {
-  color: #fff;
-  font-size: clamp(2.5rem,4.3vw,5rem);
-  font-weight: 850;
-  line-height: 1;
-  letter-spacing:-.045em;
-  font-variant-numeric:tabular-nums;
-}
-.checkin-progress-summary span { font-size: clamp(.95rem,1.25vw,1.35rem); color:#dce8f6; font-weight:650; }
-.checkin-progress-track { height:clamp(12px,1.7vh,19px); border-radius:999px; overflow:hidden; background:#ffffff30; }
-.checkin-progress-track span { display:block; height:100%; width:0; border-radius:inherit; background:#7ce1ad; transition:width .3s ease; }
-.checkin-updated-at {
-  margin: auto 0 0;
-  color:#b8cce1;
-  font-size:clamp(.72rem,.85vw,.95rem);
-  font-weight:600;
-  line-height:1.35;
-}
-.checkin-updated-at[data-stale="1"] { color:#ffdb8f; font-weight:750; }
-
-.checkin-roster-panel {
-  display: flex;
-  flex-direction: column;
-  gap: clamp(12px,1.8vh,22px);
-  padding: clamp(14px,1.6vw,30px);
-  background:var(--ci-surface);
-  color:var(--ci-ink);
-}
-.checkin-roster-head { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:6px 16px; }
-.checkin-roster-head h3 {
-  margin:0;
-  font-size:clamp(1.5rem,2.35vw,2.75rem);
-  color:var(--ci-ink);
-  font-weight:800;
-  line-height:1.1;
-  letter-spacing:-.025em;
-}
-.checkin-roster-count { color:var(--ci-muted); font-size:clamp(.9rem,1.2vw,1.4rem); font-weight:700; }
-.checkin-roster-groups {
-  display:grid;
-  grid-template-columns:repeat(2,minmax(0,1fr));
-  gap:clamp(10px,1vw,18px);
-  min-width:0;
-  min-height:0;
-  flex:1;
-}
-.checkin-roster-groups:has(.checkin-group--waitlisted:not([hidden])) { grid-template-columns:repeat(3,minmax(0,1fr)); }
-.checkin-group {
-  --ci-status:var(--ci-pending);
-  --ci-status-bg:var(--ci-pending-bg);
   display:flex;
   flex-direction:column;
+  gap:var(--ci-gap);
+  margin-top:var(--ci-gap);
   min-width:0;
-  min-height:0;
-  gap: 9px;
 }
-.checkin-group--checked { --ci-status:var(--ci-checked); --ci-status-bg:var(--ci-checked-bg); }
-.checkin-group--waitlisted { --ci-status:var(--ci-wait); --ci-status-bg:var(--ci-wait-bg); }
-.checkin-group[hidden], .checkin-player[hidden] { display:none!important; }
-.checkin-group-head {
-  display:flex;
-  align-items:center;
-  min-width:0;
-  gap:8px;
-  min-height:clamp(46px,6.2vh,68px);
-  background:var(--ci-status-bg);
-  color:var(--ci-status);
-  padding:8px clamp(8px,1vw,16px);
-  border-radius:11px;
-}
-.checkin-group-mark {
-  width:10px;
-  height:10px;
-  border:2px solid currentColor;
-  border-radius:50%;
-  flex:0 0 auto;
-}
-.checkin-group--checked .checkin-group-mark {
-  width:13px;height:8px;border:solid currentColor;border-width:0 0 3px 3px;border-radius:0;
-  transform:rotate(-45deg) translateY(-2px);
-}
-.checkin-group-head h4 {
-  margin:0;
-  min-width:0;
-  flex:1;
-  font-size:clamp(.96rem,1.23vw,1.5rem);
-  font-weight:800;
-  line-height:1.12;
-  overflow-wrap:anywhere;
-}
-.checkin-group-head strong { font-size:clamp(1.2rem,1.8vw,2.05rem); font-weight:850; font-variant-numeric:tabular-nums; line-height:1; }
-.checkin-group-list {
+.checkin-summary {
   display:grid;
-  grid-auto-rows:minmax(var(--ci-row),auto);
-  gap:var(--ci-row-gap);
-  align-content:start;
-  padding:0;
-  margin:0;
-  list-style:none;
+  grid-template-columns:minmax(0,1.55fr) minmax(0,.58fr) minmax(0,.92fr);
+  align-items:center;
+  background:var(--ci-surface);
+  border:1px solid var(--ci-line);
+  border-radius:13px;
+  padding:clamp(10px,1.1vw,20px);
+  gap:clamp(10px,1.15vw,22px);
+  box-shadow:0 4px 14px rgba(11,43,80,.05);
+}
+.checkin-code-card {
+  display:flex;align-items:center;gap:clamp(10px,1.4vw,26px);min-width:0;
+}
+.checkin-code-card > div { display:grid;gap:3px;min-width:0;flex:0 0 auto;max-width:100%; }
+.checkin-code-card span,.checkin-window span {
+  color:var(--ci-muted);font-size:clamp(.7rem,.9vw,.94rem);line-height:1.15;font-weight:760;
+}
+.checkin-code-card strong {
+  display:block;
+  color:var(--ci-ink);
+  font-size:clamp(2.1rem,3.5vw,4.25rem);
+  line-height:1.02;font-weight:850;letter-spacing:.065em;
+  font-variant-numeric:tabular-nums;overflow-wrap:anywhere;
+}
+.checkin-code-card.admin-only strong {
+  font-size:clamp(1.25rem,1.8vw,2rem);line-height:1.15;letter-spacing:0;
+}
+.checkin-lead {
+  color:var(--ci-muted);margin:0;min-width:0;
+  font-size:clamp(.83rem,1vw,1.1rem);line-height:1.3;font-weight:600;
+}
+.checkin-window,.checkin-progress {
+  border-left:1px solid var(--ci-line);
+  padding-left:clamp(10px,1.4vw,24px);
   min-width:0;
-  min-height:0;
+}
+.checkin-window { display:grid;gap:4px; }
+.checkin-window strong {
+  color:var(--ci-ink);font-size:clamp(1.55rem,2.35vw,2.8rem);line-height:1.12;font-variant-numeric:tabular-nums;
+}
+.checkin-progress { display:grid;gap:8px; }
+.checkin-progress-summary { display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px; }
+.checkin-progress-summary strong {
+  color:var(--ci-ink);font-size:clamp(1.9rem,3.1vw,3.65rem);
+  font-weight:850;line-height:1.03;letter-spacing:-.04em;font-variant-numeric:tabular-nums;
+}
+.checkin-progress-summary span { color:var(--ci-muted);font-size:clamp(.8rem,1vw,1.1rem);font-weight:670; }
+.checkin-progress-track { height:clamp(8px,1.2vh,13px);border-radius:999px;overflow:hidden;background:var(--ci-neutral); }
+.checkin-progress-track span { display:block;width:0;height:100%;border-radius:inherit;background:#2da36d;transition:width .3s ease; }
+body[data-live-profile="broadcast-dark"].phase-checkin .checkin-progress-track span { background:#7ce1ad; }
+
+.checkin-roster-panel {
+  min-width:0;min-height:0;
+  display:flex;flex-direction:column;gap:10px;
+  color:var(--ci-ink);
+}
+.checkin-roster-head {
+  display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:5px 15px;
+  padding:2px 2px 0;
+}
+.checkin-roster-title { display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 14px; }
+.checkin-roster-title h2 {
+  color:var(--ci-ink);font-size:clamp(1.45rem,2vw,2.25rem);font-weight:820;letter-spacing:-.025em;line-height:1.1;margin:0;
+}
+.checkin-roster-count { font-size:clamp(.86rem,1.12vw,1.23rem);font-weight:700;color:var(--ci-muted); }
+.checkin-roster-meta { display:flex;align-items:baseline;justify-content:flex-end;flex-wrap:wrap;gap:4px 12px; }
+.checkin-roster-page,.checkin-updated-at { margin:0;font-size:clamp(.72rem,.86vw,.95rem);color:var(--ci-muted);font-weight:650;line-height:1.25; }
+.checkin-roster-page:empty { display:none; }
+.checkin-updated-at[data-stale="1"] { color:var(--ci-pending);font-weight:800; }
+.checkin-roster-list {
+  list-style:none;display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  grid-auto-rows:minmax(var(--ci-row),auto);
+  align-content:start;
+  gap:7px;
+  margin:0;padding:0;
+  min-width:0;min-height:0;
+  font-size:clamp(1.02rem,1.32vw,1.55rem);
 }
 .checkin-player {
-  min-width:0;
-  display:flex;
-  align-items:center;
+  --ci-status:var(--ci-pending);--ci-status-bg:var(--ci-pending-bg);
+  min-width:0;display:flex;align-items:center;justify-content:space-between;gap:9px;
+  background:var(--ci-surface);border:1px solid var(--ci-line);border-radius:8px;
+  padding:5px clamp(9px,.9vw,18px);
   color:var(--ci-ink);
-  border-radius:9px;
-  border:1px solid var(--ci-line);
-  background:var(--ci-neutral);
-  padding:4px clamp(9px,1vw,18px);
 }
+.checkin-player[data-status="checked"] { --ci-status:var(--ci-checked);--ci-status-bg:var(--ci-checked-bg); }
+.checkin-player[data-status="waitlisted"] { --ci-status:var(--ci-wait);--ci-status-bg:var(--ci-wait-bg); }
+.checkin-player[hidden] { display:none!important; }
 .checkin-player strong {
-  display:block;
-  font-size:clamp(1rem,1.32vw,1.5rem);
-  line-height:1.1;
-  font-weight:700;
-  min-width:0;
-  overflow-wrap:anywhere;
+  display:block;min-width:0;color:var(--ci-ink);font-size:inherit;line-height:1.12;font-weight:720;overflow-wrap:anywhere;
+}
+.checkin-player-status {
+  display:inline-flex;align-items:center;flex-shrink:0;gap:5px;
+  background:var(--ci-status-bg);color:var(--ci-status);
+  padding:5px 9px;border-radius:5px;white-space:nowrap;
+  font-size:clamp(.7rem,.96vw,1.06rem);font-weight:750;line-height:1.1;
+}
+.checkin-player-status::before {
+  content:"";display:block;width:7px;height:7px;border:1.5px solid currentColor;border-radius:50%;flex:0 0 auto;
+}
+.checkin-player[data-status="checked"] .checkin-player-status::before {
+  width:9px;height:5px;border:solid currentColor;border-width:0 0 2px 2px;border-radius:0;transform:rotate(-45deg) translateY(-1px);
 }
 .checkin-empty {
-  align-self:start;
-  padding:12px 10px;
-  color:var(--ci-muted);
-  font-size:clamp(.86rem,1vw,1.15rem);
-  text-align:center;
-  border:1px dashed var(--ci-line);
-  border-radius:9px;
-  line-height:1.25;
+  grid-column:1/-1;min-height:48px;display:grid;place-items:center;
+  color:var(--ci-muted);border:1px dashed var(--ci-line);border-radius:8px;background:var(--ci-surface);
 }
-.checkin-group-page {
-  margin:0;
-  min-height:1.25em;
-  text-align:center;
-  color:var(--ci-muted);
-  font-size:clamp(.8rem,.9vw,1.03rem);
-  line-height:1.25;
-  font-weight:700;
-}
-.checkin-group-page:empty { visibility:hidden; }
 
-/* Fixed TV viewport: keep type readable. Over-capacity groups own independent
- * rotating pages, instead of shrinking text or requiring manual scrolling. */
-@media (min-width:1180px) and (min-height:650px) {
-  body.phase-checkin { height:100dvh; overflow:hidden; }
+@media(min-width:1180px) and (min-height:650px) {
+  body.phase-checkin { height:100dvh;overflow:hidden; }
   body.phase-checkin .live-shell {
-    width:100%;
-    max-width:none;
-    height:100dvh;
-    padding:clamp(10px,1.15vh,16px) clamp(12px,1.2vw,24px);
+    width:100%;max-width:none;height:100dvh;
+    padding:clamp(9px,1.1vh,15px) clamp(12px,1.15vw,22px);
     overflow:hidden;
   }
   body.phase-checkin .active-experience {
-    display:grid;
-    grid-template-rows:auto minmax(0,1fr);
-    gap:var(--ci-gap);
-    height:100%;
-    min-height:0;
-    overflow:hidden;
+    height:100%;min-height:0;overflow:hidden;
+    display:grid;grid-template-rows:auto minmax(0,1fr);gap:var(--ci-gap);
   }
-  body.phase-checkin .checkin-stage {
-    margin:0;
-    min-height:0;
-    height:100%;
-  }
-  body.phase-checkin .checkin-stage-main {
-    min-height:0;
-    justify-content:space-between;
-  }
-  body.phase-checkin .checkin-updated-at { margin:0; }
-  body.phase-checkin .checkin-roster-panel, body.phase-checkin .checkin-roster-groups { min-height:0; }
-  body.phase-checkin .checkin-group-list {
-    flex:1;
-    overflow:hidden;
+  body.phase-checkin .checkin-stage { margin:0;height:100%;min-height:0; }
+  body.phase-checkin .checkin-summary { flex:0 0 auto; }
+  body.phase-checkin .checkin-roster-panel { flex:1;min-height:0; }
+  body.phase-checkin .checkin-roster-list {
+    flex:1;overflow:hidden;
+    grid-template-columns:repeat(var(--ci-columns,1),minmax(0,1fr));
+    grid-template-rows:repeat(var(--ci-visible-rows,1),var(--ci-display-row-height,var(--ci-row)));
     grid-auto-rows:var(--ci-row);
+    grid-auto-flow:column;
   }
-  body.phase-checkin .checkin-player { min-height:0; overflow:hidden; }
-  body.phase-checkin .checkin-player strong { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  body.phase-checkin .checkin-player { min-height:0;overflow:hidden; }
+  body.phase-checkin .checkin-player strong { display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden; }
 }
-@media (min-width:1180px) and (min-height:650px) and (max-height:800px) {
-  body.phase-checkin { --ci-gap:10px; }
-  body.phase-checkin .hero { padding:8px 14px; }
-  body.phase-checkin .live-logo { width:44px; height:44px; }
-  .checkin-stage-main { padding:17px; gap:12px; }
-  .checkin-stage-main h2 { font-size:clamp(1.85rem,2.7vw,2.9rem); }
-  .checkin-code-card { padding:clamp(14px,2.3vh,22px) 12px; }
-  .checkin-lead { margin:8px 0 14px; }
-  .checkin-window { padding-bottom:12px; }
-  .checkin-progress-summary strong { font-size:clamp(2.45rem,3.75vw,4.3rem); }
-  .checkin-roster-panel { padding:14px; gap:12px; }
+@media(min-width:1180px) and (min-height:650px) and (max-height:800px) {
+  body.phase-checkin { --ci-gap:9px; }
+  body.phase-checkin .hero { padding:7px 12px; }
+  body.phase-checkin .live-logo { width:41px;height:41px; }
+  .checkin-summary { padding:10px 13px; }
 }
-@media (max-width:1050px) {
-  .checkin-stage { grid-template-columns:1fr; }
-  .checkin-stage-main { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:center; }
-  .checkin-action { grid-row:span 3; }
-  .checkin-updated-at { margin:0; }
-  .checkin-code-card strong { font-size:clamp(2.7rem,19cqw,5.9rem); }
+@media(max-width:1050px) {
+  .checkin-summary { grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); }
+  .checkin-code-card { grid-row:span 2;flex-direction:column;align-items:flex-start;gap:7px; }
+  .checkin-window,.checkin-progress { padding-left:14px; }
 }
-@media (max-width:700px) {
-  body.phase-checkin .live-shell { width:calc(100% - 20px); padding:10px 0 24px; }
+@media(max-width:700px) {
+  body.phase-checkin .live-shell { width:calc(100% - 20px);padding:10px 0 24px; }
   body.phase-checkin .hero { padding:10px 12px; }
-  body.phase-checkin .live-logo { width:39px; height:39px; }
-  body.phase-checkin .hero h1 { font-size:clamp(1.25rem,5.4vw,1.8rem); }
+  body.phase-checkin .live-logo { width:38px;height:38px; }
+  body.phase-checkin .hero h1 { font-size:clamp(1.25rem,5.3vw,1.8rem); }
   body.phase-checkin .hero .eyebrow { font-size:.62rem; }
-  body.phase-checkin .live-status { padding:6px 8px; font-size:.68rem; white-space:normal; }
-  body.phase-checkin .pulse { width:7px; height:7px; flex-shrink:0; }
-  .checkin-stage-main { display:flex; gap:14px; padding:18px; }
-  .checkin-stage-main h2 { font-size:2rem; }
-  .checkin-action { width:100%; }
-  .checkin-code-card { padding:18px 14px; }
-  .checkin-code-card strong { font-size:clamp(2.4rem,19cqw,4.4rem); }
-  .checkin-window, .checkin-progress, .checkin-updated-at { width:100%; }
-  .checkin-roster-panel { padding:14px; gap:15px; }
-  .checkin-roster-groups, .checkin-roster-groups:has(.checkin-group--waitlisted:not([hidden])) { grid-template-columns:1fr; gap:14px; }
-  .checkin-group-page:empty { display:none; }
+  body.phase-checkin .live-status { padding:6px 8px;font-size:.68rem;white-space:normal; }
+  .checkin-summary { grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:14px;gap:14px; }
+  .checkin-code-card { grid-column:1/-1;grid-row:auto;flex-direction:row;flex-wrap:wrap;align-items:center;gap:7px 12px;padding-bottom:12px;border-bottom:1px solid var(--ci-line); }
+  .checkin-code-card strong { font-size:clamp(2.2rem,10vw,3.2rem); }
+  .checkin-code-card.admin-only strong { font-size:clamp(1.3rem,5.7vw,1.8rem); }
+  .checkin-window { border:0;padding-left:0; }
+  .checkin-progress { padding-left:10px; }
+  .checkin-roster-head { align-items:flex-start;gap:4px; }
+  .checkin-roster-meta { justify-content:flex-start; }
+  .checkin-roster-list { grid-template-columns:1fr;gap:6px; }
+  .checkin-player { padding:8px 10px; }
+  .checkin-player-status { font-size:.72rem;padding:5px 7px; }
 }
-@media(prefers-reduced-motion:reduce) {
-  .checkin-progress-track span { transition:none; }
-}
+@media(prefers-reduced-motion:reduce) { .checkin-progress-track span { transition:none; } }

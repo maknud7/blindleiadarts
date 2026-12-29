@@ -76,7 +76,7 @@ test("Admin-only registration appears on actual Live HTML and refreshes without 
   await expect(page.locator("#checkinParticipants .checkin-player").first()).toHaveAttribute("data-qa-persistence", "kept");
   current = roster({ checked: 3 });
   await expect(page.locator("#checkinCount")).toHaveText("3 / 3", { timeout: 9000 });
-  await expect(page.locator('#checkinParticipants [data-checkin-group="checked"] .checkin-player')).toHaveCount(3);
+  await expect(page.locator('#checkinParticipants .checkin-player[data-status="checked"]')).toHaveCount(3);
 });
 
 test("Live never represents stale cached attendance as freshly updated after 502", async ({ page }) => {
