@@ -624,11 +624,7 @@ export function KioskWorkspace() {
     return () => window.clearTimeout(timer);
   }, [gameShot?.matchId, gameShot?.legNumber, gameShot?.startedAt, gameShot?.holdElapsed]);
 
-  useEffect(() => {
-    if (gameShot?.holdElapsed && gameShot.takeoutSeen && gameShot.canonicalConfirmed) {
-      setGameShot(null);
-    }
-  }, [gameShot?.holdElapsed, gameShot?.takeoutSeen, gameShot?.canonicalConfirmed]);
+
   useEffect(() => {
     if (!scolia.fallbackActive || !kioskCode) return;
     let cancelled = false;
@@ -1495,14 +1491,17 @@ export function KioskWorkspace() {
       {view === "test-chooser" && <TestChooser boards={testBoards} busy={busy} onChoose={selectTestBoard} onExit={() => void leaveTestMode()} />}
       {view === "pairing" && <PairingView code={pairingCode} expires={pairingExpires} busy={busy} onNew={() => void createPairing(true)} />}
       {view === "idle" && kiosk && <div className="kiosk-hero"><span className="pill good"><span className="dot" />Klar</span><p>{kiosk.club?.name || "Blindleia Dartklubb"}</p><h1>Skive {kiosk.board_number}</h1>{snapshot?.active_tournament?.name ? <><span className="pill">{snapshot.active_tournament.name}</span><p>Venter på kamp i aktiv turnering</p></> : <><span className="pill">Ingen aktiv turnering</span><p>Skiva er klar, men er ikke med i en aktiv turnering akkurat nå.</p></>}</div>}
-      {view === "completed" && completion && kiosk && <CompletionView completion={completion} board={kiosk.board_number} busy={busy || nextMatchBusy.current} onNext={() => void finishCompletion(true)} />}
+      {view === "completed" && completion && kiosk && <CompletionView completion={completion} board={kiosk.board_number} busy={busy || nextMatchBusy.current}
+        onNext={() => void finishCompletion(true)}
+        onUndo={gameShot?.matchId === completion.matchId && gameShot.canonicalConfirmed ? () => void undoGameShot() : undefined} />}
       {view === "assigned" && match && kiosk && <AssignedView key={String(match.id)} match={match} board={kiosk.board_number} busy={busy} onStart={startMatch} />}
       {view === "match" && match && kiosk && <MatchView match={match} board={kiosk.board_number} scoringMode={effectiveScoringMode} scoliaConnected={Boolean(scolia.automatic && scolia.available)} scoliaBoard={scoliaRealtimeSeen ? { ...(scolia.board || {}), buffer: { match_id: Number(match.id), player_id: Number(match.current_player_id), darts: scoliaRealtimeDarts } } as ScoliaRuntimeBoard : scolia.board} lastScoliaVisit={null} inputMode={inputMode} multiplier={multiplier} darts={darts} score={score} busy={busy || Boolean(scolia.busy) || Boolean(manualQueueError)} manualQueueDepth={manualQueueDepth+scoliaPendingCount} onMode={setManualMode} onMultiplier={setMultiplier} onDart={addDart} onDartBack={() => setDarts((current) => current.slice(0, -1))} onDartSubmit={() => void submitDartVisit()} onScore={setScore} onSubmit={submitScore} onUndo={() => void undo()} onEditVisit={openVisitEditor} visitEditingAllowed={!scoliaTurnActive && !scoliaPendingCount} onCorrectDart={openDartEditor} />}
     </section></main>
 
     {settingsOpen && <SettingsDialog onChangeScoliaMode={scoliaConfigured && !scolia.leasePending ? () => void changeScoliaMode() : undefined} fallbackActive={scolia.fallbackActive} scoliaAvailable={scolia.available} onResetScoliaPhase={view === "match" && scolia.automatic && scolia.available ? () => void scolia.resetPhase() : undefined} scoliaBusy={Boolean(scolia.busy)} scoliaStatus={scoliaConfigured ? (scolia.available ? (scolia.board?.physical_board_status || scolia.board?.board_status || "Online") : "Ikke tilkoblet") : undefined} isTest={effectiveTestMode} hasKiosk={Boolean(kioskCode)} busy={busy} safeLayout={safeLayout} onToggleSafeLayout={() => { const next = !safeLayout; setSafeLayout(next); write("kioskSafeLayout", next ? "1" : null); }} manualQueueDepth={manualQueueDepth} manualQueueError={manualQueueError} onRefreshStatus={() => void refreshManualStatus()} onClose={() => setSettingsOpen(false)} onReload={() => window.location.reload()} onReset={() => void resetTerminal()} onExitTest={() => void leaveTestMode()} />}
 
-    {gameShot && !dartEdit && (view === "match" || view === "completed") && !scolia.fallbackActive && <GameShotOverlay
+    {gameShot && !(gameShot.takeoutSeen && gameShot.canonicalConfirmed && gameShot.holdElapsed)
+      && !dartEdit && (view === "match" || view === "completed") && !scolia.fallbackActive && <GameShotOverlay
       shot={gameShot}
       busy={gameShotUndoBusy || busy}
       onUndo={() => void undoGameShot()}
@@ -1595,11 +1594,12 @@ function PairingView({ code, expires, busy, onNew }: { code: string; expires: st
   return <div className="kiosk-hero pairing-view"><span className="pill">Førstegangsoppsett</span><h2>Koble nettbrettet til riktig skive</h2>{code ? <><img src={qrUrl(code)} width="230" height="230" alt="QR-kode til Utstyr" /><div className="pair-code">{code}</div><p>Scan QR-koden med adminmobilen, eller skriv koden inne på skiva i Utstyr. Terminalen går videre automatisk.{expires ? ` Koden utløper ${new Date(String(expires).replace(" ", "T")).toLocaleTimeString("nb-NO", { hour: "2-digit", minute: "2-digit" })}.` : ""}</p></> : <p>Lager pairingkode …</p>}<button className="button secondary" disabled={busy} onClick={onNew}>Lag ny kode</button></div>;
 }
 
-function CompletionView({ completion, board, busy, onNext }: {
+function CompletionView({ completion, board, busy, onNext, onUndo }: {
   completion: CompletionState;
   board: number;
   busy: boolean;
   onNext: () => void;
+  onUndo?: () => void;
 }) {
   const local = completion.localMatch;
   const server = completion.serverMatch;
@@ -1621,6 +1621,7 @@ function CompletionView({ completion, board, busy, onNext }: {
       </div>
       {next ? <div className="notice"><strong>Neste kamp</strong><span>{next.player_a_name || "Spiller"} – {next.player_b_name || "Spiller"} · {next.round_label || next.bracket_label || "Kamp"}</span></div> : <p>Skiva følger kampkøen og klargjør neste kvalifiserte kamp.</p>}
       <p role="status" aria-live="polite">{completion.confirmed ? `Neste kamp vises om ${completion.remainingSeconds} sek` : "Resultatet er ikke bekreftet av serveren. Skiva blir på denne kampen til lagringen er kontrollert."}</p>
+      {onUndo && <button className="button secondary" disabled={busy || !completion.confirmed} onClick={onUndo}>Angre Game Shot · gjenåpne kampen</button>}
       <button className="button start-match-button" disabled={busy || !completion.confirmed} onClick={onNext}>Vis neste kamp nå</button>
     </div>
   </div>;
