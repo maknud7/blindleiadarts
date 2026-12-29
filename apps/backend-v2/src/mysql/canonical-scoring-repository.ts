@@ -238,6 +238,9 @@ export class MySqlCanonicalScoringRepository {
       if (match === null) {
         return { kind: "no_visit" };
       }
+      if (command.expected_match_id && match.id !== command.expected_match_id) {
+        throw new DomainValidationError("match_changed", "En annen kamp er startet. Oppdater terminalen før du angrer.", 409);
+      }
 
       await this.removeTrailingEmptyLegs(transaction, match.id);
       const leg = await this.findLatestLeg(transaction, match.id);
