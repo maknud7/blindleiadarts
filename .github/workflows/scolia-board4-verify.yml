@@ -1,0 +1,26 @@
+name: Verify Scolia board 4 scoring after hotfix
+on:
+  push:
+    branches: [ops/scolia-board4-verify-20261229]
+    paths: ['.github/workflows/scolia-board4-verify.yml','scripts/scolia-board4-verify.php']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mysqli
+          coverage: none
+      - name: Verify event processing and current board state without mutation
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: php scripts/scolia-board4-verify.php
