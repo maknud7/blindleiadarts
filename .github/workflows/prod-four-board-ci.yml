@@ -54,7 +54,10 @@ jobs:
           # It is already applied in live PROD, and is not part of this rollout.
           # Omit only this old hardware-copy migration in the disposable CI database.
           mv infra/sql/migrations/0065_promote_scolia_config_to_prod.php /tmp/0065-canonical-hardware-copy.php
+          # The old frozen PROD alias cleanup is data-only and requires historical real player ids.
+          mv infra/sql/migrations/0069_cleanup_prod_empty_elo_shadow_players.php /tmp/0069-old-data-only.php
           php infra/sql/migrate.php
+          mv /tmp/0069-old-data-only.php infra/sql/migrations/0069_cleanup_prod_empty_elo_shadow_players.php
           mv /tmp/0065-canonical-hardware-copy.php infra/sql/migrations/0065_promote_scolia_config_to_prod.php
           npm install --no-package-lock --ignore-scripts
           npm run backend-v2:build
