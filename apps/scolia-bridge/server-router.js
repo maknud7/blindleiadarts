@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createCoalescingRunner } from "./coalescing-runner.js";
+import { bindAsyncSocketEvents } from "./socket-events.js";
 import {
   hasScoliaPhysicalStatus,
   normalizeScoliaStatusPayload,
@@ -254,11 +255,26 @@ class BoardConnection {
     if (Number(this.config.force_connect || 0) === 1) url.searchParams.set("forceConnect", "true");
 
     this.state = "connecting";
-    this.ws = new WebSocket(url);
-    this.ws.on("open", () => this.onOpen());
-    this.ws.on("message", (data) => this.onMessage(data));
-    this.ws.on("close", (code, reason) => this.onClose(code, reason));
-    this.ws.on("error", (error) => this.onError(error));
+    const socket = new WebSocket(url);
+    this.ws = socket;
+    // EventEmitter does not await async listeners. Unhandled rejections here
+    // previously could terminate the whole Railway bridge, stopping heartbeats
+    // and leaving an active match in manual fallback.
+    bindAsyncSocketEvents(socket, {
+      open: () => this.onOpen(),
+      message: (data) => this.onMessage(data),
+      close: (code, reason) => this.onClose(code, reason),
+      error: (error) => this.onError(error),
+    }, (phase, error) => {
+      const code = String(error?.code || error?.name || "unexpected_error");
+      console.error(`Skive ${this.config.board_number}: Scolia ${phase} handler failed (${code})`);
+      if (socket !== this.ws || this.closedByConfig) return;
+      if (phase !== "close" && socket.readyState < WebSocket.CLOSING) {
+        // Fail closed, then let the existing close/reconnect path reconcile
+        // scoring. Never silently continue after failing to spool a throw.
+        socket.terminate();
+      }
+    });
   }
 
   async onOpen() {
