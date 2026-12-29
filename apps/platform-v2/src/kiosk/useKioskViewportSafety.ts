@@ -48,6 +48,7 @@ export function useKioskViewportSafety(contentKey: string) {
         root.querySelector(".kiosk-card"),
         root.querySelector(".kiosk-card > .match-view"),
         root.querySelector(".score-entry"),
+        root.querySelector(".scolia-score-v2"),
         root.querySelector(".manual-dart-entry"),
         root.querySelector(".keypad"),
         root.querySelector(".number-grid-v2"),
