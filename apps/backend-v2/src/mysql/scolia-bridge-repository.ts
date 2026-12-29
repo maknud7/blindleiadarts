@@ -473,9 +473,13 @@ export class MySqlScoliaBridgeRepository {
 
   async scoringContext(kioskIdInput: unknown): Promise<ScoliaScoringContext | null> {
     const kioskId = requiredId(kioskIdInput, "kiosk_id");
-    return this.sessions.withConnection(async (db) => {
+    return this.sessions.withConnection((db) => this.scoringContextWith(db, kioskId));
+  }
+
+  private async scoringContextWith(db: SqlExecutor, kioskId: string): Promise<ScoliaScoringContext | null> {
       const matches = await db.query<QueryResultRow>(
-        `SELECT m.id,m.player_a_id,m.player_b_id,l.id AS leg_id,l.start_score,l.starting_player_id
+        `SELECT m.id,m.player_a_id,m.player_b_id,l.id AS leg_id,l.start_score,l.starting_player_id,
+                (SELECT COUNT(*) FROM ${this.table(this.runtimePrefix, "visits")} v WHERE v.leg_id=l.id) AS total_visits
            FROM ${this.table(this.runtimePrefix, "matches")} m
            INNER JOIN ${this.table(this.runtimePrefix, "legs")} l ON l.match_id=m.id AND l.status='in_progress'
           WHERE m.kiosk_id=? AND m.status='in_progress'
@@ -488,11 +492,7 @@ export class MySqlScoliaBridgeRepository {
       const a = requiredId(match.player_a_id, "player_a_id");
       const b = requiredId(match.player_b_id, "player_b_id");
       const starter = requiredId(match.starting_player_id, "starting_player_id");
-      const visits = await db.query<QueryResultRow>(
-        `SELECT COUNT(*) AS c FROM ${this.table(this.runtimePrefix, "visits")} WHERE leg_id=?`,
-        [legId],
-      );
-      const current = numberValue(visits[0]?.c) % 2 === 0 ? starter : (starter === a ? b : a);
+      const current = numberValue(match.total_visits) % 2 === 0 ? starter : (starter === a ? b : a);
       const remainingRows = await db.query<QueryResultRow>(
         `SELECT remaining_after FROM ${this.table(this.runtimePrefix, "visits")}
           WHERE leg_id=? AND player_id=? ORDER BY id DESC LIMIT 1`,
@@ -500,19 +500,70 @@ export class MySqlScoliaBridgeRepository {
       );
       const remaining = remainingRows[0] ? numberValue(remainingRows[0].remaining_after) : numberValue(match.start_score || 501);
       return { match_id: asDbId(requiredId(match.id, "match_id")), player_id: asDbId(current), remaining };
-    });
   }
 
   async getVisitBuffer(kioskIdInput: unknown): Promise<ScoliaVisitBuffer | null> {
     const kioskId = requiredId(kioskIdInput, "kiosk_id");
-    return this.sessions.withConnection(async (db) => {
+    return this.sessions.withConnection((db) => this.visitBufferWith(db, kioskId));
+  }
+
+  private async visitBufferWith(db: SqlExecutor, kioskId: string): Promise<ScoliaVisitBuffer | null> {
       const rows = await db.query<QueryResultRow>(
         `SELECT kiosk_id,match_id,player_id,darts_json,event_ids_json,provider_event_ids_json
            FROM ${this.table(this.runtimePrefix, "scolia_visit_buffers")} WHERE kiosk_id=? LIMIT 1`,
         [kioskId],
       );
       return rows[0] ? bufferRow(rows[0]) : null;
+  }
+
+  // One admitted connection for the board safety checks, canonical player and
+  // buffered darts. Holding the slot only during these SQL reads avoids repeated
+  // re-entry behind kiosk/TV status polling and preserves the canonical visit path.
+  async readThrowState(kioskIdInput: unknown): Promise<{ board: ScoliaBoardContext | null; context: ScoliaScoringContext | null; buffer: ScoliaVisitBuffer | null }> {
+    const kioskId = requiredId(kioskIdInput, "kiosk_id");
+    return this.sessions.withConnection(async (db) => {
+      const board = await this.boardContextForThrowWith(db, kioskId);
+      if (!board || board.mode === "off" || board.fallback_active === 1 || board.needs_reconciliation === 1 || board.turn_locked_until_takeout === 1) {
+        return { board, context: null, buffer: null };
+      }
+      const context = await this.scoringContextWith(db, kioskId);
+      const buffer = context ? await this.visitBufferWith(db, kioskId) : null;
+      return { board, context, buffer };
     });
+  }
+
+  /**
+   * Throw-only hot path: resolve runtime + physical board + fallback state with
+   * one read. Other administrative operations keep boardContextWith unchanged.
+   * PROD schemas never reference source_kiosk_id; TEST aliases require it.
+   */
+  private async boardContextForThrowWith(db: SqlExecutor, kioskId: string): Promise<ScoliaBoardContext | null> {
+    const rows = await db.query<QueryResultRow>(
+      `SELECT p.id AS physical_kiosk_id,p.scoring_mode AS physical_scoring_mode,
+              pc.slug AS physical_slug,c.slug AS runtime_slug,k.club_id AS runtime_club_id,
+              s.serial_number,s.mode,s.auto_fallback_to_manual,r.*
+         FROM ${this.table(this.runtimePrefix, "kiosks")} k
+         INNER JOIN ${this.table(this.runtimePrefix, "clubs")} c ON c.id=k.club_id
+         INNER JOIN ${this.table(this.hardwarePrefix, "kiosks")} p
+           ON p.id=${this.runtimePrefix === this.hardwarePrefix ? "k.id" : "k.source_kiosk_id"} AND p.is_active=1
+         INNER JOIN ${this.table(this.hardwarePrefix, "clubs")} pc ON pc.id=p.club_id
+         LEFT JOIN ${this.table(this.hardwarePrefix, "scolia_board_settings")} s ON s.kiosk_id=p.id
+         LEFT JOIN ${this.table(this.runtimePrefix, "scolia_board_runtime")} r ON r.kiosk_id=k.id
+        WHERE k.id=? AND k.is_active=1 LIMIT 1`,
+      [kioskId],
+    );
+    const row = rows[0];
+    if (!row || stringValue(row.runtime_slug) !== stringValue(row.physical_slug)) return null;
+    return {
+      ...publicRow(row),
+      kiosk_id: kioskId,
+      physical_kiosk_id: requiredId(row.physical_kiosk_id, "physical_kiosk_id"),
+      club_id: requiredId(row.runtime_club_id, "club_id"),
+      mode: stringValue(row.mode) || (stringValue(row.physical_scoring_mode) === "scolia" ? "live" : "off"),
+      fallback_active: numberValue(row.fallback_active),
+      needs_reconciliation: numberValue(row.needs_reconciliation),
+      turn_locked_until_takeout: numberValue(row.turn_locked_until_takeout),
+    };
   }
 
   async saveVisitBuffer(buffer: ScoliaVisitBuffer): Promise<void> {
