@@ -121,6 +121,11 @@ export class ScoliaEventProcessor {
       const falseTakeout = boolValue(payload.falseTakeout ?? payload.false_takeout ?? false);
       await this.bridge.updateRuntimeStatus(event.kiosk_id, { ...payload, boardPhase: falseTakeout ? "Takeout" : "Throw" });
       if (falseTakeout) return { status: "processed", meta: { false_takeout: true } };
+      // A delayed TAKEOUT_FINISHED must never score a buffered visit after
+      // the operator has entered manual fallback/reconciliation.
+      if (board.fallback_active === 1 || board.needs_reconciliation === 1) {
+        return { status: "ignored", meta: { reason: "manual_fallback_or_reconciliation" } };
+      }
       const buffer = await this.bridge.getVisitBuffer(event.kiosk_id);
       const result = buffer && buffer.darts.length > 0 ? await this.finalizeBuffer(event.kiosk_id, buffer) : null;
       await this.bridge.setTurnLocked(event.kiosk_id, false);
