@@ -429,3 +429,9 @@ button.scolia-dart-slot.has-dart{cursor:pointer;font:inherit;color:inherit;borde
 .bd-route strong[data-count="1"] {font-size:min(26cqw,46cqh)}
 .bd-route strong span:first-child {color:#ffe27a}
 .bd-route strong i {font:600 .64em/1 system-ui,sans-serif;color:#aecded}
+
+/* Checkout occupies the total row, leaving the three scoring buttons unchanged. */
+#scoliaLiveSurface .scolia-live-content > .bd-route { min-height:0; overflow:hidden; }
+@media (max-width:540px) {
+  #scoliaLiveSurface .scolia-live-content > .bd-route { min-height:112px; }
+}
