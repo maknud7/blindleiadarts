@@ -1,70 +1,19 @@
-name: Romjul ELO PROD read-only diagnostic
-
+name: Verify live admin ELO assets
 on:
   push:
-    branches:
-      - ops/romjul-elo-read-20261231
-    paths:
-      - '.github/workflows/scolia-board4-readonly-diagnostic.yml'
-      - 'infra/sql/scolia_board4_readonly_diagnostic.php'
-
-
+    branches: [ops/romjul-elo-read-20261231]
+    paths: ['.github/workflows/scolia-board4-readonly-diagnostic.yml']
 permissions:
   contents: read
-
 jobs:
-  diagnose:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: mysqli
-          coverage: none
-      - name: Count completed matches, applied ELO and job states (SELECT only)
-        env:
-          DB_HOST: ${{ secrets.DB_HOST }}
-          DB_PORT: ${{ secrets.DB_PORT }}
-          DB_NAME: ${{ secrets.DB_NAME }}
-          DB_USERNAME: ${{ secrets.DB_USERNAME }}
-          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-        run: |
-          php <<'PHP'
-          <?php
-          declare(strict_types=1);
-          
-          // Read-only, non-PII diagnostic. Run via the scoped GitHub Actions job; do not print credentials.
-          mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
-          foreach (['DB_HOST', 'DB_NAME', 'DB_USERNAME', 'DB_PASSWORD'] as $name) {
-              if (!getenv($name)) {
-                  fwrite(STDERR, "Missing database configuration.\n");
-                  exit(2);
-              }
-          }
-          $stage = 'connect';
-          try {
-              $db = new mysqli(
-                  (string) getenv('DB_HOST'),
-                  (string) getenv('DB_USERNAME'),
-                  (string) getenv('DB_PASSWORD'),
-                  (string) getenv('DB_NAME'),
-                  (int) (getenv('DB_PORT') ?: 3306)
-              );
-              $db->set_charset('utf8mb4');
-              $db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY);
-              $filter="t.name LIKE 'Romjulsturnering%' AND t.start_at >= '2026-12-27' AND t.start_at < '2026-12-30'";
-              foreach ([
-                "SELECT COUNT(DISTINCT IF(player_a_member_id IS NULL,player_a_id,NULL)) a,COUNT(DISTINCT IF(player_b_member_id IS NULL,player_b_id,NULL)) b,COUNT(DISTINCT CASE WHEN player_a_member_id IS NULL THEN player_a_id WHEN player_b_member_id IS NULL THEN player_b_id END) unresolved FROM (SELECT  m.id, m.tournament_id, m.status, m.player_a_id, m.player_b_id, m.winner_player_id, t.club_id, t.season_id, t.start_at, t.elo_enabled, pa.display_name AS player_a_name, COALESCE(pa.member_id, ( SELECT CASE WHEN COUNT(DISTINCT pa2.member_id)=1 THEN MIN(pa2.member_id) ELSE NULL END FROM bd_prod_players pa2 WHERE pa2.club_id=t.club_id AND COALESCE(pa2.member_id,0)>0 AND LOWER(TRIM(pa2.display_name))=LOWER(TRIM(pa.display_name)) )) AS player_a_member_id, pb.display_name AS player_b_name, COALESCE(pb.member_id, ( SELECT CASE WHEN COUNT(DISTINCT pb2.member_id)=1 THEN MIN(pb2.member_id) ELSE NULL END FROM bd_prod_players pb2 WHERE pb2.club_id=t.club_id AND COALESCE(pb2.member_id,0)>0 AND LOWER(TRIM(pb2.display_name))=LOWER(TRIM(pb.display_name)) )) AS player_b_member_id FROM bd_prod_matches m INNER JOIN bd_prod_tournaments t ON t.id=m.tournament_id INNER JOIN bd_prod_players pa ON pa.id=m.player_a_id INNER JOIN bd_prod_players pb ON pb.id=m.player_b_id  WHERE m.tournament_id=32 AND m.status='completed') x",
-                "SELECT COUNT(DISTINCT r.player_id) ranked,COUNT(DISTINCT CASE WHEN s.captured_end_at IS NOT NULL THEN r.player_id END) captured FROM bd_prod_season_ranking_events r LEFT JOIN bd_prod_tournament_elo_snapshots s ON s.tournament_id=r.tournament_id AND s.player_id=r.player_id WHERE r.tournament_id=32 AND r.status='applied' AND r.reverted_at IS NULL",
-                "SELECT COUNT(*) checked FROM bd_prod_elo_match_events e JOIN bd_prod_matches m ON e.match_id=m.id WHERE m.tournament_id=32 AND e.status='applied' AND e.reverted_at IS NULL AND e.winner_player_id=m.winner_player_id AND e.rating_a_after IS NOT NULL AND e.rating_b_after IS NOT NULL",
-                "SELECT IF(player_a_member_id>0 AND player_b_member_id>0,1,0) eligible,COUNT(*) total,COUNT(e.id) applied,GROUP_CONCAT(IF(e.id IS NULL,x.id,NULL)) missing FROM (SELECT  m.id, m.tournament_id, m.status, m.player_a_id, m.player_b_id, m.winner_player_id, t.club_id, t.season_id, t.start_at, t.elo_enabled, pa.display_name AS player_a_name, COALESCE(pa.member_id, ( SELECT CASE WHEN COUNT(DISTINCT pa2.member_id)=1 THEN MIN(pa2.member_id) ELSE NULL END FROM bd_prod_players pa2 WHERE pa2.club_id=t.club_id AND COALESCE(pa2.member_id,0)>0 AND LOWER(TRIM(pa2.display_name))=LOWER(TRIM(pa.display_name)) )) AS player_a_member_id, pb.display_name AS player_b_name, COALESCE(pb.member_id, ( SELECT CASE WHEN COUNT(DISTINCT pb2.member_id)=1 THEN MIN(pb2.member_id) ELSE NULL END FROM bd_prod_players pb2 WHERE pb2.club_id=t.club_id AND COALESCE(pb2.member_id,0)>0 AND LOWER(TRIM(pb2.display_name))=LOWER(TRIM(pb.display_name)) )) AS player_b_member_id FROM bd_prod_matches m INNER JOIN bd_prod_tournaments t ON t.id=m.tournament_id INNER JOIN bd_prod_players pa ON pa.id=m.player_a_id INNER JOIN bd_prod_players pb ON pb.id=m.player_b_id  WHERE m.tournament_id=32 AND m.status='completed') x LEFT JOIN bd_prod_elo_match_events e ON e.match_id=x.id AND e.status='applied' AND e.reverted_at IS NULL GROUP BY eligible",
-                "SELECT (SELECT COUNT(*) FROM bd_prod_season_ranking_events WHERE tournament_id=32) season_rows,(SELECT COUNT(*) FROM bd_prod_tournament_elo_snapshots WHERE tournament_id=32) snapshots",
-                "SELECT COUNT(*) active FROM bd_prod_matches m JOIN bd_prod_kiosks k ON k.id=m.kiosk_id WHERE m.status IN ('assigned','in_progress') AND k.last_seen_at>=NOW()-INTERVAL 60 SECOND",
-                "SELECT t.id,t.start_at,t.status,t.elo_enabled,m.status match_status,COUNT(DISTINCT m.id) matches_total,COUNT(DISTINCT CASE WHEN e.status='applied' AND e.reverted_at IS NULL THEN m.id END) applied,MAX(e.applied_at) last_applied FROM bd_prod_tournaments t JOIN bd_prod_matches m ON m.tournament_id=t.id LEFT JOIN bd_prod_elo_match_events e ON e.match_id=m.id AND e.tournament_id=t.id WHERE $filter GROUP BY t.id,t.start_at,t.status,t.elo_enabled,m.status",
-                "SELECT t.id,j.status,COUNT(j.match_id) jobs,MAX(j.updated_at) updated FROM bd_prod_tournaments t LEFT JOIN bd_prod_match_projection_jobs j ON t.id=j.tournament_id WHERE $filter GROUP BY t.id,j.status"
-              ] as $sql) echo 'ROMJUL '.json_encode($db->query($sql)->fetch_all(MYSQLI_ASSOC))."\n";
-              $db->rollback();
-          } catch(Throwable $e){echo "Check failed ".$e->getCode();exit(1);}
-          PHP
+      - run: |
+          set -eu
+          for file in tournament-leader-v2.js tournament-loader.js; do
+            curl -fsS "https://blindleiadarts.ingenting.org/admin/$file?v=$GITHUB_SHA" > "$file"
+            sha256sum "$file"
+            grep -E 'const flag=snapshot.detail|const elo=flag|Beregning og sesong|tournament-leader-v2.js' "$file" | cut -c1-100 || true
+          done
+          curl -fsS https://blindleia-backend-v2-readonly.onrender.com/health | jq '{release_sha,ok,writes_armed}'
