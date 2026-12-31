@@ -53,31 +53,24 @@ jobs:
                   (int) (getenv('DB_PORT') ?: 3306)
               );
               $db->set_charset('utf8mb4');
-              $db->begin_transaction();
-              $db->query("DELETE FROM bd_prod_scolia_visit_buffers WHERE kiosk_id=4 AND match_id=972 AND player_id=17
-                AND JSON_LENGTH(event_ids_json)=1 AND JSON_UNQUOTE(JSON_EXTRACT(event_ids_json,'$[0]'))='1813'
-                AND JSON_LENGTH(darts_json)=1 AND JSON_UNQUOTE(JSON_EXTRACT(darts_json,'$[0].multiplier'))='S'
-                AND JSON_UNQUOTE(JSON_EXTRACT(darts_json,'$[0].value'))='20'");
-              $removed=$db->affected_rows;
-              echo 'Discarded buffer: '.$removed."\n";
-              if ($removed===1) $db->query("INSERT INTO bd_prod_scolia_commands (club_id,kiosk_id,command_type,message_id,payload_json,status,priority,created_by_user_id)
+              $db->query("INSERT INTO bd_prod_scolia_commands (club_id,kiosk_id,command_type,message_id,payload_json,status,priority,created_by_user_id)
                 SELECT e.club_id,4,'RESET_PHASE','4572c643-9b02-4928-a665-bf9b08ae99d2',NULL,'queued',100,NULL
                 FROM bd_prod_scolia_events e JOIN bd_prod_scolia_board_runtime r ON r.kiosk_id=e.kiosk_id
                 JOIN bd_prod_matches m ON m.id=e.match_id AND m.kiosk_id=4 AND m.status='in_progress'
                 WHERE e.id=1814 AND e.kiosk_id=4 AND e.match_id=972 AND e.event_type='TAKEOUT_STARTED'
-                AND r.board_phase='Takeout' AND r.fallback_active=0 AND r.connection_state='connected'
+                AND r.board_phase='Takeout' AND r.fallback_active=1 AND NOT EXISTS (SELECT 1 FROM bd_prod_scolia_visit_buffers WHERE kiosk_id=4) AND r.connection_state='connected'
                 AND r.last_bridge_heartbeat_at>NOW()-INTERVAL 60 SECOND
                 AND NOW()<'2026-12-31 12:30:00'
                 AND NOT EXISTS (SELECT 1 FROM bd_prod_scolia_events WHERE kiosk_id=4 AND id>1814 AND event_type IN ('THROW_DETECTED','TAKEOUT_FINISHED','TAKEOUT_STARTED'))
                 AND NOT EXISTS (SELECT 1 FROM bd_prod_scolia_commands WHERE message_id='4572c643-9b02-4928-a665-bf9b08ae99d2' OR (kiosk_id=4 AND command_type='RESET_PHASE' AND status IN ('queued','delivered','failed')))");
-              $sent=$db->affected_rows; $db->commit(); echo 'Requested: '.$sent."\n";
-              if ($sent===1) sleep(6);
+              echo 'Requested: '.$db->affected_rows."\n";
+              if ($db->affected_rows===1) sleep(10);
               foreach ([
               "SELECT id,status,attempt_count FROM bd_prod_scolia_commands WHERE kiosk_id=4 AND command_type='RESET_PHASE' ORDER BY id DESC LIMIT 2",
               "SELECT NOW(3),board_status,board_phase,last_bridge_heartbeat_at,fallback_active FROM bd_prod_scolia_board_runtime WHERE kiosk_id=4",
               "SELECT id,event_type,processing_status,processed_at,match_id FROM bd_prod_scolia_events WHERE kiosk_id=4 AND event_type <> 'SBC_STATUS' ORDER BY id DESC LIMIT 3",
               "SELECT processing_status,COUNT(*) FROM bd_prod_scolia_events WHERE kiosk_id=4 AND processing_status IN ('queued','failed','processing','dead_letter') GROUP BY processing_status",
-              "SELECT match_id,player_id,event_ids_json,darts_json FROM bd_prod_scolia_visit_buffers WHERE kiosk_id=4"
+              "SELECT match_id,player_id,darts_json FROM bd_prod_scolia_visit_buffers WHERE kiosk_id=4"
               ] as $sql) echo 'BOARD4 '.json_encode($db->query($sql)->fetch_all(MYSQLI_ASSOC))."\n";
           } catch(Throwable $e){echo "Check failed ".$e->getCode();exit(1);}
           PHP
