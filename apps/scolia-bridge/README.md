@@ -93,6 +93,8 @@ Use:
 - `SCOLIA_SPOOL_DIR=/data/scolia-spool`
 - restart policy: Always
 
+After a restart, verify a fresh heartbeat for each expected active board in the production Scolia health check. A stored connected state alone can be stale.
+
 The service is outbound-only and does not need a public domain.
 
 ## Running locally
