@@ -519,7 +519,14 @@
         <div class="scolia-live-state"><span class="scolia-live-dot"></span><strong>Scolia live</strong><span>${escapeHtml(phaseText)}</span></div>
         <span class="scolia-live-auto">Automatisk scoring</span>
       </div>
-      ${gameShot ? `<div class="bd-shot"><div class="bd-shot-banner"><span>${escapeHtml(active?.display_name || playerName)}</span><strong>GAME SHOT</strong><b>${total} ut · Ta ut pilene</b></div><div class="bd-shot-darts">${slots}</div></div>` : `<div class="scolia-live-content">
+      ${gameShot ? `<div class="bd-shot"><div class="bd-shot-banner"><span>${escapeHtml(active?.display_name || playerName)}</span><strong>GAME SHOT</strong><b>${total} ut · Ta ut pilene</b></div><div class="bd-shot-darts">${slots}</div></div>` : checkout ? `<div class="bd-shot">
+        <div class="bd-route">
+          <div>Utgang ${checkout.remaining} · ${3-darts.length} ${darts.length===2?'pil':'piler'} igjen</div>
+          <strong data-count="${checkout.route.length}">${checkout.route.map(label=>`<span>${escapeHtml(label)}</span>`).join('<i aria-hidden="true">→</i>')}</strong>
+          <div>Sum ${total ?? 0}</div>
+        </div>
+        <div class="bd-shot-darts">${slots}</div>
+      </div>` : `<div class="scolia-live-content">
         <div class="scolia-live-title"><span>${escapeHtml(title)}</span><small>${escapeHtml(metaText)}</small></div>
         <div class="scolia-darts-grid">${slots}</div>
         <div class="scolia-total${bust ? " is-bust" : ""}">
