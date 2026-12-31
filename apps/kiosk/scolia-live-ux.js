@@ -345,6 +345,82 @@
     return "";
   }
 
+  /** Read-only checkout suggestions for the active Scolia turn (standard double-out). */
+
+  const numbers = Array.from({ length: 20 }, (_, i) => 20 - i);
+  const doubles = [20, 16, 18, 12, 10, 8, 14, 6, 4, 2, 1, 19, 17, 15, 13, 11, 9, 7, 5, 3];
+  const finishes           = [
+    ...doubles.map(n => ({ label: `D${n}`, points: n * 2 })),
+    { label: "BULL", points: 50 },
+  ];
+  // Prefer a single to the same-scoring treble or double for setup darts.
+  // Doubles and bull are legal setup darts, but not the preferred route.
+  const setups           = [
+    ...numbers.map(n => ({ label: String(n), points: n })),
+    { label: "25", points: 25 },
+    ...numbers.map(n => ({ label: `T${n}`, points: n * 3 })),
+    ...numbers.map(n => ({ label: `D${n}`, points: n * 2 })),
+    { label: "BULL", points: 50 },
+  ];
+  const bestSetup = new Map                ();
+  for (const target of setups) if (!bestSetup.has(target.points)) bestSetup.set(target.points, target);
+  function setupDifficulty(target        )         {
+    return target.label.startsWith("D") || target.label === "BULL" ? 2 : target.label.startsWith("T") ? 1 : 0;
+  }
+
+
+  function compare(a           , b           ) {
+    for (let i = 0; i < a.rank.length; i++) {
+      const diff = a.rank[i]  - b.rank[i] ;
+      if (diff) return diff;
+    }
+    return 0;
+  }
+  function suggestionFor(score        , maxDarts        )                  {
+    // Shortest valid route first. Within the same dart count, favor a normal
+    // double, fewer difficult setup targets and familiar finishing doubles.
+    const candidates              = [];
+    const add = (prefix          , finish        , finishIndex        ) => {
+      candidates.push({ targets: [...prefix, finish], rank: [
+        prefix.length, finish.label === "BULL" ? 1 : 0,
+        prefix.reduce((sum, target) => sum + setupDifficulty(target), 0),
+        finishIndex, -(prefix[0]?.points ?? 0),
+      ] });
+    };
+    finishes.forEach((finish, index) => {
+      const setupScore = score - finish.points;
+      if (setupScore === 0) add([], finish, index);
+      if (maxDarts >= 2) {
+        const first = bestSetup.get(setupScore);
+        if (first) add([first], finish, index);
+      }
+      if (maxDarts >= 3) {
+        for (const first of bestSetup.values()) {
+          const second = bestSetup.get(setupScore - first.points);
+          if (second) add([first, second], finish, index);
+        }
+      }
+    });
+    candidates.sort(compare);
+    return candidates[0]?.targets.map(target => target.label) ?? null;
+  }
+  // Lazy cache: a manual-only kiosk does no checkout search at startup.
+  const routes = new Map                         ();
+
+  function scoliaCheckoutSuggestion(startRemaining        , thrownScores                    = [])                                                {
+    if (!Number.isInteger(startRemaining) || startRemaining < 2 || thrownScores.length >= 3) return null;
+    if (thrownScores.some(score => !Number.isInteger(score) || score < 0 || score > 60)) return null;
+    const remaining = startRemaining - thrownScores.reduce((sum, score) => sum + score, 0);
+    if (remaining < 2 || remaining > 170) return null;
+    const dartsLeft = 3 - thrownScores.length;
+    const key = `${remaining}:${dartsLeft}`;
+    if (!routes.has(key)) routes.set(key, suggestionFor(remaining, dartsLeft));
+    const route = routes.get(key);
+    return route ? { remaining, route } : null;
+  }
+
+
+
   function previewDarts(board, match, live) {
     if (!match || !board || fallbackActive(board) || !isLiveAutomatic(board)) return [];
     if (live !== null) {
@@ -402,7 +478,9 @@
       const remaining = preview && String(preview.player_id) === String(player.id) ? preview.remaining_after : player.remaining;
       if (node.textContent !== String(remaining)) node.textContent = String(remaining);
     }
-    const title = bust ? "BUST" : showingBuffer ? "Kaster nå" : "Klar for kast";
+    const active = [match?.player_a, match?.player_b].find(p => p && String(p.id) === String(match.current_player_id));
+    const checkout = !bust && active ? scoliaCheckoutSuggestion(Number(active.remaining), darts.map(dartScore)) : null;
+    const title = preview?.remaining_after === 0 && !bust ? "Game shot" : checkout ? "Utgang · " + checkout.route.join(" → ") : bust ? "BUST" : showingBuffer ? "Kaster nå" : "Klar for kast";
     surface.classList.toggle("is-bust", bust);
     for (const card of document.querySelectorAll(".player-card")) card.classList.toggle("scolia-bust", bust && card.classList.contains("active"));
     const playerName = activePlayerName();
