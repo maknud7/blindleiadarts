@@ -767,7 +767,8 @@ async function submitDarts() {
 // bridge and processed by the backend. Only the displayed turn is optimistic.
 function resetScoliaInput() {
   if (state.scoliaInput?.timer != null) clearTimeout(state.scoliaInput.timer);
-  state.scoliaInput = { code: state.kioskCode || "", sequence: 0, seen: false, lastAt: 0, turn: null, pending: [], timer: null };
+  const sequence = state.scoliaInput?.code === state.kioskCode ? (state.scoliaInput?.sequence || 0) : 0;
+  state.scoliaInput = { code: state.kioskCode || "", sequence, seen: false, lastAt: 0, turn: null, pending: [], timer: null };
 }
 window.bdRenderScoliaPreview = () => render();
 function notifyScoliaInput() {
@@ -851,6 +852,21 @@ function acceptScoliaSnapshot(data) {
   notifyScoliaInput();
 }
 function handleScoliaInput(input) {
+  if (state.scoliaInput.code === state.kioskCode && Number(input?.bridge_sequence) <= state.scoliaInput.sequence) return;
+  const earlier = input?.message?.bdEarlier;
+  const end = Number(input?.bridge_sequence);
+  if (Array.isArray(earlier) && earlier.length <= 8 && Number.isSafeInteger(end)) {
+    let last = 0;
+    for (const frame of earlier) {
+      const n = Number(frame?.bridge_sequence);
+      if (!Number.isSafeInteger(n) || n <= last || n >= end || end - n > 5000) return;
+      last = n;
+    }
+    for (const frame of earlier) applyScoliaInput(frame);
+  }
+  applyScoliaInput(input);
+}
+function applyScoliaInput(input) {
   if (isManual() || state.mutating || state.visitFinalPending || state.visitQueueConflict || state.visitStorageFailed) return;
   if (!window.bdScoliaLiveInputAllowed?.()) return;
   if (state.scoliaInput.code !== state.kioskCode) resetScoliaInput();
