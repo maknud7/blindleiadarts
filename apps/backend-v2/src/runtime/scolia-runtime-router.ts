@@ -270,6 +270,17 @@ export class ScoliaRuntimeRouter {
     }
     if (action === "resume") {
       const body = await readJsonObject(request);
+      if (body.recover === true) {
+        return this.processor.withBoardOperation(paired.kiosk_id, async () => {
+          const fresh = await this.kioskUiState(paired.club_id, paired.kiosk_id);
+          const match=stringValue(body.match_id), version=stringValue(body.version), command=stringValue(body.command);
+          if (!match || match!==String(fresh.match_id) || fresh.board.mode!=="live" || fresh.board.bridge_heartbeat_fresh!==true)
+            throw new DomainValidationError("recovery_unavailable","Kontroller kamp og Scolia-forbindelse.",409);
+          if ((version || command) && body.reconciled!==true)
+            throw new DomainValidationError("confirm_recovery","Bekreft riktig score først.",409);
+          return ok(await this.kioskRuntime.recoverBoard(paired.club_id,paired.kiosk_id,match,version,command));
+        });
+      }
       if (body.reconciled !== true) {
         throw new DomainValidationError("scolia_reconciliation_required", "Bekreft avstemming før Scolia gjenopptas.", 409);
       }
@@ -374,6 +385,7 @@ export class ScoliaRuntimeRouter {
       : stringValue(settings.mode) === "live" ? "scolia" : "manual";
     const board: Record<string, unknown> = {
       ...settings,
+      recovery_supported: true,
       effective_scoring_mode: effectiveScoringMode,
       buffer: snapshot.buffer,
       queue: snapshot.queue,
