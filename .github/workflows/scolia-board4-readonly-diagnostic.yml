@@ -1,4 +1,4 @@
-name: Scolia board 4 PROD bounded queue cleanup
+name: Scolia board 4 PROD read-only diagnostic
 
 on:
   push:
@@ -23,50 +23,17 @@ jobs:
           php-version: '8.3'
           extensions: mysqli
           coverage: none
-      - name: Ignore only the confirmed backlog on board 4 and verify
+      - name: Inspect board 4 configuration and Scolia event state (SELECT only)
         env:
           DB_HOST: ${{ secrets.DB_HOST }}
           DB_PORT: ${{ secrets.DB_PORT }}
           DB_NAME: ${{ secrets.DB_NAME }}
           DB_USERNAME: ${{ secrets.DB_USERNAME }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: php infra/sql/scolia_board4_readonly_diagnostic.php
+      - name: Compare public Scolia health without mutating the board
+        if: always()
         run: |
-          php <<'PHP'
-          <?php
-          declare(strict_types=1);
-          
-          // Read-only, non-PII diagnostic. Run via the scoped GitHub Actions job; do not print credentials.
-          mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
-          foreach (['DB_HOST', 'DB_NAME', 'DB_USERNAME', 'DB_PASSWORD'] as $name) {
-              if (!getenv($name)) {
-                  fwrite(STDERR, "Missing database configuration.\n");
-                  exit(2);
-              }
-          }
-          $stage = 'connect';
-          try {
-              $db = new mysqli(
-                  (string) getenv('DB_HOST'),
-                  (string) getenv('DB_USERNAME'),
-                  (string) getenv('DB_PASSWORD'),
-                  (string) getenv('DB_NAME'),
-                  (int) (getenv('DB_PORT') ?: 3306)
-              );
-              $db->set_charset('utf8mb4');
-              $db->begin_transaction();
-              $stage='guard';
-              $guard=$db->query("SELECT k.id FROM bd_prod_kiosks k JOIN bd_prod_scolia_board_runtime r ON r.kiosk_id=k.id WHERE k.id=4 AND k.board_number=4 AND k.is_active=1 AND r.fallback_active=1 AND r.needs_reconciliation=1 FOR UPDATE");
-              if ($guard->num_rows!==1) throw new Exception();
-              $stage='snapshot';
-              $scope="kiosk_id=4 AND id<=1585 AND processing_status IN ('queued','dead_letter')";
-              $rows=$db->query("SELECT id,processing_status,event_type,canonical_visit_id FROM bd_prod_scolia_events WHERE $scope FOR UPDATE")->fetch_all(MYSQLI_ASSOC);
-              echo json_encode(array_count_values(array_column($rows,'event_type'))),"\n";
-              if(count($rows)!==232 || count(array_filter($rows,fn($r)=>$r['processing_status']==='dead_letter'))!==1 || array_filter(array_column($rows,'canonical_visit_id'))) throw new Exception();
-              $stage='ignore';
-              $db->query("UPDATE bd_prod_scolia_events SET processing_status='ignored',processed_at=NOW(3),processing_started_at=NULL WHERE $scope");
-              if($db->affected_rows!==232) throw new Exception();
-              $db->commit();
-              echo "Committed 232 ignored events\n";
-          } catch(Throwable $e){if(isset($db)) $db->rollback(); echo "Stopped at $stage ".$e->getCode();exit(1);}
-          PHP
-          php infra/sql/scolia_board4_readonly_diagnostic.php
+          curl --fail --silent --show-error --max-time 20 \
+            "https://blindleiadart.ingenting.org/api/scolia-health.php?cb=$RANDOM" \
+            | jq '{ok, generated_at, data: {bridge_status: .data.bridge_status, bridge_required: .data.bridge_required, bridge_alive: .data.bridge_alive, expected_active_boards: .data.expected_active_boards, boards: [.data.boards[] | select(.board_number == 4) | {board_number, expected_active, activation_reason, connection_state, heartbeat_fresh, heartbeat_age_seconds, fallback_active, needs_reconciliation}]}}'
