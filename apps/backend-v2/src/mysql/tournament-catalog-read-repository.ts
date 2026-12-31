@@ -162,7 +162,7 @@ export class MySqlTournamentCatalogReadRepository {
     const tournamentId = requiredId(tournamentIdInput, "tournament_id");
     return this.sessions.withConnection(async (db) => {
       const rows = await db.query<QueryResultRow>(
-        `SELECT t.id,t.club_id,c.name AS club_name,t.season_id,t.name,t.slug,t.provider_system,t.status,
+        `SELECT t.id,t.club_id,c.name AS club_name,t.season_id,t.name,t.slug,t.provider_system,t.status,t.elo_enabled,
                 t.max_visits_per_leg,t.start_at,t.end_at,
                 t.registration_opens_at,t.registration_closes_at,t.max_players,
                 CASE
@@ -178,8 +178,35 @@ export class MySqlTournamentCatalogReadRepository {
       );
       const tournament = rows[0];
       if (!tournament) return null;
+      const enabled = integer(tournament.elo_enabled) === 1;
+      let coverage = null;
+      if (enabled && ["completed", "archived"].includes(String(tournament.status))) {
+        // Mirror the ledger's unique club member fallback for historical players.
+        const counts = await db.query<QueryResultRow>(
+          `SELECT IF(player_a_member_id>0 AND player_b_member_id>0,1,0) eligible,COUNT(DISTINCT x.id) total, COUNT(DISTINCT e.match_id) applied
+             FROM (SELECT  m.id, m.tournament_id, m.status, m.player_a_id, m.player_b_id, m.winner_player_id, t.club_id, t.season_id, t.start_at, t.elo_enabled, pa.display_name AS player_a_name,
+                  COALESCE(pa.member_id, ( SELECT CASE WHEN COUNT(DISTINCT pa2.member_id)=1 THEN MIN(pa2.member_id) ELSE NULL END FROM ${this.prefix}players pa2 WHERE pa2.club_id=t.club_id AND COALESCE(pa2.member_id,0)>0 AND LOWER(TRIM(pa2.display_name))=LOWER(TRIM(pa.display_name)) )) AS player_a_member_id, pb.display_name AS player_b_name,
+                  COALESCE(pb.member_id, ( SELECT CASE WHEN COUNT(DISTINCT pb2.member_id)=1 THEN MIN(pb2.member_id) ELSE NULL END FROM ${this.prefix}players pb2 WHERE pb2.club_id=t.club_id AND COALESCE(pb2.member_id,0)>0 AND LOWER(TRIM(pb2.display_name))=LOWER(TRIM(pb.display_name)) )) AS player_b_member_id FROM ${this.prefix}matches m
+                 INNER JOIN ${this.prefix}tournaments t ON t.id=m.tournament_id
+                 INNER JOIN ${this.prefix}players pa ON pa.id=m.player_a_id
+                 INNER JOIN ${this.prefix}players pb ON pb.id=m.player_b_id  WHERE m.tournament_id= ? AND m.status='completed') x
+             LEFT JOIN ${this.prefix}elo_match_events e ON e.match_id=x.id AND e.tournament_id=x.tournament_id AND e.winner_player_id=x.winner_player_id AND e.status='applied' AND e.reverted_at IS NULL GROUP BY eligible`,
+          [tournamentId],
+        ).catch(() => null);
+        if (counts) {
+          const eligible = counts.find(row => integer(row.eligible) === 1);
+          const excluded = counts.find(row => integer(row.eligible) === 0);
+          coverage = {
+            eligible: Number(eligible?.total ?? 0),
+            applied: Number(eligible?.applied ?? 0),
+            excluded: Number(excluded?.total ?? 0),
+          };
+        }
+      }
       return {
         ...formatTournament(tournament),
+        elo_enabled: enabled,
+        elo_coverage: coverage,
         club_name: tournament.club_name ?? null,
         registration_opens_at: tournament.registration_opens_at ?? null,
         registration_closes_at: tournament.registration_closes_at ?? null,
