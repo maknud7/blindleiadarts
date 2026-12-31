@@ -37,7 +37,7 @@ await fs.mkdir(SPOOL_DIR, { recursive: true });
 
 const connections = new Map();
 const pendingDrainTargets = new Set();
-const realtimeTails = new Map();
+const realtimeWindows = new Map();
 let commandPollInFlight = false;
 let routerUnavailableWarned = false;
 let configTimer = null;
@@ -117,7 +117,7 @@ async function spool(serial, targetApiBase, message, route = {}) {
   const temp = path.join(SPOOL_DIR, `.${name}.tmp`);
   const final = path.join(SPOOL_DIR, name);
   const durable = fs.writeFile(temp, JSON.stringify(record), { encoding: "utf8", flag: "wx" }).then(() => fs.rename(temp, final));
-  // Assign the realtime lane synchronously in bridge sequence order, but send
+  // Capture overlapping inputs synchronously in bridge order, but send
   // only after the file is durable. It never waits for canonical HTTP/MySQL.
   scheduleRealtimeInput(record, durable);
   await durable;
@@ -131,25 +131,53 @@ async function spool(serial, targetApiBase, message, route = {}) {
 
 function scheduleRealtimeInput(record, durable) {
   const type = String(record.message?.type || "").toUpperCase();
+  const key = record.target_api_base + ":" + record.kiosk_code;
+  if (type === "HELLO_CLIENT" || type === "BRIDGE_DISCONNECTED") realtimeWindows.delete(key);
   if (!record.kiosk_code || !["THROW_DETECTED", "TAKEOUT_FINISHED"].includes(type)) return;
-  const key = `${record.target_api_base}:${record.kiosk_code}`;
-  const previous = realtimeTails.get(key) || Promise.resolve();
-  const next = previous.catch(() => undefined).then(async () => {
-    await durable;
-    // Never replay an old preview when the network comes back. Canonical
-    // processing is always guaranteed by the independent durable spool.
-    if (Date.now() - record.bridge_sequence > 5000) return;
+  // A later preview can overtake a slow POST. Include only overlapping inputs
+  // for this route, never credentials, and never change the persisted record.
+  const now = Date.now();
+  const window = (realtimeWindows.get(key) || []).filter(e => now - e.sequence < 5000);
+  if (window.length >= 8) {
+    console.warn("Scolia preview saturated; retaining durable event", record.kiosk_id);
+    return;
+  }
+  const sequence = record.bridge_sequence;
+  const entry = { sequence, durable, frame: {
+    bridge_sequence: sequence, spooled_at: record.spooled_at,
+    message: { type, payload: record.message.payload || {} }
+  }};
+  const prior = window.slice();
+  window.push(entry);
+  realtimeWindows.set(key, window);
+  const settled = Promise.all(window.map(e => e.durable));
+  let delivered = false;
+  void settled.then(async () => {
+    if (Date.now() - sequence > 5000 || !realtimeWindows.get(key)?.includes(entry)) return;
+    const message = { ...record.message, bdEarlier: prior.map(e => e.frame) };
     await targetApi(record.target_api_base, "/scolia/bridge/events", {
       method: "POST", timeoutMs: 1800,
       body: { realtime_input: {
-        kiosk_code: record.kiosk_code, bridge_sequence: record.bridge_sequence,
-        environment: record.environment, spooled_at: record.spooled_at, message: record.message,
+        kiosk_code: record.kiosk_code, bridge_sequence: sequence,
+        environment: record.environment, spooled_at: record.spooled_at, message,
       } },
     });
-  }).catch(() => undefined).finally(() => {
-    if (realtimeTails.get(key) === next) realtimeTails.delete(key);
+    delivered = true;
+  }).catch(error => {
+    console.warn("Scolia preview failed", record.kiosk_id, sequence, error?.name);
+  }).finally(() => {
+    // Retain an unconfirmed preview for a later input to carry. Expire it
+    // even on an idle board. A delivery includes all preceding frames.
+    const remove = () => {
+      const remaining = realtimeWindows.get(key)?.filter(e => delivered ? e.sequence > sequence : e !== entry);
+      if (remaining?.length) realtimeWindows.set(key, remaining);
+      else realtimeWindows.delete(key);
+    };
+    if (delivered) remove();
+    else setTimeout(remove, Math.max(0, 5000 - (Date.now() - sequence))).unref();
+    const elapsed = Date.now() - sequence;
+    if (elapsed > 300) console.warn("Slow Scolia preview POST (ms)", record.kiosk_id, type, elapsed);
   });
-  realtimeTails.set(key, next);
 }
 
 async function flushSpoolPass() {
