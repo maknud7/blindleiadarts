@@ -54,9 +54,9 @@ jobs:
               );
               $db->set_charset('utf8mb4');
               foreach ([
-              "SELECT event_type,processing_status,received_at FROM bd_prod_scolia_events WHERE kiosk_id=4 AND event_type IN ('BRIDGE_CONNECTED','BRIDGE_DISCONNECTED','THROW_DETECTED','TAKEOUT_FINISHED') ORDER BY id DESC LIMIT 10",
-              "SELECT id,status,attempt_count FROM bd_prod_scolia_commands WHERE kiosk_id=4 AND command_type='RESET_PHASE' ORDER BY id DESC LIMIT 2",
-              "SELECT NOW(3),connection_state,board_status,board_phase,last_bridge_heartbeat_at,fallback_active FROM bd_prod_scolia_board_runtime WHERE kiosk_id=4",
+              "SELECT event_type,processing_status,received_at FROM bd_prod_scolia_events WHERE kiosk_id=4 AND event_type IN ('BRIDGE_CONNECTED','BRIDGE_DISCONNECTED','THROW_DETECTED','TAKEOUT_FINISHED') ORDER BY id DESC LIMIT 6",
+              "SELECT id,command_type,created_at,status,attempt_count FROM bd_prod_scolia_commands WHERE kiosk_id=4 ORDER BY id DESC LIMIT 5",
+              "SELECT NOW(3),turn_locked_until_takeout,needs_reconciliation,connection_state,board_status,board_phase,last_bridge_heartbeat_at,fallback_active FROM bd_prod_scolia_board_runtime WHERE kiosk_id=4",
               "SELECT id, received_at, attempt_count n, ROUND(TIMESTAMPDIFF(MICROSECOND,DATE_ADD(provider_detected_at,INTERVAL 1 HOUR),received_at)/1000) pre,ROUND(TIMESTAMPDIFF(MICROSECOND,received_at,processing_started_at)/1000) wait_ms,ROUND(TIMESTAMPDIFF(MICROSECOND,received_at,processed_at)/1000) db_ms FROM bd_prod_scolia_events WHERE kiosk_id=4 AND event_type='THROW_DETECTED' AND provider_detected_at IS NOT NULL ORDER BY id DESC LIMIT 3",
               "SELECT processing_status,COUNT(*) FROM bd_prod_scolia_events WHERE kiosk_id=4 AND processing_status IN ('queued','failed','processing','dead_letter') GROUP BY processing_status",
               "SELECT match_id,player_id,JSON_LENGTH(darts_json) darts FROM bd_prod_scolia_visit_buffers WHERE kiosk_id=4"
