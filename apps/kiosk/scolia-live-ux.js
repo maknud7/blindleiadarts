@@ -345,6 +345,22 @@
     return "";
   }
 
+  function previewDarts(board, match, live) {
+    if (!match || !board || fallbackActive(board) || !isLiveAutomatic(board)) return [];
+    if (live !== null) {
+      const turn = state.scoliaInput.turn;
+      return turn && String(turn.matchId) === String(match.id) && String(turn.playerId) === String(match.current_player_id) ? live : [];
+    }
+    const b = board.buffer;
+    if (!Array.isArray(b?.darts) || b.match_id == null || b.player_id == null ||
+        String(b.match_id) !== String(match.id) || String(b.player_id) !== String(match.current_player_id)) return [];
+    return b.darts.slice(0, 3).map(d => ({
+      multiplier: String(d.multiplier || d.m || "S").toUpperCase(),
+      value: String(d.value ?? d.v).toUpperCase() === "BULL" ? "BULL" : Number(d.value ?? d.v ?? 0)
+    }));
+  }
+  window.bdScoliaPreviewDarts = () => previewDarts(current?.board, currentMatch(), scoliaLiveDarts());
+
   function render(data) {
     current = data;
     const board = data?.board || null;
@@ -374,13 +390,18 @@
     surface.classList.remove("hidden");
 
     const live = typeof scoliaLiveDarts === "function" ? scoliaLiveDarts() : null;
-    const stale = board?.buffer?.match_id != null && String(board.buffer.match_id) !== String(currentMatch()?.id) || board?.buffer?.player_id != null && String(board.buffer.player_id) !== String(currentMatch()?.current_player_id);
-    const bufferDarts = live === null ? (stale ? [] : (Array.isArray(board?.buffer?.darts) ? board.buffer.darts : [])) : live;
+    const bufferDarts = previewDarts(board, currentMatch(), live);
     const lastVisit = data?.last_visit || null;
     const showingBuffer = bufferDarts.length > 0;
     const darts = bufferDarts;
     const total = showingBuffer ? darts.reduce((sum, dart) => sum + dartScore(dart), 0) : null;
-    const bust = showingBuffer && Boolean(scoliaPreviewVisit(darts)?.is_bust);
+    const preview = showingBuffer ? scoliaPreviewVisit(darts) : null;
+    const bust = Boolean(preview?.is_bust);
+    const match = currentMatch();
+    if (match) for (const [player, node] of [[match.player_a, el.playerARemaining], [match.player_b, el.playerBRemaining]]) {
+      const remaining = preview && String(preview.player_id) === String(player.id) ? preview.remaining_after : player.remaining;
+      if (node.textContent !== String(remaining)) node.textContent = String(remaining);
+    }
     const title = bust ? "BUST" : showingBuffer ? "Kaster nå" : "Klar for kast";
     surface.classList.toggle("is-bust", bust);
     for (const card of document.querySelectorAll(".player-card")) card.classList.toggle("scolia-bust", bust && card.classList.contains("active"));
