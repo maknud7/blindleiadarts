@@ -1,9 +1,9 @@
-name: Scolia board 4 PROD read-only diagnostic
+name: Romjul ELO PROD read-only diagnostic
 
 on:
   push:
     branches:
-      - ops/board4-20261231-cleanup
+      - ops/romjul-elo-read-20261231
     paths:
       - '.github/workflows/scolia-board4-readonly-diagnostic.yml'
       - 'infra/sql/scolia_board4_readonly_diagnostic.php'
@@ -23,7 +23,7 @@ jobs:
           php-version: '8.3'
           extensions: mysqli
           coverage: none
-      - name: Inspect board 4 configuration and Scolia event state (SELECT only)
+      - name: Count completed matches, applied ELO and job states (SELECT only)
         env:
           DB_HOST: ${{ secrets.DB_HOST }}
           DB_PORT: ${{ secrets.DB_PORT }}
@@ -53,15 +53,12 @@ jobs:
                   (int) (getenv('DB_PORT') ?: 3306)
               );
               $db->set_charset('utf8mb4');
+              $db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY);
+              $filter="t.name LIKE 'Romjulsturnering%' AND t.start_at >= '2026-12-27' AND t.start_at < '2026-12-30'";
               foreach ([
-              "SELECT id,event_type,received_at,processing_status,processed_at FROM bd_prod_scolia_events WHERE kiosk_id=4 AND event_type='TAKEOUT_FINISHED' AND received_at>='2026-12-31 13:11:08' ORDER BY id LIMIT 2",
-              "SELECT event_type,processing_status,received_at FROM bd_prod_scolia_events WHERE kiosk_id=4 AND event_type IN ('BRIDGE_CONNECTED','BRIDGE_DISCONNECTED','THROW_DETECTED','TAKEOUT_FINISHED') ORDER BY id DESC LIMIT 4",
-              "SELECT id,command_type,created_at,completed_at,status,attempt_count FROM bd_prod_scolia_commands WHERE kiosk_id=4 ORDER BY id DESC LIMIT 8",
-              "SELECT NOW(3),turn_locked_until_takeout,needs_reconciliation,connection_state,board_status,board_phase,last_bridge_heartbeat_at,fallback_active FROM bd_prod_scolia_board_runtime WHERE kiosk_id=4",
-              "SELECT id, received_at, attempt_count n, ROUND(TIMESTAMPDIFF(MICROSECOND,DATE_ADD(provider_detected_at,INTERVAL 1 HOUR),received_at)/1000) pre,ROUND(TIMESTAMPDIFF(MICROSECOND,received_at,processing_started_at)/1000) wait_ms,ROUND(TIMESTAMPDIFF(MICROSECOND,received_at,processed_at)/1000) db_ms FROM bd_prod_scolia_events WHERE kiosk_id=4 AND event_type='THROW_DETECTED' AND provider_detected_at IS NOT NULL ORDER BY id DESC LIMIT 3",
-              "SELECT processing_status,COUNT(*) FROM bd_prod_scolia_events WHERE kiosk_id=4 AND processing_status IN ('queued','failed','processing','dead_letter') GROUP BY processing_status",
-              "SELECT match_id,player_id,JSON_LENGTH(darts_json) darts FROM bd_prod_scolia_visit_buffers WHERE kiosk_id=4"
-              
-              ] as $sql) echo 'BOARD4 '.json_encode($db->query($sql)->fetch_all(MYSQLI_ASSOC))."\n";
+                "SELECT t.id,t.start_at,t.status,t.elo_enabled,m.status match_status,COUNT(DISTINCT m.id) matches_total,COUNT(DISTINCT CASE WHEN e.status='applied' AND e.reverted_at IS NULL THEN m.id END) applied,MAX(e.applied_at) last_applied FROM bd_prod_tournaments t JOIN bd_prod_matches m ON m.tournament_id=t.id LEFT JOIN bd_prod_elo_match_events e ON e.match_id=m.id AND e.tournament_id=t.id WHERE $filter GROUP BY t.id,t.start_at,t.status,t.elo_enabled,m.status",
+                "SELECT t.id,j.status,COUNT(j.match_id) jobs,MAX(j.updated_at) updated FROM bd_prod_tournaments t LEFT JOIN bd_prod_match_projection_jobs j ON t.id=j.tournament_id WHERE $filter GROUP BY t.id,j.status"
+              ] as $sql) echo 'ROMJUL '.json_encode($db->query($sql)->fetch_all(MYSQLI_ASSOC))."\n";
+              $db->rollback();
           } catch(Throwable $e){echo "Check failed ".$e->getCode();exit(1);}
           PHP
