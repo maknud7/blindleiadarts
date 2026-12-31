@@ -1,3 +1,3 @@
-release_sha=1ece02f3616ce033b43b0780c865fdd7043c26b6
+release_sha=a50db8db964e5ceb19a5666bfc8e3788051b4060
 scope=kiosk-static-only
-reason=Scolia per-dart main score and dynamic double-out suggestions
+reason=Large Game Shot and checkout targets
