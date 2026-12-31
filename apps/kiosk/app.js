@@ -1007,6 +1007,19 @@ function renderSettings() {
     button.addEventListener("click", () => mode.change());
     row.append(button);
     el.settingsMeta.append(row);
+    if (window.bdBoardRecovery && currentMatch()?.status === "in_progress") {
+      const recovery = window.bdBoardRecovery();
+      const info = document.createElement("p");
+      info.id = "bdBoardStatus";
+      info.textContent = recovery.summary;
+      const reset = document.createElement("button");
+      reset.type = "button"; reset.className = "ghost-button";
+      reset.textContent = "Nullstill Scolia";
+      reset.style.cssText = "min-height:48px;width:100%;font-weight:800";
+      reset.disabled = mode.busy || visitInputBlocked() || hasPendingVisits() || !!state.scoliaInput.pending.length;
+      reset.addEventListener("click", recovery.reset);
+      el.settingsMeta.append(info,reset);
+    }
   }
   el.unpairButton.classList.toggle("hidden", !state.kioskCode);
 }
