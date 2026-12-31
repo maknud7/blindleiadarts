@@ -1,4 +1,3 @@
-release_sha=8cc4c21abb186d43fa09aa6439a0146181a6e034
-scope=kiosk-start-flow
-backend_sha=0ffe2c6b5854c27ded9caec8b368d00064138d2b
-reason=Quiet match-end spinner, starter methods, and quicker match start with guarded first visit
+release_sha=1ece02f3616ce033b43b0780c865fdd7043c26b6
+scope=kiosk-static-only
+reason=Scolia per-dart main score and dynamic double-out suggestions
