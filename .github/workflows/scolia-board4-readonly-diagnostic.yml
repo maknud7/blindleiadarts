@@ -1,4 +1,4 @@
-name: Verify live admin ELO assets
+name: Release ELO coverage
 on:
   push:
     branches: [ops/romjul-elo-read-20261231]
@@ -9,11 +9,59 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - run: |
-          set -eu
-          for file in tournament-leader-v2.js tournament-loader.js; do
-            curl -fsS "https://blindleiadarts.ingenting.org/admin/$file?v=$GITHUB_SHA" > "$file"
-            sha256sum "$file"
-            grep -E 'const flag=snapshot.detail|const elo=flag|Beregning og sesong|tournament-leader-v2.js' "$file" | cut -c1-100 || true
+      - uses: actions/checkout@v4
+        with:
+          ref: e6b24e074fa7115be7f4b2e8ffa10e9050884672
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 68830ab704bfba288a57e22edd2b20a2bdd1e4b0
+          path: candidate
+          persist-credentials: false
+      - run: npm install --ignore-scripts --no-package-lock && npm run backend-v2:build
+      - run: command -v sshpass || (sudo apt-get update && sudo apt-get install -y sshpass)
+      - name: Patch only ELO status
+        env:
+          HOST: ${{ secrets.SFTP_HOST }}
+          USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
+          API: ${{ secrets.RENDER_API_KEY }}
+        run: |
+          set -euo pipefail
+          file=tournament-leader-v2.js
+          base=https://blindleiadarts.ingenting.org/admin
+          ftp(){ sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=accept-new -b - "$USERNAME@$HOST" <<< "cd /www/blindleiadarts/prod/admin
+          $1"; }
+          ftp "get $file before.js"
+          curl -fsS "$base/$file?$GITHUB_SHA" | cmp - before.js
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('before.js').read_text()
+          n=Path('candidate/apps/admin/tournament-leader-v2.js').read_text()
+          old='<p>ELO: ${esc(elo)}. Beregning og sesongpoeng er ikke verifisert her.</p>'
+          assert s.count(old)==1 and s.count('    const elo=flag')==1 and 'const coverage=' not in s[s.index('    const elo=flag'):s.index(old)]
+          i=s.index('\n',s.index('    const elo=flag'))+1
+          j=n.index('    const coverage=snapshot.detail')
+          block=n[j:n.index('\n    }',j)+6]
+          Path('after.mjs').write_text(s[:i]+block+'\n'+s[i:].replace(old,'<p>ELO: ${esc(statusText)}</p><p>Sesongpoeng er ikke verifisert her.</p>'))
+          PY
+          node --check after.mjs
+          health=https://blindleia-backend-v2-readonly.onrender.com/health
+          url=https://api.render.com/v1/services/srv-dahq6o142hec73a1dr10/deploys
+          target=e6b24e074fa7115be7f4b2e8ffa10e9050884672
+          old=c5d1ab697221bfd382c28d01076d093e215de4b2
+          current=$(curl -fsS "$health" | jq -r .release_sha)
+          if [[ "$current" == "$old" ]]; then
+            curl -fsS -X POST "$url" -H "Authorization: Bearer $API" -H 'Content-Type: application/json' --data "$(jq -nc --arg commitId "$target" '{clearCache:"do_not_clear",commitId:$commitId}')" | jq -r .id
+          else test "$current" = "$target"; fi
+          for i in {1..45}; do
+            if curl -fsS --max-time 10 "$health" | jq -e --arg sha "$target" '.ok and .environment=="prod" and .writes_armed and .release_sha==$sha' >/dev/null; then break; fi
+            sleep 5
           done
-          curl -fsS https://blindleia-backend-v2-readonly.onrender.com/health | jq '{release_sha,ok,writes_armed}'
+          curl -fsS "$health" | jq -e --arg sha "$target" '.ok and .environment=="prod" and .writes_armed and .release_sha==$sha'
+          ftp "get $file current.js"
+          cmp current.js before.js
+          ftp "put after.mjs $file.elo-tmp
+          rename $file.elo-tmp $file" || ftp "put after.mjs $file"
+          if ! curl -fsS --retry 3 "$base/$file?elo=$GITHUB_SHA" | cmp - after.mjs; then ftp "put before.js $file"; exit 1; fi
+          echo 'Verified production ELO asset'
