@@ -68,7 +68,7 @@ jobs:
           import assert from 'node:assert/strict';
           import { MySqlScoliaKioskRuntimeRepository as Repo } from './apps/backend-v2/dist/mysql/scolia-kiosk-runtime-repository.js';
           const pending={id:10,match_id:9,processing_status:'queued',canonical_visit_id:null}, writes=[];
-          const db={query:async sql=>sql.includes('FROM test_matches')?[{id:9}]:sql.includes('processing_status')?[pending]:sql.includes('FROM test_kiosks')?[{id:4}]:[],execute:async sql=>{writes.push(sql);return {affectedRows:1}}};
+          const db={query:async sql=>sql.includes('FROM test_matches')?[{id:9}]:sql.includes('processing_status')?[pending]:sql.includes('test_kiosks')?[{id:4}]:[],execute:async sql=>{writes.push(sql);return {affectedRows:1}}};
           const repo=new Repo({withTransaction:fn=>fn(db)},'test_','test_');
           const reset=(token='')=>repo.recoverBoard('1','4','9',token,'');
           const {version}=await reset();
