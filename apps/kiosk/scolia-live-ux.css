@@ -412,3 +412,20 @@ button.scolia-dart-slot.has-dart{cursor:pointer;font:inherit;color:inherit;borde
 #scoliaLiveSurface .bd-shot-darts .scolia-dart-slot strong {
   font-size:clamp(22px,5vmin,56px)!important; line-height:1!important;
 }
+
+#scoliaLiveSurface .bd-route {
+  container-type:size; display:flex; flex-direction:column; justify-content:center;
+  align-items:center; gap:4%; min-width:0; border-radius:18px;
+  color:#fff; background:linear-gradient(145deg,#124775,#08284c);
+}
+.bd-route > div {font:700 3.5vw/1.1 system-ui,sans-serif;font-size:min(4.6cqw,14cqh)}
+.bd-route > div:last-child {color:#cfe6ff;font-size:min(3.7cqw,12cqh)}
+.bd-route strong {
+  display:flex; align-items:center; justify-content:center; gap:.16em;
+  font:900 10vw/1 system-ui,sans-serif; font-size:min(10.7cqw,40cqh);
+  letter-spacing:-.045em; white-space:nowrap;
+}
+.bd-route strong[data-count="2"] {font-size:min(15cqw,42cqh)}
+.bd-route strong[data-count="1"] {font-size:min(26cqw,46cqh)}
+.bd-route strong span:first-child {color:#ffe27a}
+.bd-route strong i {font:600 .64em/1 system-ui,sans-serif;color:#aecded}
