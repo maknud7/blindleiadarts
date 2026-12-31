@@ -480,7 +480,8 @@
     }
     const active = [match?.player_a, match?.player_b].find(p => p && String(p.id) === String(match.current_player_id));
     const checkout = !bust && active ? scoliaCheckoutSuggestion(Number(active.remaining), darts.map(dartScore)) : null;
-    const title = preview?.remaining_after === 0 && !bust ? "Game shot" : checkout ? "Utgang · " + checkout.route.join(" → ") : bust ? "BUST" : showingBuffer ? "Kaster nå" : "Klar for kast";
+    const gameShot = preview?.remaining_after === 0 && !bust;
+    const title = gameShot ? "GAME SHOT" : checkout ? "Utgang · " + checkout.route.join(" → ") : bust ? "BUST" : showingBuffer ? "Kaster nå" : "Klar for kast";
     surface.classList.toggle("is-bust", bust);
     for (const card of document.querySelectorAll(".player-card")) card.classList.toggle("scolia-bust", bust && card.classList.contains("active"));
     const playerName = activePlayerName();
@@ -496,6 +497,7 @@
 
     const fingerprint = JSON.stringify({
       phaseText,
+      winner: gameShot ? active?.display_name : null,
       darts: darts.map(dartLabel),
       total,
       title,
@@ -517,14 +519,14 @@
         <div class="scolia-live-state"><span class="scolia-live-dot"></span><strong>Scolia live</strong><span>${escapeHtml(phaseText)}</span></div>
         <span class="scolia-live-auto">Automatisk scoring</span>
       </div>
-      <div class="scolia-live-content">
+      ${gameShot ? `<div class="bd-shot"><div class="bd-shot-banner"><span>${escapeHtml(active?.display_name || playerName)}</span><strong>GAME SHOT</strong><b>${total} ut · Ta ut pilene</b></div><div class="bd-shot-darts">${slots}</div></div>` : `<div class="scolia-live-content">
         <div class="scolia-live-title"><span>${escapeHtml(title)}</span><small>${escapeHtml(metaText)}</small></div>
         <div class="scolia-darts-grid">${slots}</div>
         <div class="scolia-total${bust ? " is-bust" : ""}">
           <span>${bust ? "Bust" : "Sum"}</span>
           <strong>${total === null ? "—" : escapeHtml(total)}</strong>
         </div>
-      </div>
+      </div>`}
       <div class="scolia-live-footer">
         <span class="scolia-live-hint">${warning ? `⚠ ${escapeHtml(warning)}` : (bust ? "BUST · Ta ut pilene" : showingBuffer ? "Trykk på registrert pil for å korrigere" : "Klar for neste kast")}</span>
         ${canUndo ? `<button type="button" class="ghost-button scolia-undo-button" data-scolia-live-undo ${mutating ? "disabled" : ""}>${undoText}</button>` : ""}
