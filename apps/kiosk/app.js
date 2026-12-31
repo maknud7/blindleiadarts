@@ -797,9 +797,9 @@ function scoliaPreviewVisit(darts = state.scoliaInput.turn?.darts) {
   return optimisticVisitSnapshot(state.snapshot, { input_mode: "per_dart", darts_used: darts.length, darts })?.snapshot.match.recent_visits[0] || null;
 }
 function scoliaPreviewRemaining(player) {
-  const turn = state.scoliaInput.turn;
-  if (!turn || String(turn.playerId) !== String(player.id)) return player.remaining;
-  return scoliaPreviewVisit()?.remaining_after ?? player.remaining;
+  if (String(currentMatch()?.current_player_id) !== String(player.id)) return player.remaining;
+  const darts = window.bdScoliaPreviewDarts?.() ?? state.scoliaInput.turn?.darts;
+  return scoliaPreviewVisit(darts)?.remaining_after ?? player.remaining;
 }
 function confirmScoliaSnapshot(actual, expected) {
   if (!visitSnapshotMatches(actual, expected)) return false;
