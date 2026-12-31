@@ -31,7 +31,7 @@ jobs:
           DB_USERNAME: ${{ secrets.DB_USERNAME }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
         run: php infra/sql/scolia_board4_readonly_diagnostic.php
-      - name: Compare public Scolia health without mutating the board
+      - name: Verify post-restart public Scolia health without mutating the board
         if: always()
         run: |
           curl --fail --silent --show-error --max-time 20 \
