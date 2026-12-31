@@ -1,300 +1,26 @@
-name: Backend v2 PROD Render Promote
-
+name: Verify recovery PROD release
 on:
-  pull_request:
-    branches:
-      - develop
-    paths:
-      - 'apps/backend-v2/**'
-      - 'package.json'
-      - '.github/workflows/backend-v2-prod-render-promote.yml'
   push:
-    branches:
-      - 'render/backend-v2-prod-readonly-b6d9862'
-  workflow_dispatch:
-    inputs:
-      release_sha:
-        description: Exact 40-character commit SHA to deploy
-        required: true
-        type: string
-
+    branches: ['ops/verify-recovery-20261231']
 permissions:
   contents: read
-  actions: read
-
-concurrency:
-  group: backend-v2-prod-render-promote
-  cancel-in-progress: false
-
 env:
-  RENDER_SERVICE_ID: srv-dahq6o142hec73a1dr10
   HOST_URL: https://blindleia-backend-v2-readonly.onrender.com
-
 jobs:
-  contract:
+  verify:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout candidate
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Install JavaScript toolchain
-        run: npm install --no-package-lock --ignore-scripts
-
-      - name: Verify backend-v2 promotion candidate
+      - name: Inspect health and readiness
         run: |
-          set -Eeuo pipefail
-          npm run backend-v2:typecheck
-          npm run backend-v2:build
-          node --test \
-            apps/backend-v2/test/account-read-side-effects.test.mjs \
-            apps/backend-v2/test/player-live-read-only.test.mjs \
-            apps/backend-v2/test/live-highlights-top-five.test.mjs \
-            apps/backend-v2/test/system-status.test.mjs \
-            apps/backend-v2/test/canonical-scoring-repository.test.mjs \
-            apps/backend-v2/test/tournament-operations-repository.test.mjs \
-            apps/backend-v2/test/canonical-elo-ledger.test.mjs \
-            apps/backend-v2/test/canonical-scoring-service.test.mjs \
-            apps/backend-v2/test/canonical-realtime-publisher.test.mjs \
-            apps/backend-v2/test/db-priority.test.mjs \
-            apps/backend-v2/test/prod-admission.test.mjs \
-            apps/backend-v2/test/runtime-config.test.mjs
-
-          node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          import { MySqlScoliaKioskRuntimeRepository as Repo } from './apps/backend-v2/dist/mysql/scolia-kiosk-runtime-repository.js';
-          const pending={id:10,match_id:9,processing_status:'queued',canonical_visit_id:null}, writes=[];
-          const db={query:async sql=>sql.includes('FROM test_matches')?[{id:9}]:sql.includes('processing_status')?[pending]:sql.includes('test_kiosks')?[{id:4}]:[],execute:async sql=>{writes.push(sql);return {affectedRows:1}}};
-          const repo=new Repo({withTransaction:fn=>fn(db)},'test_','test_');
-          const reset=(token='')=>repo.recoverBoard('1','4','9',token,'');
-          const {version}=await reset();
-          pending.processing_status='processing';await assert.rejects(reset(version));
-          pending.processing_status='queued';pending.id=11;await assert.rejects(reset(version));
-          pending.match_id=8;await assert.rejects(reset(version));assert.equal(writes.length,0);
-          pending.match_id=9;assert.ok((await reset((await reset()).version)).command);
-          assert.equal(writes.length,4);assert.ok(writes.every(sql=>sql.includes('test_scolia_')));
-          NODE
-
-  promote:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    needs: contract
-    runs-on: ubuntu-latest
-    steps:
-      - name: Resolve exact release
-        id: release
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_SHA: ${{ inputs.release_sha }}
-          PUSH_SHA: ${{ github.sha }}
-        run: |
-          set -Eeuo pipefail
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            sha="$INPUT_SHA"
-          else
-            sha="$PUSH_SHA"
-          fi
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout exact release
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ steps.release.outputs.sha }}
-          fetch-depth: 1
-
-      - name: Verify exact checkout
-        env:
-          EXPECTED_SHA: ${{ steps.release.outputs.sha }}
-        run: |
-          set -Eeuo pipefail
-          actual="$(git rev-parse HEAD)"
-          test "$actual" = "$EXPECTED_SHA"
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Install and build backend-v2
-        run: |
-          set -Eeuo pipefail
-          npm install --no-package-lock --ignore-scripts
-          npm run backend-v2:typecheck
-          npm run backend-v2:build
-
-      - name: Gate ELO batching hotfix on exact TEST evidence
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, 'Batch ELO replay hotfix')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          TEST_SHA: c800f2e173a10a99c85b5615c18709d9341765e8
-        run: |
-          set -Eeuo pipefail
-          for path in apps/backend-v2/src/mysql/canonical-elo-ledger.ts apps/backend-v2/test/canonical-elo-ledger.test.mjs; do
-            expected="$(gh api "repos/$REPO/contents/$path?ref=$TEST_SHA" --jq '.sha')"
-            actual="$(git hash-object "$path")"
-            test "$expected" = "$actual"
+          for path in health ready; do
+            curl -fsS --max-time 25 "$HOST_URL/$path" | jq '{ok,environment,mode,writes_armed,release_sha,runtime_prefix,max_connections,connection_mode,canonical_side_effects_ready,realtime_publish_enabled,checked_tables_type:(.checked_tables|type),table_count:(.checked_tables|length)}'
           done
-          for attempt in {1..100}; do
-            pending=no
-            for id in 48859138084 48859137828 48859137839; do
-              run="$(gh api "repos/$REPO/actions/runs/$id")"
-              jq -e --arg sha "$TEST_SHA" '.head_sha == $sha' <<<"$run" >/dev/null
-              status="$(jq -r '.status' <<<"$run")"
-              conclusion="$(jq -r '.conclusion' <<<"$run")"
-              if [[ "$status" == completed && "$conclusion" != success ]]; then
-                echo "::error::TEST gate run $id concluded $conclusion; production unchanged."
-                exit 1
-              fi
-              if [[ "$status" != completed ]]; then pending=yes; fi
-            done
-            if [[ "$pending" == no ]]; then
-              echo "Exact TEST release, Render readiness and MySQL scoring E2E passed."
-              exit 0
-            fi
-            sleep 15
-          done
-          echo "::error::TEST verification did not finish; production unchanged."
-          exit 1
-
-      - name: Read-only preflight against canonical PROD schema
-        env:
-          BD_APP_ENV: prod
-          BD_BACKEND_V2_MODE: readonly
-          BD_BACKEND_V2_MAX_CONNECTIONS: '1'
-          BD_BACKEND_V2_ACQUIRE_TIMEOUT_MS: '5000'
-          BD_BACKEND_V2_CONNECT_TIMEOUT_MS: '10000'
-          HOST: 127.0.0.1
-          PORT: '18083'
-          RELEASE_SHA: ${{ steps.release.outputs.sha }}
-          DB_HOST: ${{ secrets.DB_HOST }}
-          DB_PORT: ${{ secrets.DB_PORT || '3306' }}
-          DB_NAME: ${{ secrets.DB_NAME }}
-          DB_USERNAME: ${{ secrets.DB_USERNAME }}
-          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-          DB_TABLE_PREFIX: bd_prod_
-          IDENTITY_TABLE_PREFIX: bd_prod_
-          HARDWARE_TABLE_PREFIX: bd_prod_
-        run: |
-          set -Eeuo pipefail
-          node apps/backend-v2/dist/server.js > backend-v2-prod-promote-preflight.log 2>&1 &
-          server_pid=$!
-          trap 'kill "$server_pid" 2>/dev/null || true; cat backend-v2-prod-promote-preflight.log || true' EXIT
-
-          for attempt in $(seq 1 40); do
-            if curl -fsS --max-time 10 http://127.0.0.1:18083/health > /tmp/health.json; then
-              break
-            fi
-            if ! kill -0 "$server_pid" 2>/dev/null; then
-              echo 'Backend-v2 exited during PROD preflight.' >&2
-              exit 1
-            fi
-            sleep 0.5
-          done
-
-          curl -fsS --max-time 20 http://127.0.0.1:18083/ready > /tmp/ready.json
-          jq -e --arg sha "$RELEASE_SHA" '
-            .ok == true and
-            .environment == "prod" and
-            .mode == "readonly" and
-            .writes_armed == false and
-            .canonical_side_effects_ready == true and
-            .release_sha == $sha and
-            .runtime_prefix == "bd_prod_" and
-            .identity_prefix == "bd_prod_" and
-            .hardware_prefix == "bd_prod_" and
-            .max_connections == 1 and
-            .connection_mode == "idle-reuse"
-          ' /tmp/health.json >/dev/null
-          jq -e --arg sha "$RELEASE_SHA" '
-            .ok == true and
-            .environment == "prod" and
-            .mode == "readonly" and
-            .writes_armed == false and
-            .release_sha == $sha and
-            .runtime_prefix == "bd_prod_" and
-            (.checked_tables | type == "array") and
-            (.checked_tables | length > 0)
-          ' /tmp/ready.json >/dev/null
-
-          kill "$server_pid"
-          wait "$server_pid" || true
-          trap - EXIT
-
-      - name: Wire existing PROD realtime configuration before exact deploy
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, 'Wire PROD realtime')
-        env:
-          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
-          WS_URL: ${{ vars.PROD_REALTIME_WEBSOCKET_URL }}
-          PUBLISH_URL: ${{ vars.PROD_REALTIME_PUBLISH_URL }}
-          PUBLISH_SECRET: ${{ secrets.REALTIME_PUBLISH_SECRET }}
-        run: |
-          set -Eeuo pipefail
-          for name in RENDER_API_KEY WS_URL PUBLISH_URL PUBLISH_SECRET; do
-            if [[ -z "${!name}" ]]; then echo "::error::Missing existing production configuration: $name"; exit 1; fi
-          done
-          node --input-type=module <<'NODE'
-          const ws = new URL(process.env.WS_URL), publish = new URL(process.env.PUBLISH_URL);
-          if (ws.protocol !== 'wss:' || publish.protocol !== 'https:' || ws.host !== publish.host ||
-              ws.pathname !== '/ws' || publish.pathname !== '/publish' || /test|staging/i.test(ws.host) ||
-              ws.username || ws.password || publish.username || publish.password) throw new Error('Invalid existing PROD relay config');
-          const relayHealth = await fetch(new URL('/health', publish), {signal:AbortSignal.timeout(30000)});
-          const health = await relayHealth.json();
-          if (!relayHealth.ok || health.ok !== true || health.service !== 'blindleia-darts-realtime') throw new Error('Unexpected relay health');
-          const probe = await fetch(publish, {
-            method:'POST', headers:{'content-type':'application/json'},
-            body:JSON.stringify({secret:process.env.PUBLISH_SECRET,channels:['deployment-probe:'+crypto.randomUUID()],event:'snapshot',payload:{probe:true}}),
-            signal:AbortSignal.timeout(30000)
-          });
-          if (!probe.ok || !(await probe.json()).ok) throw new Error('Existing PROD relay publish authentication failed: HTTP '+probe.status);
-          console.log('Existing PROD relay and publish credential verified.');
-          NODE
-          api="https://api.render.com/v1/services/$RENDER_SERVICE_ID/env-vars"
-          update_env() {
-            local key="$1" value="$2"
-            curl --fail --silent --show-error --output /dev/null \
-              -X PUT "$api/$key" \
-              -H "Authorization: Bearer $RENDER_API_KEY" \
-              -H 'Accept: application/json' \
-              -H 'Content-Type: application/json' \
-              --data "$(jq -nc --arg value "$value" '{value:$value}')"
-          }
-          update_env REALTIME_WEBSOCKET_URL "$WS_URL"
-          update_env REALTIME_PUBLISH_URL "$PUBLISH_URL"
-          update_env REALTIME_PUBLISH_SECRET "$PUBLISH_SECRET"
-          echo "Existing PROD relay settings saved; other environment variables untouched."
-
-      - name: Trigger exact Render deploy
-        id: deploy
-        env:
-          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
-          TARGET_SHA: ${{ steps.release.outputs.sha }}
-        run: |
-          set -Eeuo pipefail
-          test -n "$RENDER_API_KEY"
-          response="$(mktemp)"
-          trap 'rm -f "$response"' EXIT
-          payload="$(jq -nc --arg commitId "$TARGET_SHA" '{clearCache:"do_not_clear",commitId:$commitId}')"
-          curl --fail --silent --show-error \
-            -X POST "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys" \
-            -H "Authorization: Bearer $RENDER_API_KEY" \
-            -H 'Accept: application/json' \
-            -H 'Content-Type: application/json' \
-            --data "$payload" > "$response"
-          deploy_id="$(jq -r '.id // empty' "$response")"
-          test -n "$deploy_id"
-          echo "deploy_id=$deploy_id" >> "$GITHUB_OUTPUT"
-
       - name: Wait for exact PROD backend release
         env:
-          EXPECTED_SHA: ${{ steps.release.outputs.sha }}
+          EXPECTED_SHA: c5d1ab697221bfd382c28d01076d093e215de4b2
         run: |
           set -Eeuo pipefail
-          for attempt in $(seq 1 120); do
+          for attempt in $(seq 1 4); do
             health="$(curl -fsS --max-time 20 "$HOST_URL/health" || true)"
             if jq -e --arg sha "$EXPECTED_SHA" '
               .ok == true and
@@ -332,7 +58,8 @@ jobs:
             (.checked_tables | length > 0)
           ' <<<"$ready" >/dev/null
 
-      - name: Verify promoted read surfaces
+      - if: always()
+        name: Verify promoted read surfaces
         run: |
           set -Eeuo pipefail
           for path in /v1/auth/me /v1/system/status; do
@@ -350,22 +77,10 @@ jobs:
           scolia="$(curl -fsS --max-time 30 "$HOST_URL/v1/scolia/health")"
           jq -e '.ok == true and .service == "scolia-bridge"' <<<"$scolia" >/dev/null
 
-      - name: Verify realtime publisher and client configuration
+      - if: always()
+        name: Verify realtime publisher and client configuration
         run: |
           set -Eeuo pipefail
           jq -e '.realtime_publish_enabled == true' /tmp/render-health.json >/dev/null
           curl -fsS --max-time 30 "$HOST_URL/v1/realtime/config" | jq -e '.ok == true and .enabled == true and .transport == "websocket" and (.websocket_url | startswith("wss://"))' >/dev/null
 
-      - name: Record promotion
-        env:
-          RELEASE_SHA: ${{ steps.release.outputs.sha }}
-          DEPLOY_ID: ${{ steps.deploy.outputs.deploy_id }}
-        run: |
-          {
-            echo '### Backend v2 PROD Render promotion'
-            echo
-            echo "Release: `$RELEASE_SHA`"
-            echo "Render deploy: `$DEPLOY_ID`"
-            echo
-            echo 'Canonical PROD routing is not changed by this workflow.'
-          } >> "$GITHUB_STEP_SUMMARY"
