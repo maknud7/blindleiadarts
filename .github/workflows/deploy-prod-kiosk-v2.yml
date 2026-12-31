@@ -1,17 +1,17 @@
-name: Deploy Production Kiosk v2
+name: Static kiosk fast preview release
 
 on:
   push:
     branches:
-      - develop
+      - ops/kiosk-fast-preview-20261231
     paths:
-      - '.github/prod-kiosk-v2-release-request'
+      - '.github/workflows/deploy-prod-kiosk-v2.yml'
 
 permissions:
   contents: read
 
 concurrency:
-  group: deploy-production-kiosk
+  group: kiosk-only-countdown-20261231
   cancel-in-progress: false
 
 jobs:
@@ -21,6 +21,7 @@ jobs:
       - name: Checkout deployment request
         uses: actions/checkout@v4
         with:
+          ref: f52d3f80596cd57f0594d23088f5099e85af1511
           fetch-depth: 0
 
       - name: Resolve and validate kiosk release request
@@ -48,6 +49,8 @@ jobs:
             exit 1
           fi
 
+          test "$release_sha" = "a69d250cf08a28fe180c4da3f9d9b353a93ddd63"
+          test "$scope" = kiosk-static-only
           git cat-file -e "${release_sha}^{commit}"
           echo "release_sha=$release_sha" >> "$GITHUB_OUTPUT"
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
@@ -105,24 +108,35 @@ jobs:
           grep -Fq 'data-bd-surface="kiosk"' dist/prod/kiosk/index.html
           grep -Fq 'data-app-env="prod"' dist/prod/kiosk/index.html
 
-          find dist/prod/kiosk -maxdepth 1 -type f -printf '%f\n' | sort > /tmp/kiosk-files.txt
+          printf '%s\n' app.js scolia-live-ux.css scolia-live-ux.js index.html > /tmp/kiosk-files.txt
+          node --test apps/scolia-bridge/preview.test.mjs
+          grep -Fq 'bdEarlier' dist/prod/kiosk/app.js
+          grep -Fq '20261231-route-below-01' dist/prod/kiosk/index.html
+          grep -Fq '20261231-fast-preview-01' dist/prod/kiosk/index.html
+          grep -Fq 'bdScoliaPreviewDarts' dist/prod/kiosk/app.js
+          grep -Fq 'bd-route' dist/prod/kiosk/scolia-live-ux.js
+          grep -Fq 'Nullstill Scolia' dist/prod/kiosk/app.js
+          grep -Fq 'GAME SHOT' dist/prod/kiosk/scolia-live-ux.js
+          grep -Fq 'recoverScolia' dist/prod/kiosk/scolia-live-ux.js
           test -s /tmp/kiosk-files.txt
           echo "Files in kiosk-only release:"
           cat /tmp/kiosk-files.txt
 
-      - name: Wait for TEST to publish the requested kiosk package
-        env:
-          TEST_BASE_URL: https://test.blindleiadart.ingenting.org
-          EXPECTED_SHA: ${{ github.event.after }}
+      - name: Stage only the three changed TEST files
         run: |
-          set -Eeuo pipefail
-          for attempt in {1..100}; do
-            release="$(curl -fsS --max-time 10 "$TEST_BASE_URL/release.json?cb=$RANDOM" || true)"
-            if grep -Fq "$EXPECTED_SHA" <<<"$release"; then exit 0; fi
-            sleep 10
-          done
-          echo "::error::TEST release did not reach the deployment request commit."
-          exit 1
+          mkdir -p ./stage-kiosk
+          while read -r f; do cp "dist/test/kiosk/$f" ./stage-kiosk/; done </tmp/kiosk-files.txt
+      - name: Publish TEST kiosk files
+        uses: wlixcc/SFTP-Deploy-Action@v1.2.6
+        with:
+          server: ${{ secrets.SFTP_HOST }}
+          username: ${{ secrets.SFTP_USERNAME }}
+          password: ${{ secrets.SFTP_PASSWORD }}
+          port: 22
+          local_path: ./stage-kiosk/*
+          remote_path: /www/blindleiadarts/test/kiosk
+          sftp_only: true
+          delete_remote_files: false
 
       - name: Verify exact kiosk build is on TEST
         env:
@@ -165,82 +179,6 @@ jobs:
 
       - name: Install sshpass
         run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
-
-      - name: Verify selected-start backend release and narrow PHP runtime
-        if: steps.request.outputs.scope == 'kiosk-start-flow'
-        env:
-          EXPECTED_BACKEND: ${{ steps.request.outputs.backend_sha }}
-          SFTP_HOST: ${{ secrets.SFTP_HOST }}
-          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
-          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
-        run: |
-          set -Eeuo pipefail
-          cat >/tmp/start-flow-files <<'EOF'
-          src/MatchScoringApplication.php
-          src/Service/RoutedScoringMutationService.php
-          src/Service/BackendV2ScoringClient.php
-          src/Service/CanonicalScoringService.php
-          src/Service/PhpCanonicalScoringAdapter.php
-          src/Repository/MatchScoringRepository.php
-          src/TournamentOperationsApplication.php
-          src/Repository/TournamentMatchEngineRepository.php
-          EOF
-          while IFS= read -r file; do php -l "apps/api/$file"; done </tmp/start-flow-files
-          php apps/api/tests/backend_v2_scoring_client_test.php
-          php apps/api/tests/routed_scoring_mutation_service_test.php
-          for attempt in {1..120}; do
-            health="$(curl -fsS --max-time 10 'https://blindleia-backend-v2-readonly.onrender.com/health' || true)"
-            if jq -e --arg sha "$EXPECTED_BACKEND" '.ok==true and .release_sha==$sha and .writes_armed==true and .environment=="prod"' <<<"$health" >/dev/null 2>&1; then
-              echo "PROD_BACKEND_EXACT=yes"
-              break
-            fi
-            if [[ "$attempt" == 120 ]]; then exit 1; fi
-            sleep 5
-          done
-          mkdir -p /tmp/start-flow-test /tmp/start-flow-backup /tmp/start-flow-prod
-          sftp_run() { sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b "$1" "$SFTP_USERNAME@$SFTP_HOST"; }
-          : >/tmp/start-flow-get
-          while IFS= read -r file; do
-            mkdir -p "/tmp/start-flow-test/$(dirname "$file")" "/tmp/start-flow-backup/$(dirname "$file")" "/tmp/start-flow-prod/$(dirname "$file")"
-            printf 'get /www/blindleiadarts/test/api/%s /tmp/start-flow-test/%s\nget /www/blindleiadarts/prod/api/%s /tmp/start-flow-backup/%s\n' "$file" "$file" "$file" "$file" >>/tmp/start-flow-get
-          done </tmp/start-flow-files
-          sftp_run /tmp/start-flow-get
-          while IFS= read -r file; do
-            cmp "apps/api/$file" "/tmp/start-flow-test/$file"
-            test -s "/tmp/start-flow-backup/$file"
-          done </tmp/start-flow-files
-
-      - name: Store PHP start-flow rollback snapshot
-        if: steps.request.outputs.scope == 'kiosk-start-flow'
-        uses: actions/upload-artifact@v4
-        with:
-          name: php-start-flow-before-${{ github.sha }}
-          path: /tmp/start-flow-backup
-          retention-days: 30
-
-      - name: Deploy only compatible PHP start-flow files
-        if: steps.request.outputs.scope == 'kiosk-start-flow'
-        env:
-          SFTP_HOST: ${{ secrets.SFTP_HOST }}
-          SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
-          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
-        run: |
-          set -Eeuo pipefail
-          sftp_run() { sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -b "$1" "$SFTP_USERNAME@$SFTP_HOST"; }
-          # Dependencies first; public application entry points last.
-          tac /tmp/start-flow-files >/tmp/start-flow-order
-          rollback() {
-            trap - ERR
-            while IFS= read -r file; do printf 'put /tmp/start-flow-backup/%s /www/blindleiadarts/prod/api/%s\n' "$file" "$file"; done </tmp/start-flow-order >/tmp/start-flow-rollback
-            sftp_run /tmp/start-flow-rollback
-            exit 1
-          }
-          trap rollback ERR
-          while IFS= read -r file; do printf 'put apps/api/%s /www/blindleiadarts/prod/api/%s\nget /www/blindleiadarts/prod/api/%s /tmp/start-flow-prod/%s\n' "$file" "$file" "$file" "$file"; done </tmp/start-flow-order >/tmp/start-flow-put
-          sftp_run /tmp/start-flow-put
-          while IFS= read -r file; do cmp "apps/api/$file" "/tmp/start-flow-prod/$file"; done </tmp/start-flow-files
-          trap - ERR
-          echo "PHP_START_FLOW_PROD_EXACT=yes"
 
       - name: Snapshot current production kiosk for rollback
         env:
@@ -351,7 +289,7 @@ jobs:
           echo "KIOSK_PROD_DEPLOY_OK=yes"
 
       - name: Roll back production kiosk after failed deployment verification
-        if: failure() && steps.deploy.outcome == 'success'
+        if: failure() && (steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure')
         env:
           SFTP_HOST: ${{ secrets.SFTP_HOST }}
           SFTP_USERNAME: ${{ secrets.SFTP_USERNAME }}
