@@ -440,6 +440,10 @@
   function render(data) {
     current = data;
     const board = data?.board || null;
+    const statusNode=document.getElementById("bdBoardStatus");
+    if(statusNode) statusNode.textContent=boardSummary(board);
+    if(board?.board_phase!=="Takeout") takeoutSince=0;
+    else if(!takeoutSince) takeoutSince=Date.now();
 
     if (testLeasePending()) {
       renderTestLeaseTransition();
@@ -487,7 +491,7 @@
     const playerName = activePlayerName();
     const statusParts = [board?.board_status, board?.board_phase].filter(Boolean);
     const phaseText = statusParts.length ? statusParts.join(" · ") : "Klar";
-    const warning = statusError || queueWarning(board);
+    const warning = statusError || queueWarning(board) || (takeoutSince && Date.now()-takeoutSince>30000 ? "Tom skive? Velg ⚙ → Nullstill Scolia." : "");
     const canUndo = !showingBuffer && Boolean(lastVisit) && !state.scoliaInput.pending.length;
     const undoText = showingBuffer ? "↶ Angre siste pil" : "↶ Angre siste Scolia-kast";
 
@@ -635,6 +639,70 @@
     lastFingerprint = "";
   }
 
+  const pendingCount = b => ["queued","failed","dead_letter","processing"].reduce((n,k)=>n+Number(b?.queue?.[k]||0),0);
+  let takeoutSince = 0;
+  function boardSummary(b) {
+    if (!b) return "Henter skivestatus …";
+    const age = b.bridge_heartbeat_age_seconds;
+    return [isBoardAvailable(b) && b.bridge_heartbeat_fresh!==false ? "Online":"Offline", b.board_phase || "–",
+      "Kø " + pendingCount(b), "Buffer " + (b.buffer?.darts?.length || 0),
+      age == null ? "" : "Livstegn " + Math.round(age) + " s"].filter(Boolean).join(" · ");
+  }
+  async function recoverScolia() {
+    if (mutating || autoFallbackBusy || visitInputBlocked() || testLeasePending() || hasPendingVisits() || state.scoliaInput.pending.length)
+      return showToast("Vent til kastene er bekreftet.");
+    const match = currentMatch(), code = kioskCode();
+    if (!match || !code || code!==state.kioskCode) return showToast("Ingen aktiv kamp.");
+    const context=()=>JSON.stringify([kioskCode(),currentMatch()?.id,currentMatch()?.current_leg?.leg_number,currentMatch()?.current_player_id,currentMatch()?.player_a.remaining,currentMatch()?.player_b.remaining,state.scoliaInput.sequence]);
+    const initial=context();
+    mutating=true; state.mutating=true; modeChangeEpoch++;
+    renderSettings();
+    try {
+      const data=await request("status"), b=data.board;
+      if (!b || b.mode!=="live" || !isBoardAvailable(b) || b.bridge_heartbeat_fresh===false || String(data.match_id)!==String(match.id))
+        throw Error("Ingen fersk forbindelse til aktiv kamp. Kontroller skiva.");
+      const action=body=>runtimeAction("resume",{recover:true,match_id:match.id,...body});
+      const ticket=b.recovery_supported ? await action({}) : null;
+      if (!ticket && pendingCount(b)) throw Error("Serveren støtter ikke kørydding ennå. Vent på behandling.");
+      if (ticket && !ticket.version) throw Error("Kunne ikke kontrollere køen.");
+      const count=ticket?.count ?? 0;
+      if (!window.confirm("Nullstill Scolia på denne skiva?\n\nKontroller at skiva er tom og den lagrede scoren er riktig ("+match.player_a.remaining+" – "+match.player_b.remaining+").\n"+(b.buffer?.darts?.length||0)+" piler i buffer og "+count+" ventende hendelser forkastes. Lokale ubekreftede piler fjernes. Kamp og lagret score beholdes.")) return;
+      if (initial!==context() || hasPendingVisits() || state.scoliaInput.pending.length) throw Error("Kampen er endret. Kontroller scoren igjen.");
+      if (!ticket) {
+        const check=await request("status");
+        if (initial!==context() || String(check.match_id)!==String(match.id) || !isBoardAvailable(check.board) ||
+            check.board.bridge_heartbeat_fresh===false || pendingCount(check.board) ||
+            JSON.stringify(check.board.buffer)!==JSON.stringify(b.buffer) || hasPendingVisits() || state.scoliaInput.pending.length)
+          throw Error("Skivestatus er endret. Kontroller kastene igjen.");
+      }
+      const response=ticket ? await action({reconciled:true,version:ticket.version}) : await runtimeAction("resume",{reconciled:true});
+      if (!response?.command) throw Error("Nullstilling er ikke bekreftet.");
+      const seq=state.scoliaInput.sequence;
+      resetScoliaInput(); state.scoliaInput.sequence=seq; state.visitEpoch++;
+      lastFingerprint=""; current=null; takeoutSince=0;
+      window.bdRenderScoliaPreview?.();
+      showToast("Venter på Scolia. Ikke kast ennå.");
+      let ready=false;
+      for(let i=0;i<8;i++){
+        await new Promise(resolve=>window.setTimeout(resolve,1500));
+        if(code!==kioskCode() || String(currentMatch()?.id)!==String(match.id)) return;
+        if(ticket && !ready){
+          const ack=await action({reconciled:true,command:response.command});
+          if(ack.status==="refused") throw Error("Skiva avviste nullstillingen.");
+          if(ack.status!=="ready") continue;
+          ready=true;
+        }
+        const fresh=await request("status"), board=fresh.board;
+        render(fresh);
+        if(String(fresh.match_id)===String(match.id) && isBoardAvailable(board) && !fallbackActive(board) && board.board_phase==="Throw" && !pendingCount(board) && !board.buffer?.darts?.length && board.bridge_heartbeat_fresh!==false && (ticket || i>=2)){
+          closeSettings(); showToast(ticket ? "Scolia er klar for kast." : "Skiva viser Throw. Kontroller neste pil."); return;
+        }
+      }
+      throw Error("Kastemodus er ikke bekreftet. Kontroller skiva før neste kast.");
+    } catch(error){ showToast(error.message); }
+    finally { mutating=false; state.mutating=false; lastFingerprint=""; renderSettings(); poll({force:true}).catch(()=>{}); }
+  }
+  window.bdBoardRecovery = () => ({summary:boardSummary(current?.board),reset:recoverScolia});
   async function resumeScolia() {
     if (mutating || state.mutating || hasPendingVisits() || !current?.board || !fallbackActive(current.board)) return;
     if (!isBoardAvailable(current.board)) {
