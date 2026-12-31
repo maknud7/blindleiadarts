@@ -384,3 +384,31 @@ button.scolia-dart-slot.has-dart{cursor:pointer;font:inherit;color:inherit;borde
 .scolia-dart-editor::backdrop{background:#0f172ab3}
 .scolia-dart-editor select{display:block;width:100%;font-size:26px;padding:12px;margin:8px 0;border:1px solid #94a3b8;border-radius:10px}
 .scolia-edit-actions{display:flex;gap:12px}.scolia-edit-actions button{flex:1;min-height:48px}
+
+/* Keep all three corrections reachable until takeout. */
+#scoliaLiveSurface .bd-shot {
+  min-height:0; min-width:0; display:grid; gap:8px;
+  grid-template-rows:minmax(0, 1fr) minmax(56px, 24%);
+}
+.bd-shot-banner {
+  container-type:size; display:flex; flex-direction:column; justify-content:center;
+  align-items:center; gap:2%; color:white; border-radius:18px;
+  background:linear-gradient(145deg,#00855c,#005339); text-align:center;
+}
+.bd-shot-banner span, .bd-shot-banner b {
+  font-size:clamp(14px,3.6vw,36px); font-size:min(5cqw,15cqh);
+  max-width:94%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+  font-weight:700; line-height:1.2;
+}
+.bd-shot-banner strong {
+  font:950 13vw/1 system-ui,sans-serif; font-size:min(14.5cqw,38cqh);
+  letter-spacing:-.05em; white-space:nowrap;
+}
+.bd-shot-banner b {color:#d1ffe6}
+.bd-shot-darts {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; min-height:0}
+#scoliaLiveSurface .bd-shot-darts .scolia-dart-slot {
+  min-height:0!important; height:100%!important; padding:2px!important; gap:2px!important;
+}
+#scoliaLiveSurface .bd-shot-darts .scolia-dart-slot strong {
+  font-size:clamp(22px,5vmin,56px)!important; line-height:1!important;
+}
