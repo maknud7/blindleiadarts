@@ -105,3 +105,5 @@ npm start
 ```
 
 For any persistent installation, run the process under a service manager or hosting platform with automatic restart.
+
+When investigating a stuck takeout, check both the heartbeat age and the latest non-status event before requesting a phase reset.
