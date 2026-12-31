@@ -56,6 +56,8 @@ jobs:
               $db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY);
               $filter="t.name LIKE 'Romjulsturnering%' AND t.start_at >= '2026-12-27' AND t.start_at < '2026-12-30'";
               foreach ([
+                "SELECT t.season_id,t.end_at,m.id,m.winner_player_id IS NOT NULL winner,e.status elo,j.status job,j.attempts,j.next_attempt_at,j.last_error IS NOT NULL has_error FROM bd_prod_matches m JOIN bd_prod_tournaments t ON t.id=m.tournament_id LEFT JOIN bd_prod_elo_match_events e ON m.id=e.match_id LEFT JOIN bd_prod_match_projection_jobs j ON m.id=j.match_id WHERE t.id=32 AND (e.id IS NULL OR e.status<>'applied' OR j.status='pending')",
+                "SELECT COUNT(*) active FROM bd_prod_matches m JOIN bd_prod_kiosks k ON k.id=m.kiosk_id WHERE m.status IN ('assigned','in_progress') AND k.last_seen_at>=NOW()-INTERVAL 60 SECOND",
                 "SELECT t.id,t.start_at,t.status,t.elo_enabled,m.status match_status,COUNT(DISTINCT m.id) matches_total,COUNT(DISTINCT CASE WHEN e.status='applied' AND e.reverted_at IS NULL THEN m.id END) applied,MAX(e.applied_at) last_applied FROM bd_prod_tournaments t JOIN bd_prod_matches m ON m.tournament_id=t.id LEFT JOIN bd_prod_elo_match_events e ON e.match_id=m.id AND e.tournament_id=t.id WHERE $filter GROUP BY t.id,t.start_at,t.status,t.elo_enabled,m.status",
                 "SELECT t.id,j.status,COUNT(j.match_id) jobs,MAX(j.updated_at) updated FROM bd_prod_tournaments t LEFT JOIN bd_prod_match_projection_jobs j ON t.id=j.tournament_id WHERE $filter GROUP BY t.id,j.status"
               ] as $sql) echo 'ROMJUL '.json_encode($db->query($sql)->fetch_all(MYSQLI_ASSOC))."\n";
