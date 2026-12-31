@@ -420,10 +420,19 @@ if (host) {
     const stats=[["Spillere med kamp",matches?names.size:null],["Fullførte kamper",matches?.length??snapshot.operations?.progress?.completed??null],["Spilte legs",allLegs],["Grupper",groups?.length??null]];
     const flag=snapshot.detail?.elo_enabled;
     const elo=flag==null?"Ikke bekreftet":(flag===true||flag===1||flag==="1")?"Teller på ELO":"Urangert";
+    const coverage=snapshot.detail?.elo_coverage;
+    let statusText=elo==="Urangert"?"Urangert":elo+". Beregning ikke verifisert.";
+    if(coverage && elo==="Teller på ELO"){
+      const {eligible,applied,excluded}=coverage;
+      statusText=eligible>0
+        ? (applied===eligible?"Ferdig":"Ikke ferdig")+" · "+applied+" av "+eligible+" tellende kamper."
+        : "Ingen tellende kamper.";
+      if(excluded) statusText+=" "+excluded+(excluded===1?" kamp":" kamper")+" uten entydig medlemskobling.";
+    }
     const markup=cancelled?'<div class="empty">Turneringen er avlyst. Se turneringsnavn og dato ovenfor.</div>':
       `<div class="tc-history-winner"><span>Turneringsvinner</span><strong>${champion?"🏆 "+esc(champion):"Ikke bekreftet"}</strong></div>
       <div class="tc-phase-metrics">${stats.map(([label,value])=>`<div><span>${esc(label)}</span><strong>${number(value)}</strong></div>`).join("")}</div>
-      <div class="tc-history-note"><strong>Resultatstatus</strong><p>${snapshot.operations?.progress?.total!=null&&Number(snapshot.operations.progress.total)>0&&Number(snapshot.operations.progress.completed)===Number(snapshot.operations.progress.total)?"Alle registrerte kamper i kampdriften er ferdige.":"Fullstendighet må kontrolleres mot kampresultatene."}</p><p>ELO: ${esc(elo)}. Beregning og sesongpoeng er ikke verifisert her.</p></div>`;
+      <div class="tc-history-note"><strong>Resultatstatus</strong><p>${snapshot.operations?.progress?.total!=null&&Number(snapshot.operations.progress.total)>0&&Number(snapshot.operations.progress.completed)===Number(snapshot.operations.progress.total)?"Alle registrerte kamper i kampdriften er ferdige.":"Fullstendighet må kontrolleres mot kampresultatene."}</p><p>ELO: ${esc(statusText)}</p><p>Sesongpoeng er ikke verifisert her.</p></div>`;
     const tableMarkup=groups?groups.length?groups.map(g=>`<section class="tc-history-group"><h4>${esc(g.name)}</h4><div class="tc-history-table-scroll" tabindex="0" aria-label="Gruppetabell"><table><thead><tr><th>#</th><th>Spiller</th><th>K</th><th>V</th><th>U</th><th>T</th><th>Leg</th><th>3DA</th><th>P</th></tr></thead><tbody>${(g.rows||[]).map(p=>`<tr><td>${number(p.position)}</td><td>${esc(p.display_name)}</td><td>${number(p.played)}</td><td>${number(p.wins)}</td><td>${number(p.draws)}</td><td>${number(p.losses)}</td><td>${number(p.leg_diff)}</td><td>${number(p.three_dart_average)}</td><td>${number(p.points)}</td></tr>`).join("")}</tbody></table></div></section>`).join(""):'<div class="empty">Ingen gruppetabeller registrert.</div>':'<div class="empty">Gruppetabeller er ikke tilgjengelige. Bruk Oppdater.</div>';
     const matchMarkup=matches?matches.length?matches.map(m=>`<article class="tc-history-match"><small>${esc(m.group_name||m.bracket_label||"Turnering")} · ${esc(m.round_label||"")}</small><div><strong>${esc(m.player_a_name)}</strong><b>${number(m.player_a_legs)} – ${number(m.player_b_legs)}</b><strong>${esc(m.player_b_name)}</strong></div><small>3DA ${number(m.player_a_average)} / ${number(m.player_b_average)}</small></article>`).join(""):'<div class="empty">Ingen fullførte kamper registrert.</div>':'<div class="empty">Kampresultater er ikke tilgjengelige. Bruk Oppdater.</div>';
     for(const [node,html] of [[root,markup],[tables,tableMarkup],[results,matchMarkup]])if(node.dataset.markup!==html){node.dataset.markup=html;node.innerHTML=html;}
