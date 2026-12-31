@@ -56,7 +56,7 @@ jobs:
               foreach ([
               "SELECT id,status,attempt_count FROM bd_prod_scolia_commands WHERE kiosk_id=4 AND command_type='RESET_PHASE' ORDER BY id DESC LIMIT 2",
               "SELECT NOW(3),board_status,board_phase,last_bridge_heartbeat_at,fallback_active FROM bd_prod_scolia_board_runtime WHERE kiosk_id=4",
-              "SELECT id,event_type,processing_status,processed_at,match_id FROM bd_prod_scolia_events WHERE kiosk_id=4 AND event_type <> 'SBC_STATUS' ORDER BY id DESC LIMIT 4",
+              "SELECT id,event_type,processing_status,processed_at,match_id FROM bd_prod_scolia_events WHERE kiosk_id=4 AND event_type <> 'SBC_STATUS' ORDER BY id DESC LIMIT 6",
               "SELECT processing_status,COUNT(*) FROM bd_prod_scolia_events WHERE kiosk_id=4 AND processing_status IN ('queued','failed','processing','dead_letter') GROUP BY processing_status",
               "SELECT match_id,player_id,darts_json FROM bd_prod_scolia_visit_buffers WHERE kiosk_id=4"
               ] as $sql) echo 'BOARD4 '.json_encode($db->query($sql)->fetch_all(MYSQLI_ASSOC))."\n";
