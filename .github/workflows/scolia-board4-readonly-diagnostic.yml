@@ -54,7 +54,7 @@ jobs:
               );
               $db->set_charset('utf8mb4');
               foreach ([
-              "SELECT id,event_type,received_at,processing_status FROM bd_prod_scolia_events WHERE kiosk_id=4 ORDER BY id DESC LIMIT 2",
+              "SELECT id,event_type,received_at,processing_status,processed_at FROM bd_prod_scolia_events WHERE kiosk_id=4 AND event_type='TAKEOUT_FINISHED' AND received_at>='2026-12-31 13:11:08' ORDER BY id LIMIT 2",
               "SELECT event_type,processing_status,received_at FROM bd_prod_scolia_events WHERE kiosk_id=4 AND event_type IN ('BRIDGE_CONNECTED','BRIDGE_DISCONNECTED','THROW_DETECTED','TAKEOUT_FINISHED') ORDER BY id DESC LIMIT 4",
               "SELECT id,command_type,created_at,completed_at,status,attempt_count FROM bd_prod_scolia_commands WHERE kiosk_id=4 ORDER BY id DESC LIMIT 8",
               "SELECT NOW(3),turn_locked_until_takeout,needs_reconciliation,connection_state,board_status,board_phase,last_bridge_heartbeat_at,fallback_active FROM bd_prod_scolia_board_runtime WHERE kiosk_id=4",
