@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { DomainValidationError } from "../domain/errors.js";
 import type { MySqlSessionProvider, QueryResultRow, SqlExecutor, TablePrefix } from "./contracts.js";
 
@@ -76,6 +77,48 @@ export class MySqlScoliaKioskRuntimeRepository {
            last_disconnect_reason=VALUES(last_disconnect_reason),last_disconnect_at=NOW(3),connected_at=NULL`,
         [kioskId, fallback ? 1 : 0, fallback ? 1 : 0, reason],
       );
+    });
+  }
+
+  // Called only under the paired kiosk's board-operation lock.
+  async recoverBoard(club: string, kiosk: string, match: string, expected: string, command: string) {
+    const p = this.runtimePrefix;
+    return this.sessions.withTransaction(async db => {
+      await this.assertKioskWith(db, club, kiosk);
+      const [m] = await db.query(`SELECT id FROM ${p}matches WHERE kiosk_id=? AND status='in_progress' ORDER BY id DESC LIMIT 1 FOR UPDATE`, [kiosk]);
+      if (!m || String(m.id) !== match) throw new DomainValidationError("match_changed", "Kampen er endret.", 409);
+      if (command) {
+        const [result] = await db.query(`SELECT status,created_at FROM ${p}scolia_commands WHERE club_id=? AND kiosk_id=? AND message_id=? AND command_type='RESET_PHASE'`, [club,kiosk,command]);
+        if (result?.status==="acked") {
+          const ready=await db.execute(`UPDATE ${p}scolia_board_runtime r JOIN ${p}scolia_commands c ON c.kiosk_id=r.kiosk_id
+            SET r.fallback_active=0,r.needs_reconciliation=0
+            WHERE r.kiosk_id=? AND c.message_id=? AND c.status='acked' AND r.board_phase='Throw'
+            AND r.last_bridge_heartbeat_at>=c.created_at AND r.last_bridge_heartbeat_at>NOW()-INTERVAL 60 SECOND
+            AND r.connection_state='connected' AND r.last_reconciled_at>=c.created_at AND r.fallback_active=1
+            AND c.created_at>NOW()-INTERVAL 45 SECOND AND NOT EXISTS (SELECT 1 FROM ${p}scolia_commands newer WHERE newer.kiosk_id=? AND newer.command_type='RESET_PHASE' AND newer.id>c.id)`,[kiosk,command,kiosk]);
+          return {status:ready.affectedRows ? "ready":"waiting"};
+        }
+        return {status:String(result?.status??"unknown")};
+      }
+      const pending = await db.query(`SELECT id,match_id,processing_status,canonical_visit_id FROM ${p}scolia_events
+        WHERE kiosk_id=? AND processing_status IN ('queued','failed','dead_letter','processing') ORDER BY id FOR UPDATE`, [kiosk]);
+      if (pending.some(e=>String(e.match_id)!==match || e.canonical_visit_id!=null || e.processing_status==='processing'))
+        throw new DomainValidationError("busy_board","Hendelser er under behandling eller tilhører en annen kamp. Prøv igjen senere.",409);
+      const [buffer] = await db.query(`SELECT match_id,event_ids_json,darts_json FROM ${p}scolia_visit_buffers WHERE kiosk_id=? FOR UPDATE`,[kiosk]);
+      if (buffer && String(buffer.match_id)!==match) throw new DomainValidationError("buffer_changed","Kastene tilhører en annen kamp.",409);
+      const [last] = await db.query(`SELECT id FROM ${p}scolia_events WHERE kiosk_id=? AND event_type IN ('THROW_DETECTED','TAKEOUT_STARTED','TAKEOUT_FINISHED') ORDER BY id DESC LIMIT 1 FOR UPDATE`,[kiosk]);
+      const version = JSON.stringify([match,last?.id,pending.map(e=>String(e.id)),buffer?.event_ids_json,buffer?.darts_json],(_,v)=>typeof v==="bigint"?String(v):v);
+      if (!expected) return { version, count: pending.length };
+      if (version!==expected) throw new DomainValidationError("changed_board","Nye kast registrert. Kontroller scoren igjen.",409);
+      const [busy] = await db.query(`SELECT id FROM ${p}scolia_commands WHERE kiosk_id=? AND command_type='RESET_PHASE' AND status IN ('queued','delivered','failed') LIMIT 1 FOR UPDATE`,[kiosk]);
+      if (busy) throw new DomainValidationError("reset_pending","Nullstilling pågår allerede.",409);
+      if (pending.length) await db.execute(`UPDATE ${p}scolia_events SET processing_status='ignored',processed_at=NOW(3),processing_started_at=NULL
+        WHERE kiosk_id=? AND match_id=? AND id IN (${pending.map(()=>"?").join(",")}) AND processing_status IN ('queued','failed','dead_letter')`,[kiosk,match,...pending.map(e=>String(e.id))]);
+      await db.execute(`DELETE FROM ${p}scolia_visit_buffers WHERE kiosk_id=? AND match_id=?`,[kiosk,match]);
+      const message = randomUUID();
+      await db.execute(`INSERT INTO ${p}scolia_commands (club_id,kiosk_id,command_type,message_id,status,priority) VALUES (?,?,'RESET_PHASE',?,'queued',100)`,[club,kiosk,message]);
+      await db.execute(`UPDATE ${p}scolia_board_runtime SET turn_locked_until_takeout=0, fallback_active=1, needs_reconciliation=1,last_reconciled_at=NOW(3) WHERE kiosk_id=?`,[kiosk]);
+      return { command: message };
     });
   }
 
