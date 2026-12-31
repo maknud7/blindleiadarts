@@ -57,5 +57,12 @@ jobs:
           cmp current.js before.js
           ftp "put after.mjs $file.elo-tmp
           rename $file.elo-tmp $file" || ftp "put after.mjs $file"
-          if ! curl -fsS --retry 3 "$base/$file?elo=$GITHUB_SHA" | cmp - after.mjs; then ftp "put before.js $file"; exit 1; fi
-          echo 'Verified production ELO asset'
+          ftp "get $file uploaded.js"
+          if cmp uploaded.js after.mjs; then
+            for i in {1..15}; do
+              sleep 4
+              if curl -fsS -H 'Cache-Control: no-cache' "$base/$file?elo=$GITHUB_SHA-$i" | cmp - after.mjs; then echo "Verified production ELO asset"; exit 0; fi
+            done
+          fi
+          ftp "put before.js $file"
+          exit 1
