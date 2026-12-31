@@ -1,4 +1,4 @@
-name: Romjul ELO PROD guarded job reconciliation
+name: Romjul ELO PROD read-only diagnostic
 
 on:
   push:
@@ -18,14 +18,12 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
         with:
-          ref: c5d1ab697221bfd382c28d01076d093e215de4b2
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm install --ignore-scripts --no-package-lock && npm run backend-v2:build
-      - name: Verify outputs before completing four jobs
-        working-directory: apps/backend-v2
+          php-version: '8.3'
+          extensions: mysqli
+          coverage: none
+      - name: Count completed matches, applied ELO and job states (SELECT only)
         env:
           DB_HOST: ${{ secrets.DB_HOST }}
           DB_PORT: ${{ secrets.DB_PORT }}
@@ -33,44 +31,40 @@ jobs:
           DB_USERNAME: ${{ secrets.DB_USERNAME }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
         run: |
-          node --input-type=module <<'NODE'
-          import mysql from 'mysql2/promise';
-          import {MySqlCanonicalEloLedger as Ledger} from './dist/mysql/canonical-elo-ledger.js';
-          import {MySqlTournamentEloProjection as Elo} from './dist/mysql/tournament-elo-projection.js';
-          import {MySqlLinearRankingProjection as Ranking} from './dist/mysql/linear-ranking-projection.js';
-          const env=process.env;
-          let db,stage='connection';
-          try{
-           db=await mysql.createConnection({host:env.DB_HOST,port:Number(env.DB_PORT||3306),database:env.DB_NAME,user:env.DB_USERNAME,password:env.DB_PASSWORD,dateStrings:true,supportBigNumbers:true,bigNumberStrings:true});
-           const query=async(q,p=[])=>(await db.execute(q,p))[0];
-           const sql={query,execute:query}, session={withConnection:f=>f(sql),withTransaction:f=>f(sql)};
-           await db.beginTransaction();
-           stage='guard';
-           const [t]=await query("SELECT id FROM bd_prod_tournaments WHERE id=32 AND name='Romjulsturnering' AND season_id=3 AND status='completed' AND elo_enabled=1 AND DATE(start_at)='2026-12-28' FOR UPDATE");
-           const jobs=await query("SELECT match_id FROM bd_prod_match_projection_jobs WHERE tournament_id=32 AND status='pending' AND attempts=0 ORDER BY match_id FOR UPDATE");
-           if(!t || jobs.map(j=>j.match_id).join()!= '959,964,967,968')throw Error();
-           const matches=await query("SELECT id FROM bd_prod_matches WHERE tournament_id=32 AND status='completed' FOR UPDATE");
-           if(matches.length!==24)throw Error();
-           const coverage=await query("SELECT IF(player_a_member_id>0 AND player_b_member_id>0,1,0) eligible,COUNT(*) total,COUNT(e.id) applied,GROUP_CONCAT(IF(e.id IS NULL,x.id,NULL)) missing FROM (SELECT  m.id, m.tournament_id, m.status, m.player_a_id, m.player_b_id, m.winner_player_id, t.club_id, t.season_id, t.start_at, t.elo_enabled, pa.display_name AS player_a_name, COALESCE(pa.member_id, ( SELECT CASE WHEN COUNT(DISTINCT pa2.member_id)=1 THEN MIN(pa2.member_id) ELSE NULL END FROM bd_prod_players pa2 WHERE pa2.club_id=t.club_id AND COALESCE(pa2.member_id,0)>0 AND LOWER(TRIM(pa2.display_name))=LOWER(TRIM(pa.display_name)) )) AS player_a_member_id, pb.display_name AS player_b_name, COALESCE(pb.member_id, ( SELECT CASE WHEN COUNT(DISTINCT pb2.member_id)=1 THEN MIN(pb2.member_id) ELSE NULL END FROM bd_prod_players pb2 WHERE pb2.club_id=t.club_id AND COALESCE(pb2.member_id,0)>0 AND LOWER(TRIM(pb2.display_name))=LOWER(TRIM(pb.display_name)) )) AS player_b_member_id FROM bd_prod_matches m INNER JOIN bd_prod_tournaments t ON t.id=m.tournament_id INNER JOIN bd_prod_players pa ON pa.id=m.player_a_id INNER JOIN bd_prod_players pb ON pb.id=m.player_b_id  WHERE m.tournament_id=32 AND m.status='completed') x LEFT JOIN bd_prod_elo_match_events e ON e.match_id=x.id AND e.status='applied' AND e.reverted_at IS NULL GROUP BY eligible");
-           if(!coverage.some(x=>+x.eligible===1&&+x.total===18&&+x.applied===18)||!coverage.some(x=>+x.eligible===0&&+x.total===6&&+x.applied===0))throw Error();
-           const results=async()=>JSON.stringify(await Promise.all([
-           query("SELECT match_id,winner_player_id,rating_a_after,rating_b_after FROM bd_prod_elo_match_events WHERE tournament_id=32 AND status='applied' ORDER BY match_id"),
-           query("SELECT player_id,points FROM bd_prod_season_ranking_events WHERE tournament_id=32 AND status='applied' ORDER BY player_id"),
-           query("SELECT player_id,elo_after,rank_after,matches_after FROM bd_prod_tournament_elo_snapshots WHERE tournament_id=32 ORDER BY player_id")]));
-           const before=await results();
-           await query("SAVEPOINT verify_projection");
-           stage='ledger';
-           const first=await new Ledger(session,'bd_prod_',undefined,'32').reconcileDeferredTournament();
-           if(!first)throw Error();
-           stage='snapshots';await new Elo(session,'bd_prod_').syncTournamentElo(first,true);
-           stage='ranking';await new Ranking(session,'bd_prod_').reconcileLinearRanking(first);
-           stage='compare';const same=before===await results();
-           await query("ROLLBACK TO SAVEPOINT verify_projection");
-           if(!same)throw Error();
-           stage='close';
-           const u=await query("UPDATE bd_prod_match_projection_jobs SET status='completed',last_error=NULL WHERE tournament_id=32 AND status='pending' AND attempts=0 AND match_id IN (959,964,967,968)");
-           if(u.affectedRows!==4)throw Error();
-           await db.commit();
-           console.log("Verified unchanged ratings and points; completed jobs",u.affectedRows);
-          }catch(e){if(db)await db.rollback();console.error("Stopped at",stage,e.code||"guard");process.exitCode=1}finally{if(db)await db.end()}
-          NODE
+          php <<'PHP'
+          <?php
+          declare(strict_types=1);
+          
+          // Read-only, non-PII diagnostic. Run via the scoped GitHub Actions job; do not print credentials.
+          mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+          foreach (['DB_HOST', 'DB_NAME', 'DB_USERNAME', 'DB_PASSWORD'] as $name) {
+              if (!getenv($name)) {
+                  fwrite(STDERR, "Missing database configuration.\n");
+                  exit(2);
+              }
+          }
+          $stage = 'connect';
+          try {
+              $db = new mysqli(
+                  (string) getenv('DB_HOST'),
+                  (string) getenv('DB_USERNAME'),
+                  (string) getenv('DB_PASSWORD'),
+                  (string) getenv('DB_NAME'),
+                  (int) (getenv('DB_PORT') ?: 3306)
+              );
+              $db->set_charset('utf8mb4');
+              $db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY);
+              $filter="t.name LIKE 'Romjulsturnering%' AND t.start_at >= '2026-12-27' AND t.start_at < '2026-12-30'";
+              foreach ([
+                "SELECT COUNT(DISTINCT IF(player_a_member_id IS NULL,player_a_id,NULL)) a,COUNT(DISTINCT IF(player_b_member_id IS NULL,player_b_id,NULL)) b,COUNT(DISTINCT CASE WHEN player_a_member_id IS NULL THEN player_a_id WHEN player_b_member_id IS NULL THEN player_b_id END) unresolved FROM (SELECT  m.id, m.tournament_id, m.status, m.player_a_id, m.player_b_id, m.winner_player_id, t.club_id, t.season_id, t.start_at, t.elo_enabled, pa.display_name AS player_a_name, COALESCE(pa.member_id, ( SELECT CASE WHEN COUNT(DISTINCT pa2.member_id)=1 THEN MIN(pa2.member_id) ELSE NULL END FROM bd_prod_players pa2 WHERE pa2.club_id=t.club_id AND COALESCE(pa2.member_id,0)>0 AND LOWER(TRIM(pa2.display_name))=LOWER(TRIM(pa.display_name)) )) AS player_a_member_id, pb.display_name AS player_b_name, COALESCE(pb.member_id, ( SELECT CASE WHEN COUNT(DISTINCT pb2.member_id)=1 THEN MIN(pb2.member_id) ELSE NULL END FROM bd_prod_players pb2 WHERE pb2.club_id=t.club_id AND COALESCE(pb2.member_id,0)>0 AND LOWER(TRIM(pb2.display_name))=LOWER(TRIM(pb.display_name)) )) AS player_b_member_id FROM bd_prod_matches m INNER JOIN bd_prod_tournaments t ON t.id=m.tournament_id INNER JOIN bd_prod_players pa ON pa.id=m.player_a_id INNER JOIN bd_prod_players pb ON pb.id=m.player_b_id  WHERE m.tournament_id=32 AND m.status='completed') x",
+                "SELECT COUNT(DISTINCT r.player_id) ranked,COUNT(DISTINCT CASE WHEN s.captured_end_at IS NOT NULL THEN r.player_id END) captured FROM bd_prod_season_ranking_events r LEFT JOIN bd_prod_tournament_elo_snapshots s ON s.tournament_id=r.tournament_id AND s.player_id=r.player_id WHERE r.tournament_id=32 AND r.status='applied' AND r.reverted_at IS NULL",
+                "SELECT COUNT(*) checked FROM bd_prod_elo_match_events e JOIN bd_prod_matches m ON e.match_id=m.id WHERE m.tournament_id=32 AND e.status='applied' AND e.reverted_at IS NULL AND e.winner_player_id=m.winner_player_id AND e.rating_a_after IS NOT NULL AND e.rating_b_after IS NOT NULL",
+                "SELECT IF(player_a_member_id>0 AND player_b_member_id>0,1,0) eligible,COUNT(*) total,COUNT(e.id) applied,GROUP_CONCAT(IF(e.id IS NULL,x.id,NULL)) missing FROM (SELECT  m.id, m.tournament_id, m.status, m.player_a_id, m.player_b_id, m.winner_player_id, t.club_id, t.season_id, t.start_at, t.elo_enabled, pa.display_name AS player_a_name, COALESCE(pa.member_id, ( SELECT CASE WHEN COUNT(DISTINCT pa2.member_id)=1 THEN MIN(pa2.member_id) ELSE NULL END FROM bd_prod_players pa2 WHERE pa2.club_id=t.club_id AND COALESCE(pa2.member_id,0)>0 AND LOWER(TRIM(pa2.display_name))=LOWER(TRIM(pa.display_name)) )) AS player_a_member_id, pb.display_name AS player_b_name, COALESCE(pb.member_id, ( SELECT CASE WHEN COUNT(DISTINCT pb2.member_id)=1 THEN MIN(pb2.member_id) ELSE NULL END FROM bd_prod_players pb2 WHERE pb2.club_id=t.club_id AND COALESCE(pb2.member_id,0)>0 AND LOWER(TRIM(pb2.display_name))=LOWER(TRIM(pb.display_name)) )) AS player_b_member_id FROM bd_prod_matches m INNER JOIN bd_prod_tournaments t ON t.id=m.tournament_id INNER JOIN bd_prod_players pa ON pa.id=m.player_a_id INNER JOIN bd_prod_players pb ON pb.id=m.player_b_id  WHERE m.tournament_id=32 AND m.status='completed') x LEFT JOIN bd_prod_elo_match_events e ON e.match_id=x.id AND e.status='applied' AND e.reverted_at IS NULL GROUP BY eligible",
+                "SELECT (SELECT COUNT(*) FROM bd_prod_season_ranking_events WHERE tournament_id=32) season_rows,(SELECT COUNT(*) FROM bd_prod_tournament_elo_snapshots WHERE tournament_id=32) snapshots",
+                "SELECT COUNT(*) active FROM bd_prod_matches m JOIN bd_prod_kiosks k ON k.id=m.kiosk_id WHERE m.status IN ('assigned','in_progress') AND k.last_seen_at>=NOW()-INTERVAL 60 SECOND",
+                "SELECT t.id,t.start_at,t.status,t.elo_enabled,m.status match_status,COUNT(DISTINCT m.id) matches_total,COUNT(DISTINCT CASE WHEN e.status='applied' AND e.reverted_at IS NULL THEN m.id END) applied,MAX(e.applied_at) last_applied FROM bd_prod_tournaments t JOIN bd_prod_matches m ON m.tournament_id=t.id LEFT JOIN bd_prod_elo_match_events e ON e.match_id=m.id AND e.tournament_id=t.id WHERE $filter GROUP BY t.id,t.start_at,t.status,t.elo_enabled,m.status",
+                "SELECT t.id,j.status,COUNT(j.match_id) jobs,MAX(j.updated_at) updated FROM bd_prod_tournaments t LEFT JOIN bd_prod_match_projection_jobs j ON t.id=j.tournament_id WHERE $filter GROUP BY t.id,j.status"
+              ] as $sql) echo 'ROMJUL '.json_encode($db->query($sql)->fetch_all(MYSQLI_ASSOC))."\n";
+              $db->rollback();
+          } catch(Throwable $e){echo "Check failed ".$e->getCode();exit(1);}
+          PHP
