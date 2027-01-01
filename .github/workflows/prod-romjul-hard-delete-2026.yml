@@ -1,0 +1,90 @@
+name: One-time PROD hard delete Romjulsturnering 2026
+on:
+  push:
+    branches: [develop]
+    paths:
+      - '.github/workflows/prod-romjul-hard-delete-2026.yml'
+permissions:
+  contents: read
+concurrency:
+  group: prod-romjul-hard-delete-2026
+  cancel-in-progress: false
+jobs:
+  hard-delete:
+    if: github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mysqli
+          coverage: none
+      - name: Identify exactly one completed canonical tournament in PROD
+        id: target
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          php <<'PHP'
+          <?php
+          mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+          $db = new mysqli(getenv('DB_HOST'), getenv('DB_USERNAME'), getenv('DB_PASSWORD'), getenv('DB_NAME'), (int)getenv('DB_PORT'));
+          $db->set_charset('utf8mb4');
+          $db->query('SET SESSION TRANSACTION READ ONLY');
+          $rows = $db->query("SELECT t.id, t.name, t.club_id, t.start_at, t.status, t.provider_system, c.name AS club_name
+            FROM bd_prod_tournaments t JOIN bd_prod_clubs c ON c.id=t.club_id
+            WHERE LOWER(c.name) LIKE '%blindleia%'
+              AND LOWER(t.name) LIKE 'romjulsturnering%'
+              AND t.start_at >= '2026-12-28 00:00:00'
+              AND t.start_at < '2026-12-29 00:00:00'
+              AND t.status='completed' AND t.provider_system='local'")->fetch_all(MYSQLI_ASSOC);
+          if (count($rows)!==1) { fwrite(STDERR, 'Refusing deletion: expected exactly one matching completed local tournament; found '.count($rows).PHP_EOL); exit(1); }
+          $t=$rows[0];
+          echo 'PROD_TARGET '.json_encode($t, JSON_UNESCAPED_UNICODE).PHP_EOL;
+          file_put_contents(getenv('GITHUB_OUTPUT'), 'id='.(int)$t['id'].PHP_EOL.'club_id='.(int)$t['club_id'].PHP_EOL, FILE_APPEND);
+          PHP
+      - name: Validate and permanently delete via existing admin API
+        env:
+          PROD_ADMIN_BEARER_TOKEN: ${{ secrets.PROD_ADMIN_BEARER_TOKEN }}
+          TARGET_ID: ${{ steps.target.outputs.id }}
+          TARGET_CLUB_ID: ${{ steps.target.outputs.club_id }}
+          PROD_BASE_URL: https://blindleiadarts.ingenting.org
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${PROD_ADMIN_BEARER_TOKEN:-}"
+          [[ "$TARGET_ID" =~ ^[1-9][0-9]*$ && "$TARGET_CLUB_ID" =~ ^[1-9][0-9]*$ ]]
+          endpoint="$PROD_BASE_URL/api/v1/tournaments/$TARGET_ID"
+          detail="$(curl -fsS --connect-timeout 10 --max-time 60 "$endpoint?cb=$RANDOM")"
+          jq -e --arg id "$TARGET_ID" --arg club "$TARGET_CLUB_ID" '
+            .ok==true and ((.data.tournament.id|tostring)==$id)
+            and ((.data.tournament.club_id|tostring)==$club)
+            and (.data.tournament.name|ascii_downcase|startswith("romjulsturnering"))
+            and (.data.tournament.club_name|ascii_downcase|contains("blindleia"))
+            and (.data.tournament.start_at|startswith("2026-12-28"))
+            and .data.tournament.status=="completed"
+            and .data.tournament.provider_system=="local"
+          ' <<<"$detail" >/dev/null
+          echo "Validated tournament $TARGET_ID in club $TARGET_CLUB_ID"
+          status="$(curl -sS --connect-timeout 10 --max-time 180 -X DELETE -H "Authorization: Bearer $PROD_ADMIN_BEARER_TOKEN" -H 'Content-Type: application/json' --data '{"confirm_delete":true}' -o /tmp/delete-response.json -w '%{http_code}' "$endpoint/hard-delete")"
+          echo "Hard delete HTTP status: $status"
+          jq -c '{ok, data: (.data|if type=="object" then {tournament_id,matches,deleted_rows} else null end), error: (.error|if type=="object" then {code,message} else null end)}' /tmp/delete-response.json
+          [[ "$status" == 200 ]]
+          jq -e --arg id "$TARGET_ID" '.ok==true and ((.data.tournament_id|tostring)==$id)' /tmp/delete-response.json >/dev/null
+          for attempt in $(seq 1 10); do
+            readback="$(curl -sS --connect-timeout 10 --max-time 30 -o /tmp/readback.json -w '%{http_code}' "$endpoint?cb=$RANDOM")"
+            if [[ "$readback" == 404 ]] && jq -e '.ok==false' /tmp/readback.json >/dev/null; then
+              echo "PROD_HARD_DELETE_VERIFIED=yes tournament_id=$TARGET_ID"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo 'Deletion readback not verified' >&2
+          exit 1
