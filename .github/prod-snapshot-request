@@ -1,2 +1,3 @@
 create_fresh_prod_snapshot=YES
-purpose=live_checkin_reconnect_release_61d9e6fb_20261229
+purpose=scolia_tournament_ownership_20270101
+candidate_sha=59ddf579e8bcc6d5f739307e2f688614fcb1778b
