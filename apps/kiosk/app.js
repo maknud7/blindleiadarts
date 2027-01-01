@@ -625,8 +625,9 @@ function renderVisitQueueStatus() {
     overlayBadge.title = text;
     overlayBadge.setAttribute("aria-label", text || "Lagringsstatus");
   }
+  if (!el.settingsDialog.classList.contains("hidden")) renderSettings();
   const details = document.getElementById("queueStatusDetails");
-  if (details) details.textContent = text;
+  if (details && text) details.textContent = text;
   const blocked = state.visitFinalPending || state.visitQueueConflict || state.visitStorageFailed;
   document.querySelectorAll('[data-key], [data-number], [data-special], [data-multiplier]').forEach(button => { button.disabled = blocked; });
   el.dartSubmitButton.disabled = blocked || state.matchStartPending;
@@ -994,54 +995,120 @@ async function startLive() {
   } catch { startPolling(); }
 }
 
-function renderSettings() {
-  const kiosk = currentKiosk();
-  const unpairedStatus = isKioskTestMode()
-    ? "Testmodus · velg skive"
-    : (state.pairingRequestCode ? `Venter på pairingkode ${escapeHtml(state.pairingRequestCode)}` : "Ikke satt opp");
-  el.settingsMeta.innerHTML = kiosk
-    ? `<div><span>Klubb</span><strong>${escapeHtml(kiosk.club?.name || "—")}</strong></div><div><span>Board</span><strong>${escapeHtml(kiosk.name || kiosk.code)}</strong></div><div><span>Scoring</span><strong>${kiosk.scoring_mode === "scolia" ? "Scolia" : "Manuell"}</strong></div><div><span>Enhet</span><strong>${escapeHtml(kiosk.paired_device_name || "Dette nettbrettet")}</strong></div>`
-    : `<div><span>Status</span><strong>${unpairedStatus}</strong></div>`;
-  if (state.visitQueueError || state.visitQueue.length) {
-    const row = document.createElement("div");
-    const label = document.createElement("span");
-    label.textContent = "Lagringsstatus";
-    const value = document.createElement("strong");
-    value.id = "queueStatusDetails";
-    value.textContent = state.visitQueueConflict || state.visitStorageFailed ? state.visitQueueError : `${state.visitQueue.length} kast i lokal kø · automatisk synkronisering`;
-    row.append(label,value);
-    el.settingsMeta.append(row);
-  }
-  if (kiosk?.scoring_mode === "scolia" && window.bdScoliaModeControl) {
-    const row = document.createElement("div");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "ghost-button";
-    const mode = window.bdScoliaModeControl();
-    button.textContent = mode.fallback ? "Bruk Scolia igjen" : "Tving manuell scoring";
-    button.disabled = state.mutating || hasPendingVisits() || mode.busy || (mode.fallback && !mode.available);
-    button.addEventListener("click", () => mode.change());
-    row.append(button);
-    el.settingsMeta.append(row);
-    if (window.bdBoardRecovery && currentMatch()?.status === "in_progress") {
-      const recovery = window.bdBoardRecovery();
-      const info = document.createElement("p");
-      info.id = "bdBoardStatus";
-      info.textContent = recovery.summary;
-      const reset = document.createElement("button");
-      reset.type = "button"; reset.className = "ghost-button";
-      reset.textContent = "Nullstill Scolia";
-      reset.style.cssText = "min-height:48px;width:100%;font-weight:800";
-      reset.disabled = mode.busy || visitInputBlocked() || hasPendingVisits() || !!state.scoliaInput.pending.length;
-      reset.addEventListener("click", recovery.reset);
-      el.settingsMeta.append(info,reset);
-    }
-  }
-  el.unpairButton.classList.toggle("hidden", !state.kioskCode);
+function setupSettings() {
+  const box = el.settingsDialog;
+  const style = document.createElement("style");
+  style.textContent = `
+    #settingsDialog {width:min(94vw,540px);max-height:90vh;max-height:90dvh;overflow:auto;overscroll-behavior:contain;background:#fff;color:#103154;padding:20px;box-sizing:border-box;border-radius:22px}
+    #settingsDialog .dialog-head {position:sticky;top:-20px;background:white;z-index:2;padding:12px 0;margin:0}
+    #settingsDialog .menu-group {border-top:1px solid #dce6ef;padding:13px 0;display:grid;gap:9px}
+    #settingsDialog [hidden],#settingsDialog #unpairButton {display:none!important}
+    #settingsDialog button {min-height:52px;font-size:17px;border-radius:13px;white-space:normal}
+    #settingsDialog .menu-group button {width:100%;margin:0}
+    #settingsDialog button:disabled {opacity:.52}
+    #settingsDialog .menu-label {font-size:13px;font-weight:800;text-transform:uppercase;letter-spacing:.09em;color:#48647e}
+    #settingsDialog summary {padding:14px 0;font-size:17px;font-weight:700;cursor:pointer}
+    #settingsDialog .menu-note {color:#4b6178;font-size:15px;line-height:1.4;margin:0;overflow-wrap:anywhere}
+    #settingsDialog #boardReset {background:#175792;color:white;border:0;font-weight:750}
+    #settingsDialog #menuStatus {font-size:19px;font-weight:750}
+    #settingsDialog #menuStatus[data-live="true"] {color:#08764e}
+    #settingsDialog .settings-actions {display:grid;grid-template-columns:1fr;gap:10px}
+    #settingsDialog #resetTerminalButton {order:10}
+    #settingsDialog #terminalRefreshHelp {display:none}
+    #settingsDialog #queueList {max-height:140px;overflow:auto;padding-left:25px}
+    #settingsDialog #bdBoardStatus {grid-column:1/-1;overflow-wrap:anywhere}
+  `;
+  document.head.append(style);
+  const main = document.createElement("div");
+  main.innerHTML = `
+    <div class="menu-group" id="menuScoring">
+      <span class="menu-label">Scoring</span>
+      <div id="menuStatus"></div>
+      <button type="button" id="boardReset">Nullstill Scolia</button>
+      <button type="button" class="ghost-button" id="modeChange"></button>
+      <p class="menu-note" id="modeReason"></p>
+    </div>
+    <div class="menu-group" id="menuMatch">
+      <span class="menu-label">Kamp</span>
+      <button type="button" class="ghost-button" id="matchSync">Synkroniser kamp på nytt</button>
+      <details id="menuQueue"><summary id="queueSummary"></summary><p class="menu-note" id="queueStatusDetails"></p><ol id="queueList"></ol></details>
+    </div>
+    <div class="menu-group" id="menuDevice">
+      <span class="menu-label">Enhet</span>
+      <p class="menu-note">Henter siste versjon og beholder koblingen til skiva.</p>
+      <p class="menu-note" id="menuReason"></p>
+    </div>
+    <details id="menuAdvanced"><summary>Avansert</summary></details>`;
+  el.settingsMeta.before(main);
+  const get = id => main.querySelector("#" + id);
+  get("menuAdvanced").append(el.settingsMeta, box.querySelector(".settings-actions"));
+  get("boardReset").onclick = () => window.bdBoardRecovery?.().reset();
+  get("modeChange").onclick = () => window.bdScoliaModeControl?.().change();
+  get("matchSync").onclick = async () => {
+    if (get("matchSync").disabled) return;
+    get("matchSync").disabled = true;
+    try { await loadState(); if (state.kioskCode && !hasPendingVisits()) showToast("Kampstatus hentet."); }
+    catch (error) { showToast(error.message); }
+    finally { renderSettings(); }
+  };
+  el.resetTerminalButton.textContent = "Fjern kobling og nullstill terminal";
+  el.unpairButton.hidden = true;
 }
-function openSettings() { renderSettings(); el.settingsOverlay.classList.remove("hidden"); el.settingsDialog.classList.remove("hidden"); }
+
+function renderSettings() {
+  if (!document.getElementById("menuAdvanced")) setupSettings();
+  const get = id => document.getElementById(id);
+  const kiosk = currentKiosk(), match = currentMatch();
+  const mode = kiosk?.scoring_mode === "scolia" ? window.bdScoliaModeControl?.() : null;
+  const recovery = mode && match?.status === "in_progress" ? window.bdBoardRecovery?.() : null;
+  const pending = hasPendingVisits();
+  const reason = pending ? "Vent til alle kast er lagret. Se ventende kast under Kamp." :
+    visitInputBlocked() || mode?.busy ? "Vent til pågående registrering er ferdig." : "";
+  const resetBlocked = !!state.scoliaInput.pending.length;
+  const offline = mode?.fallback && !mode.available;
+  el.settingsDialog.querySelector("h3").textContent = kiosk?.name || "Innstillinger";
+  get("menuScoring").hidden = !kiosk;
+  get("menuStatus").textContent = !mode ? (kiosk?.scoring_mode === "scolia" ? "Henter Scolia-status …" : "Manuell scoring") :
+    mode.fallback ? "Manuell scoring" : mode.available ? "Scolia tilkoblet" : "Scolia uten kontakt";
+  get("menuStatus").dataset.live = String(!!mode?.available && !mode.fallback);
+  get("boardReset").hidden = !recovery;
+  get("boardReset").disabled = !!reason || resetBlocked;
+  get("modeChange").hidden = !mode;
+  get("modeChange").textContent = mode?.fallback ? "Bruk Scolia igjen" : "Bytt til manuell scoring";
+  get("modeChange").disabled = !!reason || !!offline;
+  const hint = get("modeReason");
+  hint.textContent = reason ? "" : [offline ? "Venter på kontakt med Scolia." : "", recovery && resetBlocked ? "Vent til pilene er bekreftet før nullstilling." : ""].filter(Boolean).join(" ");
+  hint.hidden = !hint.textContent;
+  get("menuMatch").hidden = !match && !pending;
+  get("matchSync").hidden = !match;
+  get("matchSync").disabled = !!reason || !state.kioskCode;
+  get("queueSummary").textContent = "Ventende kast (" + state.visitQueue.length + ")";
+  get("queueStatusDetails").textContent = state.visitQueueError || (pending ? "Lagrer kast …" : "Alle kast er lagret.");
+  get("queueList").replaceChildren(...state.visitQueue.map(item => {
+    const li = document.createElement("li");
+    const visit = item.expected?.snapshot?.match?.recent_visits?.[0];
+    li.textContent = [visit?.player_name, (item.body.score ?? visit?.score ?? "–") + " poeng"].filter(Boolean).join(" · ");
+    return li;
+  }));
+  get("menuReason").textContent = reason;
+  get("menuReason").hidden = !reason;
+  if (document.readyState !== "loading" && el.refreshButton.parentElement !== get("menuDevice")) get("menuDevice").append(el.refreshButton);
+  el.refreshButton.disabled = !!reason || el.refreshButton.dataset.refreshing === "1";
+  el.resetTerminalButton.disabled = !!reason;
+  el.settingsMeta.innerHTML = kiosk
+    ? `<div><span>Klubb</span><strong>${escapeHtml(kiosk.club?.name || "—")}</strong></div><div><span>Enhet</span><strong>${escapeHtml(kiosk.paired_device_name || "Dette nettbrettet")}</strong></div>`
+    : "<div><span>Status</span><strong>Ikke koblet til skive</strong></div>";
+  if (recovery) {
+    const info = document.createElement("p");
+    info.id = "bdBoardStatus";
+    info.textContent = recovery.summary;
+    el.settingsMeta.append(info);
+  }
+}
+function openSettings() { renderSettings(); document.getElementById("menuAdvanced").open = false; document.getElementById("menuQueue").open = false; el.settingsDialog.scrollTop = 0; el.settingsOverlay.classList.remove("hidden"); el.settingsDialog.classList.remove("hidden"); }
 function closeSettings() { el.settingsOverlay.classList.add("hidden"); el.settingsDialog.classList.add("hidden"); }
 async function resetTerminal() {
+  if (!window.confirm("Fjerne koblingen til skiva og nullstille terminalen? Nettbrettet må kobles til på nytt.")) return;
   if (hasPendingVisits()) { showToast("Bekreft ventende kast før terminalen nullstilles."); return; }
   if (isKioskTestMode()) {
     if (state.kioskCode) {
@@ -1063,7 +1130,7 @@ async function resetTerminal() {
   await ensurePairingRequest();
   render();
   startPolling();
-  showToast("Terminalen er nullstilt. Ny pairingkode er laget.");
+  showToast("Terminalen er nullstilt. Ny koblingskode er laget.");
 }
 
 function renderNumberGrid() { el.numberGrid.innerHTML = Array.from({ length: 20 }, (_, i) => 20 - i).map((value) => `<button type="button" data-number="${value}">${value}</button>`).join(""); }
