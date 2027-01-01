@@ -52,3 +52,41 @@ jobs:
            print(p.eval_on_selector('#settingsDialog','e=>[e.clientWidth,e.scrollWidth,e.clientHeight,e.scrollHeight]'))
            print('OK')
           PY
+      - name: Publish verified kiosk menu
+        if: github.event.head_commit.message == 'Publish checked kiosk settings 20270101'
+        env:
+          HOST: ${{ secrets.SFTP_HOST }}
+          USERNAME: ${{ secrets.SFTP_USERNAME }}
+          SSHPASS: ${{ secrets.SFTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          command -v sshpass || (sudo apt-get update && sudo apt-get install -y sshpass)
+          git show HEAD:apps/kiosk/app.js > new.js
+          test "$(git hash-object new.js)" = 1f2105922f4bad35d4e42d13cf18af2e526abd74
+          test "$(git hash-object /tmp/app.js)" = aa351e7b75af4b541f2fff706fc9e2d5aa0652a3
+          test "$(git hash-object /tmp/index.html)" = 1d217e24df81758a02a4172dac2d93d0256ce77d
+          sed 's@app.js?v=20261231-fast-preview-01@app.js?v=20270101-settings-01@' /tmp/index.html > new.html
+          grep -q 'app.js?v=20270101-settings-01' new.html
+          ftp(){ sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=accept-new -b - "$USERNAME@$HOST" <<< "cd /www/blindleiadarts/prod/kiosk
+          $1"; }
+          ftp "get app.js backup.js
+          get index.html backup.html"
+          cmp backup.js /tmp/app.js
+          cmp backup.html /tmp/index.html
+          rollback(){ ftp "put backup.js app.js
+          put backup.html index.html"; }
+          trap rollback ERR
+          ftp "put new.js app.js.menu
+          rename app.js.menu app.js
+          put new.html index.html.menu
+          rename index.html.menu index.html"
+          for i in {1..12}; do
+            sleep 5
+            root=https://blindleiadarts.ingenting.org/kiosk
+            if curl -fsS "$root/app.js?v=20270101-settings-01&check=$i" | cmp - new.js && curl -fsS "$root/?menu=$GITHUB_SHA-$i" | cmp - new.html; then
+              trap - ERR
+              echo "Kiosk settings verified in production"
+              exit 0
+            fi
+          done
+          false
