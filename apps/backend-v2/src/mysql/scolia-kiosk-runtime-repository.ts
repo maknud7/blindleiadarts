@@ -1,4 +1,5 @@
 import { DomainValidationError } from "../domain/errors.js";
+import { activeTournamentBoardSql } from "./scolia-tournament-demand.js";
 import type { MySqlSessionProvider, QueryResultRow, SqlExecutor, TablePrefix } from "./contracts.js";
 
 interface TestLeaseContext {
@@ -135,7 +136,8 @@ export class MySqlScoliaKioskRuntimeRepository {
       const physicalRows = await db.query<QueryResultRow>(
         `SELECT k.id,k.club_id,k.code,k.name,k.board_number,k.scoring_mode,c.slug AS club_slug,
                 s.serial_number,s.mode,s.auto_fallback_to_manual,
-                cs.enabled AS club_scolia_enabled,cs.access_token
+                cs.enabled AS club_scolia_enabled,cs.access_token,
+                ${activeTournamentBoardSql(this.hardwarePrefix)} AS tournament_demand
            FROM \`${this.hardwarePrefix}kiosks\` k
            INNER JOIN \`${this.hardwarePrefix}clubs\` c ON c.id=k.club_id
            LEFT JOIN \`${this.hardwarePrefix}scolia_board_settings\` s ON s.kiosk_id=k.id
@@ -172,7 +174,7 @@ export class MySqlScoliaKioskRuntimeRepository {
         );
       }
 
-      // TEST must never steal a board that PROD has already reserved for a match.
+      // TEST must never steal a board selected for a started PROD tournament or reserved for a match.
       // An assigned match is treated as a reservation even before physical scoring starts.
       const busyMatches = await db.query<QueryResultRow>(
         `SELECT id,status FROM \`${this.hardwarePrefix}matches\`
@@ -180,10 +182,10 @@ export class MySqlScoliaKioskRuntimeRepository {
           ORDER BY FIELD(status,'in_progress','assigned'),id LIMIT 1`,
         [context.physicalKioskId],
       );
-      if (busyMatches[0]) {
+      if (numberValue(physical.tournament_demand) === 1 || busyMatches[0]) {
         throw new DomainValidationError(
           "scolia_physical_board_in_use",
-          "Den fysiske Scolia-skiva er reservert av en PROD-kamp og kan ikke tas over av TEST.",
+          "Den fysiske Scolia-skiva er reservert av en PROD-turnering eller kamp og kan ikke tas over av TEST.",
           409,
         );
       }
@@ -272,7 +274,9 @@ export class MySqlScoliaKioskRuntimeRepository {
       const updated = await db.execute(
         `UPDATE \`${this.hardwarePrefix}scolia_test_leases\`
             SET heartbeat_at=NOW(3),expires_at=DATE_ADD(NOW(3),INTERVAL 3 MINUTE)
-          WHERE physical_kiosk_id=? AND test_kiosk_id=? AND expires_at>NOW(3)`,
+          WHERE physical_kiosk_id=? AND test_kiosk_id=? AND expires_at>NOW(3)
+            AND NOT EXISTS (SELECT 1 FROM \`${this.hardwarePrefix}kiosks\` k
+              WHERE k.id=\`${this.hardwarePrefix}scolia_test_leases\`.physical_kiosk_id AND ${activeTournamentBoardSql(this.hardwarePrefix)})`,
         [context.physicalKioskId, context.testKioskId],
       );
       if (updated.affectedRows < 1) {

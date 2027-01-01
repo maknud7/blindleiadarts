@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { DomainValidationError } from "../domain/errors.js";
 import type { MySqlSessionProvider, QueryResultRow, SqlExecutor, TablePrefix } from "./contracts.js";
+import { activeTournamentBoardSql } from "./scolia-tournament-demand.js";
 
 export class MySqlScoliaAdminRepository {
   constructor(
@@ -331,9 +332,16 @@ export class MySqlScoliaAdminRepository {
   private async getBoardSettingsWith(db: SqlExecutor, environmentClubId: string, kioskId: string): Promise<Record<string, unknown> | null> {
     const resolved = await this.resolvePhysicalBoardWith(db, environmentClubId, kioskId);
     if (!resolved) return null;
+    const testPrefix = (this.runtimePrefix !== this.hardwarePrefix
+      ? this.runtimePrefix
+      : this.hardwarePrefix.endsWith("prod_") ? `${this.hardwarePrefix.slice(0, -5)}test_` : this.runtimePrefix) as TablePrefix;
     const rows = await db.query<QueryResultRow>(
       `SELECT k.id,k.club_id,k.code,k.name,k.board_number,k.scoring_mode,k.is_active,
-              s.serial_number,s.mode,s.auto_fallback_to_manual,s.force_connect_override,s.forward_messages_override
+              s.serial_number,s.mode,s.auto_fallback_to_manual,s.force_connect_override,s.forward_messages_override,
+              ${activeTournamentBoardSql(this.hardwarePrefix)} AS tournament_demand,
+              EXISTS(SELECT 1 FROM \`${this.hardwarePrefix}scolia_test_leases\` l
+                INNER JOIN \`${testPrefix}kiosks\` tk ON tk.id=l.test_kiosk_id AND tk.source_kiosk_id=k.id AND tk.is_active=1
+                WHERE l.physical_kiosk_id=k.id AND l.expires_at>NOW(3)) AS test_lease_active
          FROM \`${this.hardwarePrefix}kiosks\` k
          LEFT JOIN \`${this.hardwarePrefix}scolia_board_settings\` s ON s.kiosk_id=k.id
         WHERE k.club_id=? AND k.id=? LIMIT 1`,
@@ -356,6 +364,10 @@ export class MySqlScoliaAdminRepository {
     const serial = stringValue(row.serial_number);
     const isScolia = stringValue(row.scoring_mode).toLowerCase() === "scolia" && serial !== "";
     const bridgeAttached = isScolia && mode === "live";
+    const tournamentDemand = numberValue(row.tournament_demand) === 1;
+    const testLeaseActive = numberValue(row.test_lease_active) === 1;
+    const bridgeUsage = !isScolia ? "unconfigured" : !bridgeAttached ? "manual_disabled"
+      : tournamentDemand ? "tournament" : testLeaseActive ? "test" : "idle";
     return {
       ...publicRow(row),
       ...publicRow(runtime),
@@ -368,7 +380,10 @@ export class MySqlScoliaAdminRepository {
       is_scolia: isScolia,
       bridge_attached: bridgeAttached,
       bridge_released: isScolia && !bridgeAttached,
-      direct_scolia_ready: isScolia && !bridgeAttached,
+      direct_scolia_ready: isScolia && (!bridgeAttached || bridgeUsage === "idle"),
+      bridge_usage: bridgeUsage,
+      tournament_demand: tournamentDemand,
+      test_lease_active: testLeaseActive,
       can_change_bridge: this.runtimePrefix === this.hardwarePrefix,
       release_effective_within_seconds: 12,
       auto_fallback_to_manual: row.auto_fallback_to_manual == null ? 1 : numberValue(row.auto_fallback_to_manual),

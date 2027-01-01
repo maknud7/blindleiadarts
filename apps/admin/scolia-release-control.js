@@ -49,6 +49,7 @@ function ensureStyles() {
   style.id = "scoliaReleaseControlStyles";
   style.textContent = `
     .scolia-release-quick{white-space:nowrap}
+    .scolia-bridge-quick-status{flex-basis:100%;font-size:13px;color:var(--muted)}
     .scolia-release-quick[data-released="1"]{font-weight:800}
     .scolia-bridge-control-status{margin-top:7px;padding-top:8px;border-top:1px solid var(--line);display:grid;gap:3px}
     .scolia-bridge-control-status strong{color:var(--text)}
@@ -66,17 +67,28 @@ function editorMessage(text, tone = "good") {
   if (message.textContent !== text) message.textContent = text;
 }
 
+function usageCopy(state) {
+  switch (state.bridge_usage) {
+    case "idle": return { label: "Ledig til trening", detail: "Skiva kan brukes direkte i Scolia når ingen startet turnering reserverer skiva. Blindleia kobler til automatisk ved turneringsstart." };
+    case "tournament": return { label: "Reservert av Blindleia", detail: "Skiva er reservert under turneringen, også mellom kampene." };
+    case "test": return { label: "Reservert av TEST", detail: "Skiva er reservert til testing." };
+    case "manual_disabled": return { label: "Automatisk tilkobling av", detail: "Skiva kan brukes direkte i Scolia. Serienummer og skiveoppsett er beholdt. Aktiver igjen før Blindleia skal bruke skiva." };
+    case "unconfigured": return { label: "Scolia ikke konfigurert", detail: "Fullfør skiveoppsettet før Blindleia kan bruke Scolia." };
+    default: return { label: state.bridge_released ? "Frikoblet fra Blindleia" : "Blindleia kan bruke Scolia", detail: "Se skivedetaljer for tilkoblingsstatus." };
+  }
+}
+
 function actionCopy(state) {
   if (state.bridge_released) {
     return {
-      label: "Koble til Blindleia",
+      label: state.tournament_demand ? "Koble til Blindleia" : "Aktiver automatisk tilkobling",
       confirm: "Koble Scolia-skiva tilbake til Blindleia? Blindleia kan da bruke skiva automatisk når den trengs.",
       attached: true,
     };
   }
   return {
-    label: "Frikoble Scolia",
-    confirm: "Frikoble Scolia fra Blindleia? Blindleia lukker forbindelsen til skiva, slik at den kan brukes direkte i Scolia.",
+    label: state.bridge_usage === "idle" ? "Deaktiver automatisk tilkobling" : "Frikoble Scolia",
+    confirm: "Frikoble Scolia fra Blindleia? En pågående kamp på skiva går over til manuell scoring. Vent til forbindelsen er lukket før du bruker Scolia direkte. Automatisk tilkobling forblir av til du aktiverer den igjen.",
     attached: false,
   };
 }
@@ -111,7 +123,22 @@ async function changeOwnership(kioskId, button, currentState) {
 
 function renderQuickButton(row, kioskId, state) {
   let button = row.querySelector(".scolia-release-quick");
-  if (!state.is_scolia || !state.can_change_bridge) {
+  let status = row.querySelector(".scolia-bridge-quick-status");
+  if (!state.is_scolia) {
+    button?.remove();
+    status?.remove();
+    return;
+  }
+  const controls = row.querySelector(".board-controls") || row;
+  if (!status) {
+    status = document.createElement("span");
+    status.className = "scolia-bridge-quick-status";
+    controls.appendChild(status);
+  }
+  const usage = usageCopy(state);
+  if (status.textContent !== usage.label) status.textContent = usage.label;
+  if (status.title !== usage.detail) status.title = usage.detail;
+  if (!state.can_change_bridge || state.bridge_usage === "idle" || state.bridge_usage === "unconfigured") {
     button?.remove();
     return;
   }
@@ -123,7 +150,6 @@ function renderQuickButton(row, kioskId, state) {
       const latest = await getState(kioskId, true).catch(() => null);
       if (latest) await changeOwnership(kioskId, button, latest);
     });
-    const controls = row.querySelector(".board-controls") || row;
     controls.appendChild(button);
   }
   const action = actionCopy(state);
@@ -182,9 +208,8 @@ function renderEditor(kioskId, state) {
   }
   const released = Boolean(state.bridge_released);
   if (status.classList.contains("released") !== released) status.classList.toggle("released", released);
-  const statusHtml = released
-    ? `<strong>Frikoblet fra Blindleia</strong><span class="muted">Skiva kan brukes direkte i Scolia. Serienummer og skiveoppsett er beholdt.</span>${state.can_change_bridge ? `<span class="muted">Koble til Blindleia igjen med knappen under.</span>` : `<span class="scolia-bridge-prod-note">Endres i PROD Utstyr.</span>`}`
-    : `<strong>Blindleia kan bruke Scolia</strong><span class="muted">Frikoble skiva her før den skal brukes direkte i Scolia-appen.</span>`;
+  const usage = usageCopy(state);
+  const statusHtml = `<strong>${usage.label}</strong><span class="muted">${usage.detail}</span>${!state.can_change_bridge ? '<span class="scolia-bridge-prod-note">Endres i PROD Utstyr.</span>' : ''}`;
   if (status.innerHTML !== statusHtml) status.innerHTML = statusHtml;
 
   // The ordinary board-save path intentionally activates live Scolia. Prevent an
@@ -216,6 +241,7 @@ async function syncRows() {
       renderQuickButton(row, kioskId, state);
     } catch {
       row.querySelector(".scolia-release-quick")?.remove();
+      row.querySelector(".scolia-bridge-quick-status")?.remove();
     } finally {
       row.dataset.scoliaReleaseLoading = "0";
     }
@@ -260,10 +286,10 @@ function scheduleSync(delay = 80) {
 
 function mutationIsInternal(mutation) {
   const target = mutation.target;
-  if (target instanceof Element && target.closest(".scolia-release-quick, .scolia-bridge-control-status")) return true;
+  if (target instanceof Element && target.closest(".scolia-release-quick, .scolia-bridge-control-status, .scolia-bridge-quick-status")) return true;
   if (mutation.type !== "childList") return false;
   const changedElements = [...mutation.addedNodes, ...mutation.removedNodes].filter((node) => node.nodeType === Node.ELEMENT_NODE);
-  return changedElements.length > 0 && changedElements.every((node) => node.matches?.(".scolia-release-quick, .scolia-bridge-control-status"));
+  return changedElements.length > 0 && changedElements.every((node) => node.matches?.(".scolia-release-quick, .scolia-bridge-control-status, .scolia-bridge-quick-status"));
 }
 
 function boot() {
@@ -281,6 +307,9 @@ function boot() {
     stateCache.clear();
     scheduleSync(250);
   });
+  setInterval(() => {
+    if (!document.hidden && ([...document.querySelectorAll("#kioskList .board-row")].some((row) => row.getClientRects().length) || document.getElementById("boardEditorBackdrop")?.classList.contains("hidden") === false)) scheduleSync();
+  }, 20000);
   scheduleSync(200);
 }
 

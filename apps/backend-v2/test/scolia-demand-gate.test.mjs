@@ -84,7 +84,7 @@ test("bridge desired-state keeps only active scoring boards plus uncontested exp
   const result = await router.handle("GET", "/v1/scolia/bridge/router", bridgeRequest());
 
   assert.equal(result?.statusCode, 200);
-  assert.equal(result?.payload.data.activation_policy, "active_scoring_match_or_uncontested_test_lease");
+  assert.equal(result?.payload.data.activation_policy, "active_tournament_board_or_uncontested_test_lease");
   assert.equal(result?.payload.data.bridge_mode, "active");
   assert.equal(result?.payload.data.prewarm_minutes, 0);
   assert.equal(result?.payload.data.next_activation_in_seconds, null);
@@ -271,4 +271,18 @@ test("a live match in manual fallback still refreshes physical status for safe r
   assert.equal(result?.statusCode, 200);
   assert.equal(result?.payload.board.effective_scoring_mode, "manual");
   assert.deepEqual(queued, [{ clubId: "10", kioskId: "2", type: "GET_SBC_STATUS", payload: {} }]);
+});
+
+test("selected boards remain connected between matches during a started tournament", async () => {
+  const router = routerWith({ bridge: {
+    async bridgeRouterState() { return { boards: [
+      { kiosk_id: "7", club_id: "1", serial_number: "SELECTED", activation_reason: "active_tournament" },
+      { kiosk_id: "8", club_id: "1", serial_number: "UNSELECTED", activation_reason: "tournament" },
+    ] }; },
+    async scoringContext() { return null; },
+  } });
+  const result = await router.handle("GET", "/v1/scolia/bridge/router", bridgeRequest());
+  assert.deepEqual(result?.payload.data.boards.map(b => b.serial_number), ["SELECTED"]);
+  assert.equal(result?.payload.data.boards[0].activation_reason, "active_tournament");
+  assert.equal(result?.payload.data.active_match_boards, 0);
 });

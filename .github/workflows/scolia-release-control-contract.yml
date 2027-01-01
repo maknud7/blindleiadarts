@@ -6,6 +6,11 @@ on:
       - develop
     paths:
       - 'apps/backend-v2/src/mysql/scolia-admin-repository.ts'
+      - 'apps/backend-v2/src/mysql/scolia-tournament-demand.ts'
+      - 'apps/backend-v2/src/mysql/scolia-bridge-repository.ts'
+      - 'apps/backend-v2/src/mysql/scolia-kiosk-runtime-repository.ts'
+      - 'apps/backend-v2/src/runtime/scolia-runtime-router.ts'
+      - 'apps/backend-v2/test/scolia-*.test.mjs'
       - 'apps/backend-v2/src/runtime/equipment-admin-router.ts'
       - 'apps/admin/scolia-release-control.js'
       - 'apps/admin/test-hardware-readonly.js'
@@ -19,6 +24,11 @@ on:
       - develop
     paths:
       - 'apps/backend-v2/src/mysql/scolia-admin-repository.ts'
+      - 'apps/backend-v2/src/mysql/scolia-tournament-demand.ts'
+      - 'apps/backend-v2/src/mysql/scolia-bridge-repository.ts'
+      - 'apps/backend-v2/src/mysql/scolia-kiosk-runtime-repository.ts'
+      - 'apps/backend-v2/src/runtime/scolia-runtime-router.ts'
+      - 'apps/backend-v2/test/scolia-*.test.mjs'
       - 'apps/backend-v2/src/runtime/equipment-admin-router.ts'
       - 'apps/admin/scolia-release-control.js'
       - 'apps/admin/test-hardware-readonly.js'
@@ -42,3 +52,16 @@ jobs:
           node --check apps/admin/scolia-release-control.js
           node --check apps/admin/test-hardware-readonly.js
           node infra/tests/scolia_release_control_contract_test.mjs
+
+  lifecycle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-package-lock --ignore-scripts
+      - name: Compile and verify Scolia ownership lifecycle
+        run: |
+          npm run backend-v2:build
+          node --test apps/backend-v2/test/scolia-demand-gate.test.mjs apps/backend-v2/test/scolia-bridge-ops.test.mjs apps/backend-v2/test/scolia-bridge-ownership.test.mjs apps/backend-v2/test/scolia-test-lease-parity.test.mjs

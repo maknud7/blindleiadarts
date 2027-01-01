@@ -276,7 +276,7 @@ export class ScoliaRuntimeRouter {
     const candidates = Array.isArray(raw.boards) ? raw.boards : [];
     const boards: Record<string, unknown>[] = [];
     let activeMatchBoards = 0;
-    let preemptedTestLeases = 0;
+    let preemptedTestLeases = numberValue(raw.preempted_test_leases);
 
     for (const item of candidates) {
       if (item === null || typeof item !== "object" || Array.isArray(item)) continue;
@@ -313,16 +313,20 @@ export class ScoliaRuntimeRouter {
       const kioskId = optionalId(board.kiosk_id);
       if (kioskId === null) continue;
       const scoring = await this.bridge.scoringContext(kioskId);
-      if (scoring === null) continue;
-      boards.push({ ...board, activation_reason: "active_scoring_match", match_id: scoring.match_id });
-      activeMatchBoards += 1;
+      if (scoring !== null) {
+        boards.push({ ...board, activation_reason: "active_scoring_match", match_id: scoring.match_id });
+        activeMatchBoards += 1;
+      } else if (stringValue(board.activation_reason) === "active_tournament") {
+        // Keep selected boards reserved between matches, including the first leg.
+        boards.push(board);
+      }
     }
 
     return {
       ...raw,
       boards,
       bridge_mode: boards.length === 0 ? "idle" : "active",
-      activation_policy: "active_scoring_match_or_uncontested_test_lease",
+      activation_policy: "active_tournament_board_or_uncontested_test_lease",
       active_match_boards: activeMatchBoards,
       preempted_test_leases: preemptedTestLeases,
       next_activation_in_seconds: null,

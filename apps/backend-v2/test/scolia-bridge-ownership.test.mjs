@@ -9,7 +9,7 @@ class FakeSessions {
   async withTransaction(callback) { return callback(this.db); }
 }
 
-function fakeProdDb() {
+function fakeProdDb(tournamentDemand = 0) {
   let mode = "live";
   let runtimeState = "connected";
   const executed = [];
@@ -21,7 +21,7 @@ function fakeProdDb() {
         return [{
 id: "7", club_id: "1", code: "BOARD-7", name: "Skive 7", board_number: 7,
 scoring_mode: "scolia", is_active: 1, serial_number: "SCOLIA-7", mode,
-auto_fallback_to_manual: 1, force_connect_override: null, forward_messages_override: null,
+auto_fallback_to_manual: 1, force_connect_override: null, forward_messages_override: null, tournament_demand: tournamentDemand,
         }];
       }
       if (sql.includes("FROM `bd_prod_scolia_board_runtime`")) {
@@ -78,4 +78,15 @@ test("TEST-style split scope exposes release as read-only", async () => {
   assert.equal(board?.runtime_kiosk_id, "17");
   assert.equal(board?.bridge_attached, true);
   assert.equal(board?.can_change_bridge, false);
+});
+
+test("idle configured board is free for warmup; manual release overrides tournament demand", async () => {
+  const idle = new MySqlScoliaAdminRepository(new FakeSessions(fakeProdDb()), "bd_prod_", "bd_prod_");
+  assert.equal((await idle.getBoardSettings("1", "7")).bridge_usage, "idle");
+  assert.equal((await idle.getBoardSettings("1", "7")).direct_scolia_ready, true);
+  const active = new MySqlScoliaAdminRepository(new FakeSessions(fakeProdDb(1)), "bd_prod_", "bd_prod_");
+  assert.equal((await active.getBoardSettings("1", "7")).bridge_usage, "tournament");
+  assert.equal((await active.getBoardSettings("1", "7")).direct_scolia_ready, false);
+  assert.equal((await active.updateBoardSettings("1", "7", { bridge_attached: false }, "99")).bridge_usage, "manual_disabled");
+  assert.equal((await active.updateBoardSettings("1", "7", { bridge_attached: true }, "99")).bridge_usage, "tournament");
 });

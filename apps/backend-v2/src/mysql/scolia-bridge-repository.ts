@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { asDbId, type DbId, type NormalizedDart } from "../contracts/scoring.js";
 import { DomainValidationError } from "../domain/errors.js";
 import type { MySqlSessionProvider, QueryResultRow, SqlExecutor, TablePrefix } from "./contracts.js";
+import { activeTournamentBoardSql } from "./scolia-tournament-demand.js";
 
 export interface ScoliaEventRow extends Record<string, unknown> {
   id: string;
@@ -95,37 +96,12 @@ export class MySqlScoliaBridgeRepository {
             ? `${this.hardwarePrefix.slice(0, -5)}test_`
             : this.runtimePrefix
       ) as TablePrefix;
-      const activityRows = await db.query<QueryResultRow>(
-        `SELECT club_id,
-                MAX(CASE
-                  WHEN status='in_progress' THEN 1
-                  WHEN status IN ('draft','ready') AND start_at IS NOT NULL
-                    AND start_at BETWEEN DATE_SUB(NOW(3), INTERVAL 8 HOUR) AND DATE_ADD(NOW(3), INTERVAL 30 MINUTE)
-                  THEN 1 ELSE 0 END) AS tournament_active,
-                MIN(CASE WHEN status IN ('draft','ready') AND start_at > DATE_ADD(NOW(3), INTERVAL 30 MINUTE)
-                  THEN start_at ELSE NULL END) AS next_start_at,
-                MIN(CASE WHEN status IN ('draft','ready') AND start_at > DATE_ADD(NOW(3), INTERVAL 30 MINUTE)
-                  THEN TIMESTAMPDIFF(SECOND,NOW(3),DATE_SUB(start_at,INTERVAL 30 MINUTE)) ELSE NULL END) AS next_activation_seconds
-           FROM ${this.table(this.hardwarePrefix, "tournaments")}
-          WHERE status IN ('draft','ready','in_progress')
-          GROUP BY club_id`,
-      );
-      const activity = new Map<string, QueryResultRow>();
-      let nextActivationSeconds: number | null = null;
-      for (const row of activityRows) {
-        const clubId = requiredId(row.club_id, "club_id");
-        activity.set(clubId, row);
-        if (row.next_activation_seconds !== null && row.next_activation_seconds !== undefined) {
-          const seconds = Math.max(0, numberValue(row.next_activation_seconds));
-          nextActivationSeconds = nextActivationSeconds === null ? seconds : Math.min(nextActivationSeconds, seconds);
-        }
-      }
-
       const rows = await db.query<QueryResultRow>(
         `SELECT k.id AS physical_kiosk_id,k.club_id,k.code,k.name,k.board_number,
                 s.serial_number,s.mode,s.auto_fallback_to_manual,s.force_connect_override,s.forward_messages_override,
                 c.access_token,c.force_connect,c.forward_messages_to_scolia,c.disconnect_fallback_enabled,
                 l.test_kiosk_id,l.expires_at,
+                ${activeTournamentBoardSql(this.hardwarePrefix)} AS tournament_demand,
                 tk.id AS active_test_kiosk_id,tk.code AS test_code,tk.name AS test_name,tk.board_number AS test_board_number
            FROM ${this.table(this.hardwarePrefix, "scolia_board_settings")} s
            INNER JOIN ${this.table(this.hardwarePrefix, "kiosks")} k ON k.id=s.kiosk_id AND k.is_active=1
@@ -139,13 +115,15 @@ export class MySqlScoliaBridgeRepository {
 
       const boards: Record<string, unknown>[] = [];
       let activeTestLeases = 0;
+      let preemptedTestLeases = 0;
       const activeTournamentClubs = new Set<string>();
       for (const row of rows) {
         const physicalKioskId = requiredId(row.physical_kiosk_id, "physical_kiosk_id");
         const clubId = requiredId(row.club_id, "club_id");
         const testKioskId = optionalId(row.active_test_kiosk_id);
-        const leasedToTest = testKioskId !== null;
-        const tournamentActive = numberValue(activity.get(clubId)?.tournament_active) === 1;
+        const tournamentActive = numberValue(row.tournament_demand) === 1;
+        const leasedToTest = testKioskId !== null && !tournamentActive;
+        if (testKioskId !== null && tournamentActive) preemptedTestLeases += 1;
         if (!leasedToTest && !tournamentActive) continue;
         if (leasedToTest) activeTestLeases += 1;
         else activeTournamentClubs.add(clubId);
@@ -172,7 +150,8 @@ export class MySqlScoliaBridgeRepository {
             ? "https://test.blindleiadart.ingenting.org/api/v1"
             : "https://blindleiadart.ingenting.org/api/v1",
           environment: leasedToTest ? "test" : "prod",
-          activation_reason: leasedToTest ? "test_lease" : "tournament",
+          activation_reason: leasedToTest ? "test_lease" : "active_tournament",
+          test_lease_preempted: testKioskId !== null && tournamentActive,
           lease_expires_at: leasedToTest ? nullableString(row.expires_at) : null,
           configuration_scope: "production_hardware",
         });
@@ -181,13 +160,14 @@ export class MySqlScoliaBridgeRepository {
         boards,
         bridge_mode: boards.length === 0 ? "idle" : "active",
         idle_poll_seconds: 300,
-        prewarm_minutes: 30,
-        late_start_grace_hours: 8,
-        next_activation_in_seconds: nextActivationSeconds,
+        prewarm_minutes: 0,
+        late_start_grace_hours: 0,
+        next_activation_in_seconds: null,
         configuration_scope: "production_hardware",
         shared_across_environments: true,
         configured_boards: rows.length,
         active_test_leases: activeTestLeases,
+        preempted_test_leases: preemptedTestLeases,
         active_tournament_clubs: activeTournamentClubs.size,
       };
     });
@@ -202,33 +182,20 @@ export class MySqlScoliaBridgeRepository {
             ? `${this.hardwarePrefix.slice(0, -5)}test_`
             : this.runtimePrefix
       ) as TablePrefix;
-      const activityRows = await db.query<QueryResultRow>(
-        `SELECT club_id,
-                MAX(CASE
-                  WHEN status='in_progress' THEN 1
-                  WHEN status IN ('draft','ready') AND start_at IS NOT NULL
-                    AND start_at BETWEEN DATE_SUB(NOW(3), INTERVAL 8 HOUR) AND DATE_ADD(NOW(3), INTERVAL 30 MINUTE)
-                  THEN 1 ELSE 0 END) AS tournament_active,
-                MIN(CASE WHEN status IN ('draft','ready') AND start_at > DATE_ADD(NOW(3), INTERVAL 30 MINUTE)
-                  THEN start_at ELSE NULL END) AS next_start_at
-           FROM ${this.table(this.hardwarePrefix, "tournaments")}
-          WHERE status IN ('draft','ready','in_progress')
-          GROUP BY club_id`,
+      const upcoming = await db.query<QueryResultRow>(
+        `SELECT MIN(start_at) AS next_start_at FROM ${this.table(this.hardwarePrefix, "tournaments")}
+          WHERE status IN ('draft','ready') AND start_at>NOW(3)`,
       );
-      const activity = new Map<string, QueryResultRow>();
-      let nextTournamentStartAt: string | null = null;
-      for (const row of activityRows) {
-        const clubId = requiredId(row.club_id, "club_id");
-        activity.set(clubId, row);
-        const next = nullableString(row.next_start_at);
-        if (next !== null && (nextTournamentStartAt === null || next < nextTournamentStartAt)) nextTournamentStartAt = next;
-      }
+      const nextTournamentStartAt = nullableString(upcoming[0]?.next_start_at);
       const configured = await db.query<QueryResultRow>(
-        `SELECT k.id AS physical_kiosk_id,k.club_id,k.board_number,k.name,l.test_kiosk_id,l.expires_at
+        `SELECT k.id AS physical_kiosk_id,k.club_id,k.board_number,k.name,l.test_kiosk_id,l.expires_at,
+                tk.id AS active_test_kiosk_id,
+                ${activeTournamentBoardSql(this.hardwarePrefix)} AS tournament_demand
            FROM ${this.table(this.hardwarePrefix, "scolia_board_settings")} s
            INNER JOIN ${this.table(this.hardwarePrefix, "kiosks")} k ON k.id=s.kiosk_id AND k.is_active=1
            INNER JOIN ${this.table(this.hardwarePrefix, "scolia_club_settings")} c ON c.club_id=k.club_id AND c.enabled=1
            LEFT JOIN ${this.table(this.hardwarePrefix, "scolia_test_leases")} l ON l.physical_kiosk_id=k.id AND l.expires_at>NOW(3)
+           LEFT JOIN ${this.table(testPrefix, "kiosks")} tk ON tk.id=l.test_kiosk_id AND tk.source_kiosk_id=k.id AND tk.is_active=1
           WHERE s.mode='live' AND s.serial_number IS NOT NULL AND s.serial_number<>''
             AND c.access_token IS NOT NULL AND c.access_token<>''
           ORDER BY k.board_number,k.id`,
@@ -243,13 +210,12 @@ export class MySqlScoliaBridgeRepository {
       let latestHeartbeatAt: string | null = null;
       let latestHeartbeatAge: number | null = null;
       for (const board of configured) {
-        const clubId = requiredId(board.club_id, "club_id");
         const physicalId = requiredId(board.physical_kiosk_id, "physical_kiosk_id");
-        const testKioskId = optionalId(board.test_kiosk_id);
-        const leasedToTest = testKioskId !== null;
-        const tournamentActive = numberValue(activity.get(clubId)?.tournament_active) === 1;
+        const testKioskId = optionalId(board.active_test_kiosk_id);
+        const tournamentActive = numberValue(board.tournament_demand) === 1;
+        const leasedToTest = testKioskId !== null && !tournamentActive;
         const expectedActive = leasedToTest || tournamentActive;
-        const activationReason = leasedToTest ? "test_lease" : tournamentActive ? "tournament" : "none";
+        const activationReason = leasedToTest ? "test_lease" : tournamentActive ? "active_tournament" : "none";
         if (leasedToTest) activeTestLeases += 1;
         if (tournamentActive && !leasedToTest) activeTournamentBoards += 1;
         if (expectedActive) expectedActiveCount += 1;
@@ -315,7 +281,7 @@ export class MySqlScoliaBridgeRepository {
         active_test_leases: activeTestLeases,
         active_tournament_boards: activeTournamentBoards,
         next_tournament_start_at: nextTournamentStartAt,
-        prewarm_minutes: 30,
+        prewarm_minutes: 0,
         boards,
       };
     });

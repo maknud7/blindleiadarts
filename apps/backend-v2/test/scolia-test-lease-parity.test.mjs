@@ -9,7 +9,7 @@ class FakeSessions {
   async withTransaction(callback) { return callback(this.db); }
 }
 
-function fakeDb({ conflictingLease = false, busyMatchStatus = null } = {}) {
+function fakeDb({ conflictingLease = false, busyMatchStatus = null, tournamentDemand = 0 } = {}) {
   const executes = [];
   const queries = [];
   return {
@@ -35,6 +35,7 @@ function fakeDb({ conflictingLease = false, busyMatchStatus = null } = {}) {
           mode: "live",
           auto_fallback_to_manual: 1,
           club_scolia_enabled: 1,
+          tournament_demand: tournamentDemand,
           access_token: "configured-secret",
         }];
       }
@@ -115,4 +116,11 @@ test("TEST lease is unavailable when runtime and hardware scopes are identical",
     () => repo.acquireTestLease("11", "17", "7"),
     (error) => error?.code === "scolia_test_lease_test_only" && error?.statusCode === 404,
   );
+});
+
+test("TEST lease cannot reserve a selected PROD board between tournament matches", async () => {
+  const db = fakeDb({ tournamentDemand: 1 });
+  const repo = new MySqlScoliaKioskRuntimeRepository(new FakeSessions(db), "bd_test_", "bd_prod_");
+  await assert.rejects(() => repo.acquireTestLease("11", "17", "7"), error => error?.code === "scolia_physical_board_in_use");
+  assert.equal(db.executes.length, 0);
 });
