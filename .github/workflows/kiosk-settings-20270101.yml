@@ -1,0 +1,54 @@
+name: Kiosk settings browser checks
+on:
+  push:
+    branches: [fix/kiosk-settings-20270101]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare current kiosk assets
+        run: |
+          git hash-object apps/kiosk/app.js
+          for f in index.html app.js; do
+            curl -fsS "https://blindleiadarts.ingenting.org/kiosk/$f?$GITHUB_SHA" > "/tmp/$f"
+            git hash-object "/tmp/$f"
+          done
+          grep 'src="./app.js' /tmp/index.html
+      - name: Exercise tablet controls with simulated match
+        run: |
+          pip install -q playwright
+          node --check apps/kiosk/app.js
+          sed -i 's/^boot();$/bindEvents();/' apps/kiosk/app.js
+          python -m http.server 8787 >/dev/null 2>&1 &
+          python -u <<'PY'
+          import re
+          from pathlib import Path
+          f=Path('apps/kiosk/index.html')
+          f.write_text(re.sub(r'<script[\s\S]*?</script>','',f.read_text()).replace('</body>','<script src="app.js"></script><script src="admin-mode.js"></script><script src="terminal-refresh.js"></script></body>'))
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as pw:
+           b=pw.chromium.launch(channel="chrome",args=['--no-sandbox'])
+           p=b.new_page(viewport={'width':810,'height':1080})
+           p.on('pageerror',lambda e: print(str(e)[:150]))
+           p.set_default_timeout(4000)
+           p.goto('http://localhost:8787/apps/kiosk/index.html')
+           p.evaluate("""()=>{state.kioskCode='4'; state.snapshot={kiosk:{name:'Skive 4',scoring_mode:'scolia'},match:{status:'in_progress'}};window.bdBoardRecovery=()=>({summary:'Online',reset:()=>window.didReset=true});window.bdScoliaModeControl=()=>({available:true});openSettings()}""")
+           print(p.locator('#settingsDialog').inner_text(),p.locator('#settingsDialog').bounding_box())
+           p.click('#boardReset',timeout=2000)
+           assert p.evaluate("window.didReset")
+           p.evaluate("state.visitQueue=[{body:{score:60}}];renderSettings()")
+           assert p.is_disabled('#boardReset') and p.is_disabled('#refreshButton') and p.is_disabled('#resetTerminalButton')
+           p.click('#queueSummary')
+           assert '60 poeng' in p.inner_text('#menuQueue')
+           p.evaluate("state.visitQueue=[];state.snapshot.kiosk.scoring_mode='manual';renderSettings()")
+           assert not p.is_visible('#boardReset') and not p.is_visible('#modeChange')
+           p.click('#menuAdvanced summary')
+           assert not p.is_visible('#resetTerminalButton') and p.is_visible('#kioskAdminModeButton')
+           p.set_viewport_size({'width':375,'height':650})
+           print(p.eval_on_selector('#settingsDialog','e=>[e.clientWidth,e.scrollWidth,e.clientHeight,e.scrollHeight]'))
+           print('OK')
+          PY
