@@ -6,62 +6,121 @@ on:
       - '.github/workflows/prod-romjul-hard-delete-2026.yml'
 permissions:
   contents: read
+concurrency:
+  group: prod-romjul-hard-delete-2026
+  cancel-in-progress: false
 jobs:
-  diagnose:
-    if: github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'Inspect tournament 32 deletion scope read only'
+  hard-delete:
+    if: github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'Execute batched PROD tournament 32 maintenance hard delete'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-      - uses: shivammathur/setup-php@v2
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
           extensions: mysqli
           coverage: none
-      - name: Read-only target and deletion graph diagnostic
+      - name: Execute existing transactional hard-delete repository on verified PROD target
         env:
           DB_HOST: ${{ secrets.DB_HOST }}
           DB_PORT: ${{ secrets.DB_PORT }}
           DB_NAME: ${{ secrets.DB_NAME }}
           DB_USERNAME: ${{ secrets.DB_USERNAME }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        shell: bash
         run: |
           set -Eeuo pipefail
           php <<'PHP'
           <?php
+          declare(strict_types=1);
           require getcwd().'/apps/api/bootstrap.php';
           use Blindleia\Dartkiosk\Api\Support\Database;
           use Blindleia\Dartkiosk\Api\Repository\TournamentAdminMutationRepository;
+          use Blindleia\Dartkiosk\Api\Repository\EloLedgerRepository;
           mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
-          $db = new mysqli(getenv('DB_HOST'), getenv('DB_USERNAME'), getenv('DB_PASSWORD'), getenv('DB_NAME'), (int)getenv('DB_PORT'));
-          $db->query('SET SESSION TRANSACTION READ ONLY');
+          $required=static function(string $key):string {
+              $v=getenv($key);
+              if ($v===false||trim($v)==='') throw new RuntimeException('Missing '.$key);
+              return $v;
+          };
+          $db=new mysqli($required('DB_HOST'),$required('DB_USERNAME'),$required('DB_PASSWORD'),$required('DB_NAME'),(int)$required('DB_PORT'));
           $db->set_charset('utf8mb4');
           $database=Database::fromConnection($db,'bd_prod_');
-          $mut=new TournamentAdminMutationRepository($database);
-          $target=$db->query("SELECT id,club_id,name,start_at,status,provider_system,elo_enabled FROM bd_prod_tournaments WHERE id=32")->fetch_assoc();
-          echo 'TARGET '.json_encode($target).PHP_EOL;
-          if (!$target) exit(0);
-          $matches=$mut->matchIdsForTournament(32);
-          echo 'MATCH_COUNT '.count($matches).PHP_EOL;
-          echo 'ELO_EVENTS '.json_encode($db->query("SELECT status,COUNT(*) AS n FROM bd_prod_elo_match_events WHERE tournament_id=32 GROUP BY status")->fetch_all(MYSQLI_ASSOC)).PHP_EOL;
-          $col=(new ReflectionMethod($mut,'columnsByTable'))->invoke($mut);
-          $edges=(new ReflectionMethod($mut,'ownershipEdges'))->invoke($mut,'bd_prod_tournaments');
-          $paths=(new ReflectionMethod($mut,'ownershipPaths'))->invoke($mut,'bd_prod_tournaments',$edges);
-          echo 'PATH_COUNT '.count($paths).PHP_EOL;
-          $counts=[];
-          foreach($paths as $path) { $leaf=end($path)['child_table']; $counts[$leaf]=($counts[$leaf]??0)+1; }
-          arsort($counts);
-          echo 'PATH_LEAVES '.json_encode($counts).PHP_EOL;
-          foreach ($edges as $parent=>$children) {
-             echo 'EDGE '.json_encode([$parent,$children]).PHP_EOL;
+          $tournamentId=32;
+          $otherIds=static fn(string $table,string $where):array => array_column($db->query("SELECT id FROM `".$table."` WHERE ".$where." ORDER BY id")->fetch_all(MYSQLI_ASSOC),'id');
+          $db->begin_transaction();
+          try {
+              $row=$db->query("SELECT t.id,t.name,t.club_id,t.start_at,t.status,t.provider_system,c.name AS club_name
+                  FROM bd_prod_tournaments t JOIN bd_prod_clubs c ON c.id=t.club_id WHERE t.id=32 FOR UPDATE")->fetch_assoc();
+              if (!$row || (int)$row['id']!==32 || (int)$row['club_id']!==1 || $row['name']!=='Romjulsturnering'
+                  || $row['club_name']!=='Blindleia Dartklubb' || $row['start_at']!=='2026-12-28 18:30:00'
+                  || $row['status']!=='completed' || $row['provider_system']!=='local') {
+                  throw new RuntimeException('Refusing write: target identity changed or absent');
+              }
+              echo 'PROD_TARGET_CONFIRMED '.json_encode($row,JSON_UNESCAPED_UNICODE).PHP_EOL;
+              $active=(int)$db->query("SELECT COUNT(*) AS n FROM bd_prod_matches WHERE tournament_id=32 AND status IN ('assigned','in_progress')")->fetch_assoc()['n'];
+              if ($active!==0) throw new RuntimeException('Refusing write: active matches remain');
+              $db->query('SET SESSION innodb_lock_wait_timeout=30');
+              $otherTournaments=$otherIds('bd_prod_tournaments','id<>32');
+              $otherMatches=$otherIds('bd_prod_matches','tournament_id<>32 OR tournament_id IS NULL');
+              $players=$otherIds('bd_prod_players','1=1');
+              $mutations=new TournamentAdminMutationRepository($database);
+              $matchIds=$mutations->matchIdsForTournament($tournamentId);
+              $elo=new EloLedgerRepository($database);
+              // Same transaction and order as the existing PHP admin endpoint:
+              // reverse canonical Elo, then hard-delete all structurally owned rows.
+              $events=$db->query("SELECT match_id,season_id FROM bd_prod_elo_match_events WHERE tournament_id=32 AND status='applied' ORDER BY season_id,match_id")->fetch_all(MYSQLI_ASSOC);
+              $seasons=[];
+              foreach($events as $event) {
+                  if (!in_array((int)$event['match_id'],$matchIds,true)) throw new RuntimeException('ELO event has foreign match id');
+                  if ((int)$event['season_id']<=0) throw new RuntimeException('ELO event has invalid season');
+                  $seasons[(int)$event['season_id']]=true;
+              }
+              $lock=new ReflectionMethod($elo,'lockSeason');
+              $mark=new ReflectionMethod($elo,'markMatchReverted');
+              $rebuild=new ReflectionMethod($elo,'rebuildSeason');
+              foreach(array_keys($seasons) as $seasonId) $lock->invoke($elo,$seasonId);
+              foreach($events as $event) $mark->invoke($elo,(int)$event['match_id']);
+              $remaining=(int)$db->query("SELECT COUNT(*) AS n FROM bd_prod_elo_match_events WHERE tournament_id=32 AND status='applied'")->fetch_assoc()['n'];
+              if($remaining!==0) throw new RuntimeException('ELO reversal incomplete');
+              echo 'ELO_EVENTS_REVERSED='.count($events).' SEASONS='.count($seasons).PHP_EOL;
+              foreach(array_keys($seasons) as $seasonId) {
+                  echo 'ELO_REPLAY_STARTED season_id='.$seasonId.PHP_EOL;
+                  $rebuild->invoke($elo,$seasonId);
+                  echo 'ELO_REPLAY_COMPLETED season_id='.$seasonId.PHP_EOL;
+              }
+              echo 'STRUCTURAL_DELETE_STARTED matches='.count($matchIds).PHP_EOL;
+              $result=$mutations->hardDeleteTournament($tournamentId);
+              echo 'STRUCTURAL_DELETE_COMPLETED '.json_encode($result).PHP_EOL;
+              if ((int)$result['tournament_id']!==32 || (int)$result['matches']!==count($matchIds) || (int)$result['deleted_rows']<1) {
+                  throw new RuntimeException('Unexpected repository result; rolling back');
+              }
+              if ($db->query("SELECT id FROM bd_prod_tournaments WHERE id=32")->num_rows!==0
+                  || $otherIds('bd_prod_tournaments','id<>32')!==$otherTournaments
+                  || $otherIds('bd_prod_matches','tournament_id<>32 OR tournament_id IS NULL')!==$otherMatches
+                  || $otherIds('bd_prod_players','1=1')!==$players) {
+                  throw new RuntimeException('Canonical row verification failed; rolling back');
+              }
+              // Check every direct tournament-owned table in the production prefix.
+              $tables=$db->query("SELECT c.TABLE_NAME FROM INFORMATION_SCHEMA.COLUMNS c
+                JOIN INFORMATION_SCHEMA.TABLES t ON t.TABLE_SCHEMA=c.TABLE_SCHEMA AND t.TABLE_NAME=c.TABLE_NAME
+                WHERE c.TABLE_SCHEMA=DATABASE() AND c.COLUMN_NAME='tournament_id' AND t.TABLE_TYPE='BASE TABLE'")->fetch_all(MYSQLI_ASSOC);
+              foreach($tables as $tableRow) {
+                  $table=$tableRow['TABLE_NAME'];
+                  if (!str_starts_with($table,'bd_prod_')) continue;
+                  if (!preg_match('/^[A-Za-z0-9_]+$/',$table)) throw new RuntimeException('Invalid table name');
+                  if ((int)$db->query("SELECT COUNT(*) AS n FROM `".$table."` WHERE tournament_id=32")->fetch_assoc()['n']!==0) {
+                      throw new RuntimeException('Residual tournament reference in '.$table.'; rolling back');
+                  }
+              }
+              $db->commit();
+              echo 'PROD_HARD_DELETE_COMMITTED '.json_encode($result).PHP_EOL;
+          } catch (Throwable $e) {
+              $db->rollback();
+              throw $e;
           }
-          foreach ($col as $table=>$columns) {
-              if (!preg_match('/^[a-zA-Z0-9_]+$/',$table)) continue;
-              $clauses=[];
-              if (isset($columns['tournament_id'])) $clauses[]='tournament_id=32';
-              if ($matches && isset($columns['match_id'])) $clauses[]='match_id IN ('.implode(',',array_map('intval',$matches)).')';
-              if (!$clauses) continue;
-              $n=(int)$db->query("SELECT COUNT(*) AS n FROM `".$table."` WHERE ".implode(' OR ',$clauses))->fetch_assoc()['n'];
-              if ($n) echo 'OWNED_ROWS '.$table.' '.$n.PHP_EOL;
-          }
+          if ($db->query("SELECT id FROM bd_prod_tournaments WHERE id=32")->num_rows!==0) throw new RuntimeException('Post-commit readback failed');
+          echo 'PROD_HARD_DELETE_VERIFIED=yes tournament_id=32'.PHP_EOL;
           PHP
