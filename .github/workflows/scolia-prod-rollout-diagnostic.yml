@@ -1,0 +1,34 @@
+name: Scolia PROD rollout diagnostic
+on:
+  push:
+    branches: [qa/scolia-prod-health-20270101]
+permissions:
+  contents: read
+jobs:
+  readonly:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect only the existing deployment and public health endpoints
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          BRIDGE_TOKEN: ${{ secrets.SCOLIA_BRIDGE_SECRET }}
+        run: |
+          set -u
+          base=https://blindleia-backend-v2-readonly.onrender.com
+          deploy="$(curl -fsS --max-time 20 -H "Authorization: Bearer $RENDER_API_KEY" https://api.render.com/v1/services/srv-dahq6o142hec73a1dr10/deploys/dep-dcrqsptckfvc73dqurd0 || true)"
+          echo "RENDER"
+          jq '{id,status,commit:.commit.id,finishedAt}' <<<"$deploy"
+          for path in health ready health/db-admission; do
+            echo "$path"
+            tmp="$(mktemp)"
+            curl -sS --max-time 30 -o "$tmp" -w 'HTTP=%{http_code}\n' "$base/$path" || true
+            jq '{ok,error,environment,release_sha,runtime_prefix,identity_prefix,writes_armed,max_connections,realtime_publish_enabled,projection_worker_ready,version,checked_tables_count:(.checked_tables|length)}' "$tmp" || true
+            rm -f "$tmp"
+          done
+          echo "BRIDGE_ROUTER"
+          tmp="$(mktemp)"
+          curl -sS --max-time 30 -o "$tmp" -w 'HTTP=%{http_code}\n' -H "x-scolia-bridge-secret: $BRIDGE_TOKEN" "$base/v1/scolia/bridge/router" || true
+          jq '{ok,error_code:.error.code,activation_policy:.data.activation_policy,bridge_mode:.data.bridge_mode,configured_boards:.data.configured_boards,active_tournament_clubs:.data.active_tournament_clubs,board_count:(.data.boards|length)}' "$tmp" || true
+          rm -f "$tmp"
+          echo "FRONTEND"
+          curl -fsS --max-time 20 https://blindleiadarts.ingenting.org/release.json | jq '{sha,environment}'
