@@ -11,18 +11,18 @@ concurrency:
   cancel-in-progress: false
 jobs:
   hard-delete:
-    if: github.event_name == 'push' && github.run_attempt == 1
+    if: github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'Execute verified PROD tournament 32 maintenance hard delete'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
           extensions: mysqli
           coverage: none
-      - name: Identify exactly one completed canonical tournament in PROD
-        id: target
+      - name: Execute existing transactional hard-delete repository on verified PROD target
         env:
           DB_HOST: ${{ secrets.DB_HOST }}
           DB_PORT: ${{ secrets.DB_PORT }}
@@ -34,57 +34,71 @@ jobs:
           set -Eeuo pipefail
           php <<'PHP'
           <?php
+          declare(strict_types=1);
+          require getcwd().'/apps/api/bootstrap.php';
+          use Blindleia\Dartkiosk\Api\Support\Database;
+          use Blindleia\Dartkiosk\Api\Repository\TournamentAdminMutationRepository;
+          use Blindleia\Dartkiosk\Api\Repository\EloLedgerRepository;
           mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
-          $db = new mysqli(getenv('DB_HOST'), getenv('DB_USERNAME'), getenv('DB_PASSWORD'), getenv('DB_NAME'), (int)getenv('DB_PORT'));
+          $required=static function(string $key):string {
+              $v=getenv($key);
+              if ($v===false||trim($v)==='') throw new RuntimeException('Missing '.$key);
+              return $v;
+          };
+          $db=new mysqli($required('DB_HOST'),$required('DB_USERNAME'),$required('DB_PASSWORD'),$required('DB_NAME'),(int)$required('DB_PORT'));
           $db->set_charset('utf8mb4');
-          $db->query('SET SESSION TRANSACTION READ ONLY');
-          $rows = $db->query("SELECT t.id, t.name, t.club_id, t.start_at, t.status, t.provider_system, c.name AS club_name
-            FROM bd_prod_tournaments t JOIN bd_prod_clubs c ON c.id=t.club_id
-            WHERE LOWER(c.name) LIKE '%blindleia%'
-              AND LOWER(t.name) LIKE 'romjulsturnering%'
-              AND t.start_at >= '2026-12-28 00:00:00'
-              AND t.start_at < '2026-12-29 00:00:00'
-              AND t.status='completed' AND t.provider_system='local'")->fetch_all(MYSQLI_ASSOC);
-          if (count($rows)!==1) { fwrite(STDERR, 'Refusing deletion: expected exactly one matching completed local tournament; found '.count($rows).PHP_EOL); exit(1); }
-          $t=$rows[0];
-          echo 'PROD_TARGET '.json_encode($t, JSON_UNESCAPED_UNICODE).PHP_EOL;
-          file_put_contents(getenv('GITHUB_OUTPUT'), 'id='.(int)$t['id'].PHP_EOL.'club_id='.(int)$t['club_id'].PHP_EOL, FILE_APPEND);
+          $database=Database::fromConnection($db,'bd_prod_');
+          $tournamentId=32;
+          $otherIds=static fn(string $table,string $where):array => array_column($db->query("SELECT id FROM `".$table."` WHERE ".$where." ORDER BY id")->fetch_all(MYSQLI_ASSOC),'id');
+          $db->begin_transaction();
+          try {
+              $row=$db->query("SELECT t.id,t.name,t.club_id,t.start_at,t.status,t.provider_system,c.name AS club_name
+                  FROM bd_prod_tournaments t JOIN bd_prod_clubs c ON c.id=t.club_id WHERE t.id=32 FOR UPDATE")->fetch_assoc();
+              if (!$row || (int)$row['id']!==32 || (int)$row['club_id']!==1 || $row['name']!=='Romjulsturnering'
+                  || $row['club_name']!=='Blindleia Dartklubb' || $row['start_at']!=='2026-12-28 18:30:00'
+                  || $row['status']!=='completed' || $row['provider_system']!=='local') {
+                  throw new RuntimeException('Refusing write: target identity changed or absent');
+              }
+              echo 'PROD_TARGET_CONFIRMED '.json_encode($row,JSON_UNESCAPED_UNICODE).PHP_EOL;
+              $active=(int)$db->query("SELECT COUNT(*) AS n FROM bd_prod_matches WHERE tournament_id=32 AND status IN ('assigned','in_progress')")->fetch_assoc()['n'];
+              if ($active!==0) throw new RuntimeException('Refusing write: active matches remain');
+              $otherTournaments=$otherIds('bd_prod_tournaments','id<>32');
+              $otherMatches=$otherIds('bd_prod_matches','tournament_id<>32 OR tournament_id IS NULL');
+              $players=$otherIds('bd_prod_players','1=1');
+              $mutations=new TournamentAdminMutationRepository($database);
+              $matchIds=$mutations->matchIdsForTournament($tournamentId);
+              $elo=new EloLedgerRepository($database);
+              // Same transaction and order as the existing PHP admin endpoint:
+              // reverse canonical Elo, then hard-delete all structurally owned rows.
+              foreach($matchIds as $matchId) $elo->revertMatch($matchId);
+              $result=$mutations->hardDeleteTournament($tournamentId);
+              if ((int)$result['tournament_id']!==32 || (int)$result['matches']!==count($matchIds) || (int)$result['deleted_rows']<1) {
+                  throw new RuntimeException('Unexpected repository result; rolling back');
+              }
+              if ($db->query("SELECT id FROM bd_prod_tournaments WHERE id=32")->num_rows!==0
+                  || $otherIds('bd_prod_tournaments','id<>32')!==$otherTournaments
+                  || $otherIds('bd_prod_matches','tournament_id<>32 OR tournament_id IS NULL')!==$otherMatches
+                  || $otherIds('bd_prod_players','1=1')!==$players) {
+                  throw new RuntimeException('Canonical row verification failed; rolling back');
+              }
+              // Check every direct tournament-owned table in the production prefix.
+              $tables=$db->query("SELECT c.TABLE_NAME FROM INFORMATION_SCHEMA.COLUMNS c
+                JOIN INFORMATION_SCHEMA.TABLES t ON t.TABLE_SCHEMA=c.TABLE_SCHEMA AND t.TABLE_NAME=c.TABLE_NAME
+                WHERE c.TABLE_SCHEMA=DATABASE() AND c.COLUMN_NAME='tournament_id' AND t.TABLE_TYPE='BASE TABLE'")->fetch_all(MYSQLI_ASSOC);
+              foreach($tables as $tableRow) {
+                  $table=$tableRow['TABLE_NAME'];
+                  if (!str_starts_with($table,'bd_prod_')) continue;
+                  if (!preg_match('/^[A-Za-z0-9_]+$/',$table)) throw new RuntimeException('Invalid table name');
+                  if ((int)$db->query("SELECT COUNT(*) AS n FROM `".$table."` WHERE tournament_id=32")->fetch_assoc()['n']!==0) {
+                      throw new RuntimeException('Residual tournament reference in '.$table.'; rolling back');
+                  }
+              }
+              $db->commit();
+              echo 'PROD_HARD_DELETE_COMMITTED '.json_encode($result).PHP_EOL;
+          } catch (Throwable $e) {
+              $db->rollback();
+              throw $e;
+          }
+          if ($db->query("SELECT id FROM bd_prod_tournaments WHERE id=32")->num_rows!==0) throw new RuntimeException('Post-commit readback failed');
+          echo 'PROD_HARD_DELETE_VERIFIED=yes tournament_id=32'.PHP_EOL;
           PHP
-      - name: Validate and permanently delete via existing admin API
-        env:
-          PROD_ADMIN_BEARER_TOKEN: ${{ secrets.PROD_ADMIN_BEARER_TOKEN }}
-          TARGET_ID: ${{ steps.target.outputs.id }}
-          TARGET_CLUB_ID: ${{ steps.target.outputs.club_id }}
-          PROD_BASE_URL: https://blindleiadarts.ingenting.org
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          test -n "${PROD_ADMIN_BEARER_TOKEN:-}"
-          [[ "$TARGET_ID" =~ ^[1-9][0-9]*$ && "$TARGET_CLUB_ID" =~ ^[1-9][0-9]*$ ]]
-          endpoint="$PROD_BASE_URL/api/v1/tournaments/$TARGET_ID"
-          detail="$(curl -fsS --connect-timeout 10 --max-time 60 "$endpoint?cb=$RANDOM")"
-          jq -e --arg id "$TARGET_ID" --arg club "$TARGET_CLUB_ID" '
-            .ok==true and ((.data.tournament.id|tostring)==$id)
-            and ((.data.tournament.club_id|tostring)==$club)
-            and (.data.tournament.name|ascii_downcase|startswith("romjulsturnering"))
-            and (.data.tournament.club_name|ascii_downcase|contains("blindleia"))
-            and (.data.tournament.start_at|startswith("2026-12-28"))
-            and .data.tournament.status=="completed"
-            and .data.tournament.provider_system=="local"
-          ' <<<"$detail" >/dev/null
-          echo "Validated tournament $TARGET_ID in club $TARGET_CLUB_ID"
-          status="$(curl -sS --connect-timeout 10 --max-time 180 -X DELETE -H "Authorization: Bearer $PROD_ADMIN_BEARER_TOKEN" -H 'Content-Type: application/json' --data '{"confirm_delete":true}' -o /tmp/delete-response.json -w '%{http_code}' "$endpoint/hard-delete")"
-          echo "Hard delete HTTP status: $status"
-          jq -c '{ok, data: (.data|if type=="object" then {tournament_id,matches,deleted_rows} else null end), error: (.error|if type=="object" then {code,message} else null end)}' /tmp/delete-response.json
-          [[ "$status" == 200 ]]
-          jq -e --arg id "$TARGET_ID" '.ok==true and ((.data.tournament_id|tostring)==$id)' /tmp/delete-response.json >/dev/null
-          for attempt in $(seq 1 10); do
-            readback="$(curl -sS --connect-timeout 10 --max-time 30 -o /tmp/readback.json -w '%{http_code}' "$endpoint?cb=$RANDOM")"
-            if [[ "$readback" == 404 ]] && jq -e '.ok==false' /tmp/readback.json >/dev/null; then
-              echo "PROD_HARD_DELETE_VERIFIED=yes tournament_id=$TARGET_ID"
-              exit 0
-            fi
-            sleep 5
-          done
-          echo 'Deletion readback not verified' >&2
-          exit 1
